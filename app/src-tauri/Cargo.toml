@@ -11,6 +11,7 @@ tauri-build = { version = "2.8", features = [] }
 
 [dependencies]
 content = { path = "../../crates/content" }
+edit = { path = "../../crates/edit" }
 rfd = "0.18"
 scene = { path = "../../crates/scene" }
 serde = { version = "1", features = ["derive"] }

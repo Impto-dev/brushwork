@@ -1,20 +1,27 @@
 // No console window next to the editor in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod map_file;
+mod recovery;
 mod reply;
+mod session;
 
 use content::{model::Model, Content};
-use map_file::MapFile;
+use edit::Command;
+use recovery::{Found, Recovery};
 use serde::Serialize;
+use serde_json::json;
+use session::Session;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, RwLock};
+use std::time::Duration;
 use std::{fs, thread};
-use tauri::{ipc::Response, AppHandle, Emitter, Manager, State, WebviewWindow};
+use tauri::{ipc::Response, AppHandle, Emitter, Manager, State, WebviewWindow, WindowEvent};
 
 #[derive(Default)]
 struct Editor {
-    map: Mutex<Option<MapFile>>,
+    map: Mutex<Option<Session>>,
+    recovery: Mutex<Option<Recovery>>,
     content: RwLock<Content>,
     status: Mutex<GameStatus>,
 }
@@ -63,17 +70,79 @@ async fn ask_open(window: WebviewWindow) -> Option<PathBuf> {
     picked.map(|f| f.path().into())
 }
 
+const NO_MAP: &str = "No map is open.";
+
+/// Everything in the map, ready to draw, and what the buttons need to know.
+fn whole(s: &Session, select: Option<Vec<u32>>) -> Response {
+    let about = json!({
+        "path": s.path,
+        "changed": s.changed(),
+        "undo": s.undo_name(),
+        "redo": s.redo_name(),
+        "select": select,
+    });
+    Response::new(reply::scene(&scene::build(s.map()), about))
+}
+
+/// Makes this the open map. The old one is gone, so the window asks first if it has changes.
+fn show(editor: &Editor, s: Session) -> Response {
+    let reply = whole(&s, Some(Vec::new()));
+    let mut map = lock(&editor.map);
+    if let Some(r) = lock(&editor.recovery).as_mut() {
+        r.clear();
+    }
+    *map = Some(s);
+    reply
+}
+
 #[tauri::command(async)]
 fn open_map(path: PathBuf, editor: State<Editor>) -> Result<Response, String> {
-    let map = MapFile::open(&path)?;
-    let reply = reply::scene(&path.to_string_lossy(), &scene::build(&map.doc));
-    *lock(&editor.map) = Some(map);
-    Ok(Response::new(reply))
+    Ok(show(&editor, Session::open(&path)?))
+}
+
+#[tauri::command(async)]
+fn new_map(editor: State<Editor>) -> Response {
+    show(&editor, Session::new_map())
+}
+
+/// What a command would do, without doing it. Only the changed things are sent.
+#[tauri::command(async)]
+fn preview(command: Command, editor: State<Editor>) -> Result<Response, String> {
+    // A copy, so a slow preview never holds up saving.
+    let map = lock(&editor.map).as_ref().ok_or(NO_MAP)?.map().clone();
+    let done = edit::apply(&map, &command)?;
+    let hide: HashSet<&u32> = done.changed.union(&done.removed).collect();
+    let scene = scene::build_only(&done.map, &done.changed);
+    Ok(Response::new(reply::scene(&scene, json!({ "hide": hide }))))
+}
+
+#[tauri::command(async)]
+fn edit_map(command: Command, editor: State<Editor>) -> Result<Response, String> {
+    let mut map = lock(&editor.map);
+    let s = map.as_mut().ok_or(NO_MAP)?;
+    let done = s.edit(&command)?;
+    Ok(whole(s, done.select))
+}
+
+#[tauri::command(async)]
+fn undo(redo: bool, editor: State<Editor>) -> Result<Response, String> {
+    let mut map = lock(&editor.map);
+    let s = map.as_mut().ok_or(NO_MAP)?;
+    if redo {
+        s.redo();
+    } else {
+        s.undo();
+    }
+    Ok(whole(s, None))
 }
 
 #[tauri::command(async)]
 fn save_map(editor: State<Editor>) -> Result<(), String> {
-    lock(&editor.map).as_mut().ok_or("No map is open.")?.save()
+    let mut map = lock(&editor.map);
+    let s = map.as_mut().ok_or(NO_MAP)?;
+    s.save()?;
+    keep(&editor, s);
+    Ok(())
 }
 
 /// Returns the new path, or nothing when the user changed their mind.
@@ -82,24 +151,112 @@ async fn save_map_as(
     window: WebviewWindow,
     editor: State<'_, Editor>,
 ) -> Result<Option<PathBuf>, String> {
-    let old = lock(&editor.map)
-        .as_ref()
-        .ok_or("No map is open.")?
-        .path
-        .clone();
+    let old = lock(&editor.map).as_ref().ok_or(NO_MAP)?.path.clone();
     let mut dialog = map_dialog(&window).set_title("Save the map as");
-    dialog = dialog.set_file_name(old.file_name().unwrap_or_default().to_string_lossy());
-    if let Some(folder) = old.parent() {
+    let name = old.as_deref().and_then(Path::file_name);
+    dialog = dialog.set_file_name(name.map_or("new_map.vmf".into(), |n| n.to_string_lossy()));
+    if let Some(folder) = old.as_deref().and_then(Path::parent) {
         dialog = dialog.set_directory(folder);
     }
     let Some(file) = dialog.save_file().await else {
         return Ok(None);
     };
-    lock(&editor.map)
-        .as_mut()
-        .ok_or("No map is open.")?
-        .save_as(file.path())?;
+    let mut map = lock(&editor.map);
+    let s = map.as_mut().ok_or(NO_MAP)?;
+    s.save_as(file.path())?;
+    keep(&editor, s);
     Ok(Some(file.path().into()))
+}
+
+fn keep(editor: &Editor, s: &Session) {
+    if let Some(r) = lock(&editor.recovery).as_mut() {
+        if let Err(e) = r.keep(s) {
+            eprintln!("could not keep a copy of unsaved work: {e}");
+        }
+    }
+}
+
+#[tauri::command]
+fn found_work(editor: State<Editor>) -> Vec<Found> {
+    lock(&editor.recovery)
+        .as_ref()
+        .map(Recovery::found)
+        .unwrap_or_default()
+}
+
+const NO_COPY: &str = "That copy is gone.";
+
+#[tauri::command(async)]
+fn forget_work(folder: PathBuf, editor: State<Editor>) -> Result<(), String> {
+    lock(&editor.recovery)
+        .as_ref()
+        .ok_or(NO_COPY)?
+        .forget(&folder)
+}
+
+/// Opens work that was left behind.
+#[tauri::command(async)]
+fn restore_work(folder: PathBuf, editor: State<Editor>) -> Result<Response, String> {
+    let s = lock(&editor.recovery)
+        .as_ref()
+        .ok_or(NO_COPY)?
+        .restore(&folder)?;
+    let reply = show(&editor, s);
+    // Keep our own copy before letting go of the old one.
+    let map = lock(&editor.map);
+    if let (Some(s), Some(r)) = (map.as_ref(), lock(&editor.recovery).as_mut()) {
+        if r.keep(s).is_ok() {
+            let _ = r.forget(&folder);
+        }
+    }
+    Ok(reply)
+}
+
+/// How the texture lies on one side.
+#[tauri::command]
+fn face_texture(face: edit::FaceId, editor: State<Editor>) -> Option<serde_json::Value> {
+    let map = lock(&editor.map).as_ref()?.map().clone();
+    let (_, side) = scene::brush::sides(map.find(face.key)?)
+        .into_iter()
+        .nth(face.side)?;
+    Some(json!({
+        "material": side.material,
+        "shift": [side.u.shift, side.v.shift],
+        "scale": [side.u.scale, side.v.scale],
+    }))
+}
+
+/// Closes for good. The window has already asked about unsaved work.
+#[tauri::command]
+fn quit(app: AppHandle, editor: State<Editor>) {
+    if let Some(r) = lock(&editor.recovery).as_mut() {
+        r.clear();
+    }
+    app.exit(0);
+}
+
+/// Names of everything that can be put on the shelf, one on each line.
+#[tauri::command(async)]
+fn list_assets(models: bool, editor: State<Editor>) -> Response {
+    let content = editor.content.read().unwrap_or_else(|e| e.into_inner());
+    let (folder, ending) = if models {
+        ("models", ".mdl")
+    } else {
+        ("materials", ".vmt")
+    };
+    Response::new(content.list(folder, ending).join("\n").into_bytes())
+}
+
+#[tauri::command(async)]
+fn load_picture(name: String, editor: State<Editor>) -> Response {
+    let content = editor.content.read().unwrap_or_else(|e| e.into_inner());
+    Response::new(reply::picture(&content, &name))
+}
+
+#[tauri::command(async)]
+fn entity_classes(editor: State<Editor>) -> Vec<content::fgd::Class> {
+    let gmod = lock(&editor.status).gmod.clone();
+    gmod.map(|g| content::fgd::load(&g)).unwrap_or_default()
 }
 
 #[tauri::command]
@@ -186,6 +343,18 @@ fn load_game(app: &AppHandle, gmod: Option<PathBuf>) {
     });
 }
 
+/// Copies unsaved work every few seconds.
+fn keep_copies(app: AppHandle) {
+    thread::spawn(move || loop {
+        thread::sleep(Duration::from_secs(10));
+        let editor = app.state::<Editor>();
+        let map = lock(&editor.map);
+        if let Some(s) = map.as_ref() {
+            keep(&editor, s);
+        }
+    });
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(Editor::default())
@@ -193,16 +362,46 @@ fn main() {
             let app = app.handle();
             let chosen = gmod_setting(app).and_then(|f| fs::read_to_string(f).ok());
             let chosen = chosen.map(PathBuf::from).filter(|f| content::is_gmod(f));
+            let folder = app
+                .path()
+                .app_data_dir()
+                .unwrap_or_else(|_| std::env::temp_dir());
+            *lock(&app.state::<Editor>().recovery) = Some(Recovery::new(folder.join("unsaved")));
+            keep_copies(app.clone());
             load_game(app, chosen.or_else(content::find_gmod));
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            let WindowEvent::CloseRequested { api, .. } = event else {
+                return;
+            };
+            let editor = window.state::<Editor>();
+            if lock(&editor.map).as_ref().is_some_and(Session::changed) {
+                api.prevent_close();
+                let _ = window.emit("close-asked", ());
+            } else if let Some(r) = lock(&editor.recovery).as_mut() {
+                r.clear();
+            }
         })
         .invoke_handler(tauri::generate_handler![
             app_version,
             start_file,
             ask_open,
             open_map,
+            new_map,
+            preview,
+            edit_map,
+            undo,
             save_map,
             save_map_as,
+            found_work,
+            forget_work,
+            restore_work,
+            face_texture,
+            quit,
+            list_assets,
+            load_picture,
+            entity_classes,
             game_status,
             load_material,
             load_model,

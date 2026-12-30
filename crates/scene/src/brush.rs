@@ -13,18 +13,20 @@ pub struct Side {
     pub normal: Vec3,
     /// Corners, anticlockwise seen from outside. Empty when the side touches nothing.
     pub corners: Vec<Vec3>,
-    u: Axis,
-    v: Axis,
+    pub u: Axis,
+    pub v: Axis,
 }
 
-struct Axis {
-    dir: Vec3,
-    shift: f64,
-    scale: f64,
+/// One direction of a texture: which way it runs, where it starts and how big a pixel is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Axis {
+    pub dir: Vec3,
+    pub shift: f64,
+    pub scale: f64,
 }
 
 impl Axis {
-    fn read(text: Option<String>) -> Axis {
+    pub fn read(text: Option<String>) -> Axis {
         let n = numbers(&text.unwrap_or_default());
         let at = |i: usize| n.get(i).copied().unwrap_or(0.0);
         let scale = if at(4) == 0.0 { 1.0 } else { at(4) };
@@ -35,7 +37,7 @@ impl Axis {
         }
     }
 
-    fn at(&self, p: Vec3) -> f64 {
+    pub fn at(&self, p: Vec3) -> f64 {
         dot(p, self.dir) / self.scale + self.shift
     }
 }
@@ -48,7 +50,7 @@ impl Side {
 }
 
 /// The side's direction and distance from the map's centre.
-fn plane(side: &Block) -> Option<(Vec3, f64)> {
+pub fn plane(side: &Block) -> Option<(Vec3, f64)> {
     let n = numbers(&side.get("plane")?);
     let p = |i: usize| -> Option<Vec3> { n.get(i * 3..i * 3 + 3)?.try_into().ok() };
     let (a, b, c) = (p(0)?, p(1)?, p(2)?);
@@ -101,7 +103,7 @@ fn square(n: Vec3, d: f64) -> Vec<Vec3> {
 }
 
 /// Keeps the part of the shape behind the plane.
-fn clip(shape: &[Vec3], n: Vec3, d: f64) -> Vec<Vec3> {
+pub fn clip(shape: &[Vec3], n: Vec3, d: f64) -> Vec<Vec3> {
     let mut out: Vec<Vec3> = Vec::with_capacity(shape.len() + 1);
     let mut push = |p: Vec3| {
         let same = |q: &Vec3| (0..3).all(|i| (p[i] - q[i]).abs() < NEAR);

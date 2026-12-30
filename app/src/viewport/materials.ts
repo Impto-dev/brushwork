@@ -47,6 +47,7 @@ export class Materials {
   private entries = new Map<string, Entry>();
   private queue = new Queue(6);
   private stopped = false;
+  private tools = false;
   /** How often new places to look have turned up. */
   private round = 0;
 
@@ -57,6 +58,9 @@ export class Materials {
     let entry = this.entries.get(key);
     if (!entry) {
       const material = new THREE.MeshLambertMaterial({ color: WAITING, fog: false });
+      // Pushed back a little, so the grid and outlines on a surface do not flicker.
+      Object.assign(material, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+      if (isTool(name)) material.visible = this.tools;
       entry = { name, material, pixels, state: "waiting" };
       this.entries.set(key, entry);
       this.load(entry);
@@ -74,6 +78,16 @@ export class Materials {
     const all = [...this.entries.values()];
     const count = (s: Entry["state"]) => all.filter((e) => e.state === s).length;
     return { waiting: count("waiting"), found: count("found"), missing: all.filter((e) => e.state === "missing").map((e) => e.name) };
+  }
+
+  /** Resolves when nothing is loading any more. */
+  async settled() {
+    while (!this.stopped && [...this.entries.values()].some((e) => e.state === "waiting")) await new Promise((r) => setTimeout(r, 30));
+  }
+
+  showTools(show: boolean) {
+    this.tools = show;
+    for (const e of this.entries.values()) if (isTool(e.name)) e.material.visible = show;
   }
 
   dispose() {

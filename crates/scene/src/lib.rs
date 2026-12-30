@@ -1,7 +1,7 @@
 //! Turns a map into flat lists of points that a graphics card can draw.
 //! It only reads the map. Nothing here changes the file.
 
-mod brush;
+pub mod brush;
 pub mod math;
 mod terrain;
 
@@ -21,6 +21,8 @@ pub enum Kind {
 /// Something in the map that can be listed and selected.
 #[derive(Debug, Serialize)]
 pub struct Item {
+    /// Stays the same while the map is open, through edits and undo.
+    pub key: u32,
     pub kind: Kind,
     /// The map's own number for it.
     pub id: String,
@@ -66,7 +68,7 @@ pub struct Scene {
     pub vertices: Vec<f32>,
     #[serde(skip)]
     pub indices: Vec<u32>,
-    /// Item, first index and index count of every side, in index order.
+    /// Item, first index, index count and side number of every side, in index order.
     #[serde(skip)]
     pub faces: Vec<u32>,
     /// Two positions for each line.
@@ -76,12 +78,15 @@ pub struct Scene {
 
 struct Face {
     item: usize,
+    side: usize,
     material: usize,
     indices: Vec<u32>,
 }
 
 #[derive(Default)]
-struct Builder {
+struct Builder<'a> {
+    /// Build only these, for a preview.
+    only: Option<&'a HashSet<u32>>,
     out: Scene,
     faces: Vec<Face>,
     materials: HashMap<String, usize>,
@@ -91,7 +96,19 @@ struct Builder {
 const MARK: f64 = 8.0;
 
 pub fn build(map: &Document) -> Scene {
-    let mut b = Builder::default();
+    build_with(map, None)
+}
+
+/// Just these brushes and entities. An entity brings its brushes along.
+pub fn build_only(map: &Document, keys: &HashSet<u32>) -> Scene {
+    build_with(map, Some(keys))
+}
+
+fn build_with(map: &Document, only: Option<&HashSet<u32>>) -> Scene {
+    let mut b = Builder {
+        only,
+        ..Default::default()
+    };
     for world in map.blocks("world") {
         b.solids(world, None, false);
     }
@@ -104,12 +121,23 @@ pub fn build(map: &Document) -> Scene {
     b.finish()
 }
 
-impl Builder {
+impl Builder<'_> {
+    fn wanted(&self, block: &Block) -> bool {
+        self.only.is_none_or(|o| o.contains(&block.key()))
+    }
+
     fn solids(&mut self, owner: &Block, parent: Option<usize>, hidden: bool) {
+        let all = parent.is_some();
         for s in owner.blocks("solid") {
+            if !all && !self.wanted(s) {
+                continue;
+            }
             self.brush(s, parent, hidden);
         }
         for s in owner.blocks("hidden").flat_map(|h| h.blocks("solid")) {
+            if !all && !self.wanted(s) {
+                continue;
+            }
             self.brush(s, parent, true);
         }
     }
@@ -146,7 +174,7 @@ impl Builder {
         let bent = sides
             .iter()
             .any(|(b, _)| b.blocks("dispinfo").next().is_some());
-        for (block, side) in &sides {
+        for (number, (block, side)) in sides.iter().enumerate() {
             let material = self.material(&side.material);
             if !materials.contains(&material) {
                 materials.push(material);
@@ -187,6 +215,7 @@ impl Builder {
             if !hidden && !indices.is_empty() {
                 self.faces.push(Face {
                     item: index,
+                    side: number,
                     material,
                     indices,
                 });
@@ -198,6 +227,7 @@ impl Builder {
         }
         let label = materials.first().map(|m| self.out.materials[*m].clone());
         self.out.items.push(Item {
+            key: solid.key(),
             kind: Kind::Brush,
             id: solid.get("id").unwrap_or_default(),
             label: label.unwrap_or_default(),
@@ -221,6 +251,9 @@ impl Builder {
     }
 
     fn entity(&mut self, e: &Block, hidden: bool) {
+        if !self.wanted(e) {
+            return self.solids(e, None, hidden);
+        }
         let index = self.out.items.len();
         let get = |key: &str| e.get(key).unwrap_or_default();
         let number = |key: &str| get(key).trim().parse::<f64>().ok();
@@ -242,6 +275,7 @@ impl Builder {
         let model = get("model").to_lowercase().replace('\\', "/");
         let scale = number("modelscale").or(number("uniformscale"));
         self.out.items.push(Item {
+            key: e.key(),
             kind: Kind::Entity,
             id: get("id"),
             label: get("classname"),
@@ -284,8 +318,12 @@ impl Builder {
         let out = &mut self.out;
         for f in self.faces {
             let start = out.indices.len();
-            out.faces
-                .extend([f.item as u32, start as u32, f.indices.len() as u32]);
+            out.faces.extend([
+                f.item as u32,
+                start as u32,
+                f.indices.len() as u32,
+                f.side as u32,
+            ]);
             out.indices.extend(&f.indices);
             match out.batches.last_mut() {
                 Some(b) if b.material == f.material => b.count += f.indices.len(),

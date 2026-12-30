@@ -3,8 +3,13 @@
 //! The one rule here: a map that was not edited is written back byte for byte.
 //! Every token keeps its original bytes and the space or comments before it,
 //! so unknown sections, odd formatting and non-UTF-8 names all survive.
+//!
+//! Copies of a document share the blocks that are the same, so keeping one for every
+//! undo step costs almost nothing.
 
 use std::fmt;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
 
 /// Blocks nested deeper than this are refused, so a broken file cannot overflow the stack.
 const MAX_DEPTH: usize = 128;
@@ -30,29 +35,141 @@ impl Token {
         String::from_utf8_lossy(self.bytes()).into_owned()
     }
 
+    fn new(before: String, text: &str, quoted: bool) -> Token {
+        let raw = if quoted {
+            format!("\"{}\"", clean(text))
+        } else {
+            text.into()
+        };
+        Token {
+            before: before.into(),
+            raw: raw.into(),
+        }
+    }
+
     fn write(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.before);
         out.extend_from_slice(&self.raw);
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The format has no way to write a quote or a line break inside a value.
+fn clean(text: &str) -> String {
+    text.replace('"', "'").replace(['\r', '\n', '\0'], " ")
+}
+
+#[derive(Debug, Clone)]
 pub enum Node {
     /// `"key" "value"`
     Pair { key: Token, value: Token },
     /// `name { ... }`
-    Block(Block),
+    Block(Arc<Block>),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Block {
+    /// Tells blocks apart while the map is open. It is never written to the file.
+    key: u32,
     name: Token,
     open: Token,
     pub children: Vec<Node>,
     close: Token,
 }
 
+fn next_key() -> u32 {
+    static NEXT: AtomicU32 = AtomicU32::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 impl Block {
+    /// An empty block, laid out the way Hammer does. `depth` is how many blocks it sits in.
+    pub fn new(name: &str, depth: usize, line: &str) -> Block {
+        let before = format!("{line}{}", "\t".repeat(depth));
+        Block {
+            key: next_key(),
+            name: Token::new(before.clone(), name, false),
+            open: Token::new(before.clone(), "{", false),
+            children: Vec::new(),
+            close: Token::new(before, "}", false),
+        }
+    }
+
+    pub fn key(&self) -> u32 {
+        self.key
+    }
+
+    /// Gives this block and everything in it new keys. Needed after making a copy.
+    pub fn renew(&mut self) {
+        self.key = next_key();
+        for n in &mut self.children {
+            if let Node::Block(b) = n {
+                Arc::make_mut(b).renew();
+            }
+        }
+    }
+
+    /// The line break and tabs in front of things inside this block.
+    fn indent(&self) -> String {
+        let close = String::from_utf8_lossy(&self.close.before);
+        let at = close.rfind('\n').map_or(0, |n| n + 1);
+        let start = if close[..at].ends_with("\r\n") {
+            at - 2
+        } else {
+            at.saturating_sub(1)
+        };
+        let line = if at == 0 { "\n" } else { &close[start..] };
+        let line = if line.trim().is_empty() { line } else { "\n" };
+        format!("{line}\t")
+    }
+
+    /// Changes a value, or adds it after the other values. Everything else stays as written.
+    pub fn set(&mut self, key: &str, value: &str) {
+        let same = |k: &Token| k.bytes().eq_ignore_ascii_case(key.as_bytes());
+        for n in &mut self.children {
+            if let Node::Pair { key: k, value: v } = n {
+                if same(k) {
+                    if v.bytes() != clean(value).as_bytes() {
+                        *v = Token {
+                            before: v.before.clone(),
+                            ..Token::new(String::new(), value, true)
+                        };
+                    }
+                    return;
+                }
+            }
+        }
+        let pair = Node::Pair {
+            key: Token::new(self.indent(), key, true),
+            value: Token::new(" ".into(), value, true),
+        };
+        let at = self
+            .children
+            .iter()
+            .rposition(|n| matches!(n, Node::Pair { .. }));
+        self.children.insert(at.map_or(0, |n| n + 1), pair);
+    }
+
+    pub fn remove(&mut self, key: &str) {
+        self.children.retain(|n| match n {
+            Node::Pair { key: k, .. } => !k.bytes().eq_ignore_ascii_case(key.as_bytes()),
+            Node::Block(_) => true,
+        });
+    }
+
+    pub fn push(&mut self, block: Block) {
+        self.children.push(Node::Block(Arc::new(block)));
+    }
+
+    /// The blocks with this name, ready to change.
+    pub fn blocks_mut<'a>(&'a mut self, name: &'a str) -> impl Iterator<Item = &'a mut Block> {
+        self.children.iter_mut().filter_map(move |n| match n {
+            Node::Block(b) if b.name.bytes().eq_ignore_ascii_case(name.as_bytes()) => {
+                Some(Arc::make_mut(b))
+            }
+            _ => None,
+        })
+    }
+
     pub fn name(&self) -> String {
         self.name.text()
     }
@@ -81,7 +198,7 @@ impl Block {
 }
 
 /// A whole map file.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Document {
     pub nodes: Vec<Node>,
     /// Whatever follows the last block, usually a line break.
@@ -116,6 +233,138 @@ impl Document {
         blocks_named(&self.nodes, name)
     }
 
+    /// The line break this file uses.
+    pub fn line(&self) -> &'static str {
+        let first = self.nodes.iter().find_map(|n| match n {
+            Node::Block(b) => Some(&b.open.before),
+            Node::Pair { .. } => None,
+        });
+        if first.is_some_and(|b| b.contains(&b'\r')) {
+            "\r\n"
+        } else {
+            "\n"
+        }
+    }
+
+    /// Where a block is: its place in each list on the way down.
+    fn path(&self, key: u32) -> Option<Vec<usize>> {
+        fn find(nodes: &[Node], key: u32, path: &mut Vec<usize>) -> bool {
+            nodes.iter().enumerate().any(|(i, n)| {
+                let Node::Block(b) = n else {
+                    return false;
+                };
+                path.push(i);
+                // Only these can hold brushes and entities.
+                let look = ["world", "entity", "hidden"];
+                let found = b.key == key
+                    || look
+                        .iter()
+                        .any(|n| b.name.bytes().eq_ignore_ascii_case(n.as_bytes()))
+                        && find(&b.children, key, path);
+                if !found {
+                    path.pop();
+                }
+                found
+            })
+        }
+        let mut path = Vec::new();
+        find(&self.nodes, key, &mut path).then_some(path)
+    }
+
+    fn list(&mut self, path: &[usize]) -> &mut Vec<Node> {
+        path.iter()
+            .fold(&mut self.nodes, |list, i| match &mut list[*i] {
+                Node::Block(b) => &mut Arc::make_mut(b).children,
+                Node::Pair { .. } => unreachable!("paths only go through blocks"),
+            })
+    }
+
+    /// The brush or entity with this key.
+    pub fn find(&self, key: u32) -> Option<&Block> {
+        let path = self.path(key)?;
+        let mut nodes = &self.nodes;
+        let mut found = None;
+        for i in path {
+            let Node::Block(b) = &nodes[i] else {
+                return None;
+            };
+            found = Some(&**b);
+            nodes = &b.children;
+        }
+        found
+    }
+
+    pub fn find_mut(&mut self, key: u32) -> Option<&mut Block> {
+        let path = self.path(key)?;
+        let (last, above) = path.split_last()?;
+        match &mut self.list(above)[*last] {
+            Node::Block(b) => Some(Arc::make_mut(b)),
+            Node::Pair { .. } => None,
+        }
+    }
+
+    /// The entity or world block that holds this brush.
+    pub fn owner(&self, key: u32) -> Option<u32> {
+        let path = self.path(key)?;
+        let mut nodes = &self.nodes;
+        let mut owner = None;
+        for i in &path[..path.len() - 1] {
+            let Node::Block(b) = &nodes[*i] else {
+                return None;
+            };
+            if !b.name.bytes().eq_ignore_ascii_case(b"hidden") {
+                owner = Some(b.key);
+            }
+            nodes = &b.children;
+        }
+        owner
+    }
+
+    /// Puts these blocks where the old one was. An empty list deletes it.
+    pub fn replace(&mut self, key: u32, with: Vec<Block>) -> Option<Arc<Block>> {
+        let path = self.path(key)?;
+        let (last, above) = path.split_last()?;
+        let with = with.into_iter().map(|b| Node::Block(Arc::new(b)));
+        let old = self.list(above).splice(*last..=*last, with).next();
+        // An empty `hidden` block would be left over from its only brush.
+        if let [up @ .., at] = above {
+            let list = self.list(up);
+            if matches!(&list[*at], Node::Block(b) if b.children.is_empty() && b.name() == "hidden")
+            {
+                list.remove(*at);
+            }
+        }
+        match old {
+            Some(Node::Block(b)) => Some(b),
+            _ => None,
+        }
+    }
+
+    /// Adds an entity after the last one, before the editor's own sections.
+    pub fn add_entity(&mut self, entity: Block) {
+        let last = self.nodes.iter().rposition(|n| match n {
+            Node::Block(b) => ["world", "entity"].contains(&b.name().to_lowercase().as_str()),
+            Node::Pair { .. } => false,
+        });
+        let at = last.map_or(self.nodes.len(), |n| n + 1);
+        self.nodes.insert(at, Node::Block(Arc::new(entity)));
+    }
+
+    /// The largest `id` in the file. New things count on from here.
+    pub fn last_id(&self) -> u32 {
+        fn most(nodes: &[Node]) -> u32 {
+            let each = nodes.iter().map(|n| match n {
+                Node::Pair { key, value } if key.bytes().eq_ignore_ascii_case(b"id") => {
+                    value.text().trim().parse().unwrap_or(0)
+                }
+                Node::Pair { .. } => 0,
+                Node::Block(b) => most(&b.children),
+            });
+            each.max().unwrap_or(0)
+        }
+        most(&self.nodes)
+    }
+
     pub fn counts(&self) -> Counts {
         // Hidden brushes and entities sit inside an extra `hidden` block.
         fn solids(b: &Block) -> usize {
@@ -141,7 +390,7 @@ impl Document {
 
 fn blocks_named<'a>(nodes: &'a [Node], name: &'a str) -> impl Iterator<Item = &'a Block> {
     nodes.iter().filter_map(move |n| match n {
-        Node::Block(b) if b.name.bytes().eq_ignore_ascii_case(name.as_bytes()) => Some(b),
+        Node::Block(b) if b.name.bytes().eq_ignore_ascii_case(name.as_bytes()) => Some(&**b),
         _ => None,
     })
 }
@@ -259,12 +508,13 @@ impl Reader<'_> {
                     let End::Close(close) = end else {
                         return Err(self.error("the file ends before a } that closes a block"));
                     };
-                    nodes.push(Node::Block(Block {
+                    nodes.push(Node::Block(Arc::new(Block {
+                        key: next_key(),
                         name: first,
                         open: second,
                         children,
                         close,
-                    }));
+                    })));
                 }
                 b"}" => return Err(self.error("this name has no value")),
                 _ => nodes.push(Node::Pair {

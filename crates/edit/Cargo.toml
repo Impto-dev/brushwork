@@ -1,0 +1,12 @@
+[package]
+name = "edit"
+description = "Every change the editor can make to a map, as commands that can be undone"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+scene = { path = "../scene" }
+serde = { version = "1", features = ["derive"] }
+vmf = { path = "../vmf" }

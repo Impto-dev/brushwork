@@ -28,7 +28,7 @@ fn check_facing(s: &Scene) {
 
 /// Space inside the shape, from its triangles. Only right when it is closed.
 fn volume(s: &Scene, item: usize) -> f64 {
-    let faces = s.faces.chunks(3).filter(|f| f[0] as usize == item);
+    let faces = s.faces.chunks(4).filter(|f| f[0] as usize == item);
     let tris = faces.flat_map(|f| s.indices[f[1] as usize..(f[1] + f[2]) as usize].chunks(3));
     tris.map(|t| dot(at(s, t[0]), cross(at(s, t[1]), at(s, t[2]))) / 6.0)
         .sum()
@@ -147,7 +147,7 @@ fn terrain_pieces_meet() {
     let mut pieces: Vec<Vec<[i64; 3]>> = Vec::new();
     let mut i = 0;
     let vertex = |i: usize| at(&s, i as u32).map(|n| n.round() as i64);
-    for f in s.faces.chunks(3).filter(|f| f[2] >= 96) {
+    for f in s.faces.chunks(4).filter(|f| f[2] >= 96) {
         let ids = &s.indices[f[1] as usize..(f[1] + f[2]) as usize];
         let (a, b) = (
             *ids.iter().min().unwrap() as usize,

@@ -12,6 +12,8 @@ pub struct Mesh {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Model {
+    /// Made to stand still, so the game takes it as `prop_static`.
+    pub still: bool,
     pub meshes: Vec<Mesh>,
     /// Position, normal, texture position: 8 numbers for each point.
     pub vertices: Vec<f32>,
@@ -109,6 +111,7 @@ fn parse(
     let materials = materials(mdl, skin, exists)?;
     let places = vertex_places(vvd)?;
     let mut out = Model {
+        still: bytes::u32(mdl, 152)? & 0x10 != 0,
         meshes: Vec::new(),
         vertices: Vec::new(),
         indices: Vec::new(),

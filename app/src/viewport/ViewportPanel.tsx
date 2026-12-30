@@ -1,29 +1,37 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
+import type { Command } from "../commands";
 import type { MapData } from "../map";
 import type { ViewLayout } from "./layout";
 import { Viewport } from "./scene";
+import type { Selection, ToolSettings } from "./tools";
 import type { World } from "./world";
 
 interface Props {
   layout: ViewLayout;
-  map: MapData | null;
-  selected: number | null;
-  tools: boolean;
+  /** `fresh` is another map than before, not a change to the same one. */
+  shown: { map: MapData; fresh: boolean } | null;
+  selection: Selection;
+  settings: ToolSettings;
+  toolSurfaces: boolean;
+  floor: boolean;
   /** Lets the rest of the editor move the views. */
   view: RefObject<Viewport | null>;
   onPointer: (text: string) => void;
-  onPick: (item: number | null) => void;
-  onLoad: (world: World) => void;
+  onSelect: (selection: Selection) => void;
+  onCommand: (command: Command, shown: Command | null) => void;
+  onLoad: (missing: ReturnType<World["missing"]>) => void;
 }
 
-export function ViewportPanel({ layout, map, selected, tools, view, onPointer, onPick, onLoad }: Props) {
+export function ViewportPanel(p: Props) {
+  const { layout, shown, selection, settings, toolSurfaces, floor, view, onPointer, onSelect, onCommand, onLoad } = p;
   const canvas = useRef<HTMLCanvasElement>(null);
+  const overlay = useRef<HTMLCanvasElement>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
     try {
-      const v = new Viewport(canvas.current!);
-      Object.assign(v, { onPointer, onPick, onLoad });
+      const v = new Viewport(canvas.current!, overlay.current!);
+      Object.assign(v, { onPointer, onSelect, onCommand, onLoad });
       view.current = v;
       return () => {
         v.dispose();
@@ -32,16 +40,19 @@ export function ViewportPanel({ layout, map, selected, tools, view, onPointer, o
     } catch (e) {
       setError(String(e));
     }
-  }, [view, onPointer, onPick, onLoad]);
+  }, [view, onPointer, onSelect, onCommand, onLoad]);
 
   useEffect(() => view.current?.setLayout(layout), [view, layout]);
-  useEffect(() => view.current?.setMap(map), [view, map]);
-  useEffect(() => view.current?.showTools(tools), [view, map, tools]);
-  useEffect(() => view.current?.select(selected), [view, map, selected]);
+  useEffect(() => view.current?.showTools(toolSurfaces), [view, toolSurfaces]);
+  useEffect(() => view.current?.showFloor(floor), [view, floor]);
+  useEffect(() => view.current?.setTools(settings), [view, settings]);
+  useEffect(() => view.current?.setMap(shown?.map ?? null, shown?.fresh ?? true), [view, shown]);
+  useEffect(() => view.current?.select(selection), [view, shown, selection]);
 
   return (
     <div className="viewport">
       <canvas ref={canvas} />
+      <canvas ref={overlay} className="overlay" />
       <span className="view-label">3D</span>
       {layout === "four" && (
         <>

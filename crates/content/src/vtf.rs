@@ -107,7 +107,77 @@ fn to_rgba(format: u32, d: &[u8]) -> Vec<u8> {
     }
 }
 
+/// Unpacks DXT blocks, for small pictures shown outside the 3D view.
+fn unpack(format: Format, mip: &Mip) -> Vec<u8> {
+    let mut out = vec![0; mip.width * mip.height * 4];
+    let size = if format == Format::Dxt1 { 8 } else { 16 };
+    let across = mip.width.div_ceil(4);
+    for (n, block) in mip.data.chunks_exact(size).enumerate() {
+        let colors = &block[size - 8..];
+        let two = [0, 2].map(|i| u16::from_le_bytes([colors[i], colors[i + 1]]));
+        let wide = |c: u16| {
+            [
+                (c >> 11) * 255 / 31,
+                (c >> 5 & 63) * 255 / 63,
+                (c & 31) * 255 / 31,
+            ]
+        };
+        let (a, b) = (wide(two[0]), wide(two[1]));
+        let mix = |x: u16, y: u16, by: u16| [0, 1, 2].map(|i| (a[i] * x + b[i] * y) / by);
+        let clear = format == Format::Dxt1 && two[0] <= two[1];
+        let table = match clear {
+            true => [a, b, mix(1, 1, 2), [0; 3]],
+            false => [a, b, mix(2, 1, 3), mix(1, 2, 3)],
+        };
+        let picks = u32::from_le_bytes(colors[4..8].try_into().unwrap());
+        for i in 0..16 {
+            let (x, y) = (n % across * 4 + i % 4, n / across * 4 + i / 4);
+            if x >= mip.width || y >= mip.height {
+                continue;
+            }
+            let pick = (picks >> (i * 2) & 3) as usize;
+            let alpha = match format {
+                Format::Dxt3 => (block[i / 2] >> (i % 2 * 4) & 15) * 17,
+                Format::Dxt5 => {
+                    let (a, b) = (u32::from(block[0]), u32::from(block[1]));
+                    let bits = u64::from_le_bytes(block[..8].try_into().unwrap()) >> 16;
+                    let v = match (bits >> (i * 3) & 7) as u32 {
+                        0 => a,
+                        1 => b,
+                        n if a > b => (a * (8 - n) + b * (n - 1)) / 7,
+                        6 => 0,
+                        7 => 255,
+                        n => (a * (6 - n) + b * (n - 1)) / 5,
+                    };
+                    v as u8
+                }
+                _ if clear && pick == 3 => 0,
+                _ => 255,
+            };
+            let at = (y * mip.width + x) * 4;
+            let [r, g, b] = table[pick].map(|c| c as u8);
+            out[at..at + 4].copy_from_slice(&[r, g, b, alpha]);
+        }
+    }
+    out
+}
+
 impl Texture {
+    /// The sharpest size that is no larger than `largest`, as plain RGBA.
+    pub fn small(&self, largest: usize) -> Mip {
+        let fits = |m: &&Mip| m.width.max(m.height) <= largest;
+        let mip = self
+            .mips
+            .iter()
+            .find(fits)
+            .unwrap_or(&self.mips[self.mips.len() - 1]);
+        let data = match self.format {
+            Format::Rgba => mip.data.clone(),
+            format => unpack(format, mip),
+        };
+        Mip { data, ..*mip }
+    }
+
     /// Reads the first frame. Sizes above `largest` are skipped when smaller ones exist.
     pub fn parse(d: &[u8], largest: usize) -> Option<Texture> {
         if !d.starts_with(b"VTF\0") {

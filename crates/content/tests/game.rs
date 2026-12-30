@@ -95,6 +95,39 @@ fn reads_the_installed_game() {
             t.mips.len()
         );
     }
+    let t = Instant::now();
+    let (materials, models) = (c.list("materials", ".vmt"), c.list("models", ".mdl"));
+    println!(
+        "{} materials, {} models in {:?}",
+        materials.len(),
+        models.len(),
+        t.elapsed()
+    );
+    assert!(materials.contains(&"brick/brickwall001a".into()));
+    let t = Instant::now();
+    let classes = content::fgd::load(&gmod);
+    println!("{} kinds of entity in {:?}", classes.len(), t.elapsed());
+    let find = |n: &str| classes.iter().find(|c| c.name == n).unwrap();
+    let door = find("func_door");
+    assert!(door.solid && !door.about.is_empty());
+    assert!(
+        door.keys
+            .iter()
+            .any(|k| k.name == "speed" && k.default == "100"),
+        "{door:?}"
+    );
+    assert!(
+        door.keys.iter().any(|k| k.name == "targetname"),
+        "from the class it is based on"
+    );
+    let movement = door.keys.iter().find(|k| k.name == "spawnflags").unwrap();
+    assert!(
+        movement.kind == "flags" && movement.choices.len() > 5,
+        "{movement:?}"
+    );
+    let light = find("light").keys.iter().find(|k| k.name == "_light");
+    assert_eq!(light.unwrap().default, "255 255 255 200");
+    assert!(!find("lua_run").solid && !find("prop_static").solid);
     let m = Model::load(&c, "models/props_c17/oildrum001.mdl", 0).unwrap();
     println!("oil drum: {:?}, {} points", m.meshes, m.vertices.len() / 8);
     let tallest = m.vertices.chunks(8).map(|v| v[2]).fold(0.0, f32::max);

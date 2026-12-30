@@ -7,9 +7,10 @@ const ROW = 22;
 
 interface Props {
   map: MapData;
-  selected: number | null;
-  onSelect: (item: number) => void;
-  onFrame: (item: number) => void;
+  /** Keys of what is selected. */
+  selected: number[];
+  onSelect: (key: number, add: boolean) => void;
+  onFrame: (key: number) => void;
 }
 
 /** Lists everything in the map. Only the rows on screen exist, so huge maps stay quick. */
@@ -18,6 +19,8 @@ export function Outliner({ map, selected, onSelect, onFrame }: Props) {
   const [search, setSearch] = useState("");
   const [top, setTop] = useState(0);
   const [height, setHeight] = useState(400);
+  const last = selected.at(-1);
+  const chosen = useMemo(() => new Set(selected), [selected]);
   const list = useRef<HTMLDivElement>(null);
   const rows = useMemo(() => outline(map.items, open, search), [map, open, search]);
 
@@ -29,17 +32,22 @@ export function Outliner({ map, selected, onSelect, onFrame }: Props) {
 
   // Something picked in the view: open its group, then bring its row on screen.
   useEffect(() => {
-    if (selected === null) return;
-    const group = groupOf(map.items[selected]);
+    const item = map.items.find((i) => i.key === last);
+    if (!item) return;
+    const group = groupOf(item);
     setOpen((o) => (o.has(group) ? o : new Set(o).add(group)));
-  }, [map, selected]);
-  const at = selected === null ? -1 : rows.findIndex((r) => r.kind === "item" && r.index === selected);
+  }, [map, last]);
+  const at = last === undefined ? -1 : rows.findIndex((r) => r.kind === "item" && map.items[r.index].key === last);
+  const row = useRef(at);
+  row.current = at;
   useEffect(() => {
     const box = list.current!;
+    const at = row.current;
     if (at < 0) return;
     const y = at * ROW;
     if (y < box.scrollTop || y + ROW > box.scrollTop + box.clientHeight) box.scrollTop = y - box.clientHeight / 2;
-  }, [at]);
+    // Only when something else is picked, not when an edit moves its row.
+  }, [last, open]);
 
   const toggle = (key: string) =>
     setOpen((o) => {
@@ -68,12 +76,12 @@ export function Outliner({ map, selected, onSelect, onFrame }: Props) {
               </button>
             ) : (
               <button
-                key={r.index}
+                key={map.items[r.index].key}
                 className="row inner"
                 style={style}
-                aria-current={r.index === selected}
-                onClick={() => onSelect(r.index)}
-                onDoubleClick={() => onFrame(r.index)}
+                aria-current={chosen.has(map.items[r.index].key)}
+                onClick={(e) => onSelect(map.items[r.index].key, e.shiftKey || e.ctrlKey)}
+                onDoubleClick={() => onFrame(map.items[r.index].key)}
                 title="Double-click to go there"
               >
                 <Icon name={map.items[r.index].kind === "brush" ? "box" : "entity"} size={13} />

@@ -1,12 +1,14 @@
 //! Finds Garry's Mod and reads its materials, textures and models.
 
 mod bytes;
+pub mod fgd;
 pub mod model;
 mod pack;
 pub mod vmt;
 pub mod vtf;
 
 pub use pack::Pack;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -61,6 +63,42 @@ impl Content {
             Layer::Folder(f) => f.join(&path).is_file(),
             Layer::Pack(p) => p.has(&path),
         })
+    }
+
+    /// Every file in `folder` with this ending, without the folder and the ending. What comes
+    /// with the game goes before what addons bring.
+    pub fn list(&self, folder: &str, ending: &str) -> Vec<String> {
+        fn walk(at: &Path, name: &str, depth: usize, out: &mut Vec<String>) {
+            for e in fs::read_dir(at).into_iter().flatten().flatten() {
+                let name = format!("{name}{}", e.file_name().to_string_lossy().to_lowercase());
+                match e.file_type() {
+                    Ok(t) if t.is_dir() && depth < 24 => {
+                        walk(&e.path(), &format!("{name}/"), depth + 1, out);
+                    }
+                    _ => out.push(name),
+                }
+            }
+        }
+        let (mut games, mut all) = (Vec::new(), Vec::new());
+        for l in &self.layers {
+            match l {
+                Layer::Folder(f) => walk(&f.join(folder), "", 0, &mut all),
+                Layer::Pack(p) => {
+                    let inside = p
+                        .names()
+                        .filter_map(|n| n.strip_prefix(folder)?.strip_prefix('/'));
+                    let to = if p.from_game() { &mut games } else { &mut all };
+                    to.extend(inside.map(String::from));
+                }
+            }
+        }
+        let names = |found: Vec<String>| {
+            let names = found.iter().filter_map(|n| n.strip_suffix(ending));
+            names.map(String::from).collect::<BTreeSet<_>>()
+        };
+        let (games, all) = (names(games), names(all));
+        let rest: Vec<String> = all.difference(&games).cloned().collect();
+        games.into_iter().chain(rest).collect()
     }
 
     /// Everything that comes with the game, without Workshop addons.

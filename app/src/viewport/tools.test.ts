@@ -1,0 +1,138 @@
+import * as THREE from "three";
+import { beforeEach, expect, it } from "vitest";
+import type { Command } from "../commands";
+import { AXIS } from "./geometry";
+import { Tools, type Selection, type ToolSettings, type Views } from "./tools";
+import type { World } from "./world";
+
+// One block, 64 wide, seen from the top. One pixel is one unit, and 0 0 is in the corner.
+const pane = { id: "top" as const, x: 0, y: 0, w: 500, h: 500 };
+const box = new THREE.Box3(new THREE.Vector3(96, 96, 0), new THREE.Vector3(160, 160, 32));
+const map = { items: [{ key: 7, kind: "brush", parent: null, sides: 6 }] };
+const world = {
+  map,
+  item: () => map.items[0],
+  bounds: (keys: number[] | null) => (keys?.length ? box.clone() : new THREE.Box3()),
+  owner: () => 7,
+  pickFlat: (_a: number, _b: number, x: number, y: number) => (x >= 96 && x <= 160 && y >= 96 && y <= 160 ? 0 : null),
+  inside: () => [7],
+} as unknown as World;
+
+let done: Command[];
+let shown: (Command | null)[];
+let picked: Selection[];
+let tools: Tools;
+const views: Views = {
+  world,
+  ray: ({ x, y }) => new THREE.Ray(new THREE.Vector3(x, y, 9999), AXIS[2].clone().negate()),
+  project: (_p, p) => [p.x, p.y],
+  axes: () => ({ right: 0, up: 1, depth: 2 }),
+  scaleAt: () => 1,
+  redraw: () => {},
+  preview: (c) => void shown.push(c),
+  commit: (c) => void done.push(c),
+  onSelect: (s) => void picked.push(s),
+};
+const at = (x: number, y: number) => ({ pane, x, y });
+const press = (code: string, key = "", shiftKey = false) => tools.key({ code, key, shiftKey, ctrlKey: false });
+const drag = (x0: number, y0: number, x1: number, y1: number, shift = false) => {
+  tools.down(at(x0, y0), shift);
+  tools.move(at((x0 + x1) / 2, (y0 + y1) / 2), shift);
+  tools.move(at(x1, y1), shift);
+  tools.up(at(x1, y1), shift);
+};
+const use = (some: Partial<ToolSettings>) => tools.set({ ...tools.settings, ...some });
+const moved = (c: Command) => (c.do === "transform" ? [c.matrix[3], c.matrix[7], c.matrix[11]] : null);
+
+beforeEach(() => {
+  [done, shown, picked] = [[], [], []];
+  tools = new Tools(views);
+});
+
+it("selects on a click, and lets go on empty space", () => {
+  drag(100, 100, 101, 100);
+  drag(300, 300, 300, 300);
+  expect(picked).toEqual([
+    { keys: [7], faces: [] },
+    { keys: [], faces: [] },
+  ]);
+  expect(done).toEqual([]);
+});
+
+it("drags what is selected along the grid", () => {
+  tools.select({ keys: [7], faces: [] });
+  drag(120, 120, 143, 119);
+  expect(done.map(moved)).toEqual([[16, 0, 0]]);
+  expect(shown.at(-1)).toEqual(done[0]);
+});
+
+it("moves by a typed amount along one axis", () => {
+  tools.select({ keys: [7], faces: [] });
+  tools.move(at(120, 120), false);
+  press("KeyG");
+  press("KeyZ");
+  for (const c of "-24") press("", c);
+  press("Enter");
+  expect(done.map(moved)).toEqual([[0, 0, -24]]);
+});
+
+it("changes nothing after Escape", () => {
+  tools.select({ keys: [7], faces: [] });
+  tools.move(at(120, 120), false);
+  press("KeyG");
+  tools.move(at(200, 200), false);
+  expect(shown.at(-1)).not.toBeNull();
+  expect(press("Escape")).toBe(true);
+  expect(shown.at(-1)).toBeNull();
+  expect(done).toEqual([]);
+  expect(press("Escape")).toBe(false);
+});
+
+it("copies with Shift", () => {
+  tools.select({ keys: [7], faces: [] });
+  drag(120, 120, 184, 120, true);
+  expect(done).toEqual([{ do: "duplicate", keys: [7], by: [64, 0, 0] }]);
+});
+
+it("draws a block as low and high as the last selected thing", () => {
+  tools.select({ keys: [7], faces: [] });
+  use({ tool: "block", material: "a" });
+  drag(203, 250, 262, 200);
+  const [c] = done;
+  if (c.do !== "addBlock") throw c;
+  const ends = [0, 1, 2].map((i) => [c.low[i], c.high[i]].sort((a, b) => a - b));
+  expect(ends).toEqual([
+    [208, 256],
+    [208, 256],
+    [0, 32],
+  ]);
+});
+
+it("makes no flat block", () => {
+  use({ tool: "block" });
+  drag(200, 200, 203, 260);
+  expect(done).toEqual([]);
+});
+
+it("resizes with a handle and keeps the other side", () => {
+  tools.select({ keys: [7], faces: [] });
+  use({ tool: "scale" });
+  drag(170, 128, 234, 128);
+  // Handles need no exact hit, so find where the sides end up.
+  const [c] = done;
+  if (c?.do !== "transform") throw new Error("no resize");
+  const x = (n: number) => c.matrix[0] * n + c.matrix[3];
+  expect(x(96)).toBeCloseTo(96);
+  expect(x(160)).toBeGreaterThan(200);
+  expect(x(160) % 16).toBeCloseTo(0);
+});
+
+it("cuts along the drawn line", () => {
+  use({ tool: "cut" });
+  drag(128, 90, 128, 170);
+  const [c] = done;
+  if (c.do !== "cut") throw c;
+  expect(c.keys).toEqual([7]);
+  expect(c.point[0]).toBe(128);
+  expect(Math.abs(c.normal[0])).toBe(1);
+});

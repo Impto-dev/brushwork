@@ -4,6 +4,8 @@ import { invoke } from "@tauri-apps/api/core";
 export type Vec3 = [number, number, number];
 
 export interface Item {
+  /** Stays the same while the map is open. */
+  key: number;
   kind: "brush" | "entity";
   id: string;
   /** Class for entities, main material for brushes. */
@@ -27,15 +29,24 @@ export interface Item {
   edges: [number, number];
 }
 
+/** What the buttons need to know after a change. */
+export interface About {
+  path: string | null;
+  changed: boolean;
+  undo: string | null;
+  redo: string | null;
+  /** What to select now, when that changed. */
+  select: number[] | null;
+}
+
 export interface MapData {
-  path: string;
   items: Item[];
   materials: string[];
   batches: { material: number; start: number; count: number }[];
   /** Position, normal, texture position, blend: 9 numbers for each point. */
   vertices: Float32Array;
   indices: Uint32Array;
-  /** Item, first index, index count for each side. */
+  /** Item, first index, index count, side number: 4 numbers for each side. */
   faces: Uint32Array;
   /** Two positions for each line. */
   edges: Float32Array;
@@ -61,6 +72,8 @@ export interface MaterialData {
 }
 
 export interface ModelData {
+  /** Made to stand still: `prop_static`. */
+  still: boolean;
   meshes: { material: string; start: number; count: number }[];
   vertices: Float32Array;
   indices: Uint32Array;
@@ -81,11 +94,10 @@ export function unpack(reply: ArrayBuffer): { head: unknown; at: number } {
 
 export function readMap(reply: ArrayBuffer): MapData {
   const { head, at } = unpack(reply);
-  const { path, scene, lengths } = head as { path: string; scene: Omit<MapData, "path">; lengths: number[] };
+  const { scene, lengths } = head as { scene: MapData; lengths: number[] };
   const [v, i, f, e] = lengths;
   return {
     ...scene,
-    path,
     vertices: new Float32Array(reply, at, v),
     indices: new Uint32Array(reply, at + v * 4, i),
     faces: new Uint32Array(reply, at + (v + i) * 4, f),
@@ -107,17 +119,17 @@ export function readMaterial(reply: ArrayBuffer): MaterialData | null {
 
 export function readModel(reply: ArrayBuffer): ModelData | null {
   const { head, at } = unpack(reply);
-  const m = head as (Pick<ModelData, "meshes"> & { lengths: [number, number] }) | null;
+  const m = head as (Pick<ModelData, "meshes" | "still"> & { lengths: [number, number] }) | null;
   return (
     m && {
       meshes: m.meshes,
+      still: m.still,
       vertices: new Float32Array(reply, at, m.lengths[0]),
       indices: new Uint32Array(reply, at + m.lengths[0] * 4, m.lengths[1]),
     }
   );
 }
 
-export const openMap = async (path: string) => readMap(await invoke<ArrayBuffer>("open_map", { path }));
 export const loadMaterial = async (name: string) => readMaterial(await invoke<ArrayBuffer>("load_material", { name }));
 export const loadModel = async (path: string, skin: number) => readModel(await invoke<ArrayBuffer>("load_model", { path, skin }));
 
@@ -125,3 +137,41 @@ export const loadModel = async (path: string, skin: number) => readModel(await i
 export const isTool = (material: string) => material.startsWith("tools/") && !material.startsWith("tools/toolsblack");
 
 export const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
+
+export interface ClassKey {
+  name: string;
+  kind: string;
+  label: string;
+  default: string;
+  about: string;
+  choices: [string, string][];
+}
+
+/** A kind of entity, from the game's own definition files. */
+export interface EntityClass {
+  name: string;
+  /** Made from brushes instead of being a point. */
+  solid: boolean;
+  about: string;
+  keys: ClassKey[];
+}
+
+export interface Picture {
+  width: number;
+  height: number;
+  /** Size of the full texture. */
+  size: [number, number];
+  data: Uint8ClampedArray<ArrayBuffer>;
+}
+
+export async function loadPicture(name: string): Promise<Picture | null> {
+  const reply = await invoke<ArrayBuffer>("load_picture", { name });
+  const { head, at } = unpack(reply);
+  const p = head as Omit<Picture, "data"> | null;
+  return p && { ...p, data: new Uint8ClampedArray(reply, at, p.width * p.height * 4) };
+}
+
+export async function listAssets(models: boolean): Promise<string[]> {
+  const text = new TextDecoder().decode(await invoke<ArrayBuffer>("list_assets", { models }));
+  return text ? text.split("\n") : [];
+}

@@ -1,0 +1,293 @@
+//! The open map: changing it, undo, and saving it without ever losing work.
+
+use edit::{Applied, Command};
+use std::fs::{self, File};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use vmf::Document;
+
+/// Copies share everything that did not change, so many steps cost little memory.
+const MOST_STEPS: usize = 500;
+
+/// One version of the map. `number` is never used twice, so it can tell versions apart.
+#[derive(Clone)]
+struct Version {
+    map: Document,
+    number: u64,
+}
+
+pub struct Session {
+    /// `None` for a new map that has not been saved yet.
+    pub path: Option<PathBuf>,
+    now: Version,
+    /// The version before each change, with the name of the change.
+    undo: Vec<(&'static str, Version)>,
+    redo: Vec<(&'static str, Version)>,
+    last_number: u64,
+    saved: Option<u64>,
+    /// What the file held when we last read or wrote it.
+    on_disk: Vec<u8>,
+}
+
+/// Saving would overwrite someone else's work.
+pub const CHANGED: &str =
+    "This map was changed by another program since you opened it. Use Save as to keep both.";
+
+impl Session {
+    pub fn new_map() -> Session {
+        Session::with(None, edit::new_map(), Vec::new())
+    }
+
+    fn with(path: Option<PathBuf>, map: Document, on_disk: Vec<u8>) -> Session {
+        Session {
+            path,
+            now: Version { map, number: 0 },
+            undo: Vec::new(),
+            redo: Vec::new(),
+            last_number: 0,
+            saved: Some(0),
+            on_disk,
+        }
+    }
+
+    pub fn open(path: &Path) -> Result<Session, String> {
+        let data = fs::read(path).map_err(|e| format!("The map could not be read. {e}"))?;
+        Ok(Session::with(Some(path.into()), read_map(&data)?, data))
+    }
+
+    /// Brings back work from a session that did not close properly.
+    /// `disk` is what the map's own file held back then, as length and time.
+    pub fn recover(
+        data: &[u8],
+        path: Option<PathBuf>,
+        disk: Option<(u64, u64)>,
+    ) -> Result<Session, String> {
+        let same = path
+            .as_deref()
+            .filter(|p| disk.is_some() && stamp(p) == disk);
+        // When the file has changed since, `save` notices that and asks for another name.
+        let on_disk = same.and_then(|p| fs::read(p).ok()).unwrap_or_default();
+        let mut s = Session::with(path, read_map(data)?, on_disk);
+        s.saved = None;
+        Ok(s)
+    }
+
+    pub fn map(&self) -> &Document {
+        &self.now.map
+    }
+
+    pub fn number(&self) -> u64 {
+        self.now.number
+    }
+
+    pub fn changed(&self) -> bool {
+        self.saved != Some(self.now.number)
+    }
+
+    pub fn undo_name(&self) -> Option<&'static str> {
+        self.undo.last().map(|u| u.0)
+    }
+
+    pub fn redo_name(&self) -> Option<&'static str> {
+        self.redo.last().map(|r| r.0)
+    }
+
+    pub fn edit(&mut self, command: &Command) -> Result<Applied, String> {
+        let done = edit::apply(&self.now.map, command)?;
+        self.last_number += 1;
+        let next = Version {
+            map: done.map.clone(),
+            number: self.last_number,
+        };
+        self.undo
+            .push((command.name(), std::mem::replace(&mut self.now, next)));
+        if self.undo.len() > MOST_STEPS {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+        Ok(done)
+    }
+
+    pub fn undo(&mut self) -> bool {
+        let Some((name, before)) = self.undo.pop() else {
+            return false;
+        };
+        self.redo
+            .push((name, std::mem::replace(&mut self.now, before)));
+        true
+    }
+
+    pub fn redo(&mut self) -> bool {
+        let Some((name, after)) = self.redo.pop() else {
+            return false;
+        };
+        self.undo
+            .push((name, std::mem::replace(&mut self.now, after)));
+        true
+    }
+
+    pub fn save(&mut self) -> Result<(), String> {
+        let path = self
+            .path
+            .clone()
+            .ok_or("Choose where to save this map first.")?;
+        // If the file was deleted, saving simply brings it back.
+        if fs::read(&path).is_ok_and(|now| now != self.on_disk) {
+            return Err(CHANGED.into());
+        }
+        self.save_as(&path)
+    }
+
+    pub fn save_as(&mut self, path: &Path) -> Result<(), String> {
+        let data = self.now.map.to_bytes();
+        write_safely(path, &data).map_err(|e| format!("The map was not saved. {e}"))?;
+        self.path = Some(path.into());
+        self.on_disk = data;
+        self.saved = Some(self.now.number);
+        Ok(())
+    }
+}
+
+fn read_map(data: &[u8]) -> Result<Document, String> {
+    let map = Document::parse(data)
+        .map_err(|e| format!("This file is damaged or is not a map. Problem on {e}."))?;
+    if map.blocks("world").next().is_none() {
+        return Err("This file is not a map. It has no world section.".into());
+    }
+    Ok(map)
+}
+
+/// Length and time of a file, to notice changes.
+pub fn stamp(path: &Path) -> Option<(u64, u64)> {
+    let m = fs::metadata(path).ok()?;
+    let time = m
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    Some((m.len(), time.as_millis() as u64))
+}
+
+/// Writes a new file next to the old one, then swaps them. A crash or a full disk
+/// half way through leaves the old file as it was.
+pub fn write_safely(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let part = path.with_file_name(format!("{name}.saving"));
+    let swap = || {
+        let mut f = File::create(&part)?;
+        f.write_all(data)?;
+        f.sync_all()?;
+        drop(f);
+        fs::rename(&part, path)
+    };
+    swap().inspect_err(|_| {
+        let _ = fs::remove_file(&part);
+    })
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+
+    const MAP: &[u8] = b"world\r\n{\r\n\t\"id\" \"1\" // mine\r\n}\r\n";
+
+    pub fn folder(name: &str) -> PathBuf {
+        let f = std::env::temp_dir().join(format!("gme-{name}-{}", std::process::id()));
+        fs::create_dir_all(&f).unwrap();
+        f
+    }
+
+    fn block() -> Command {
+        Command::AddBlock {
+            low: [0.0; 3],
+            high: [64.0; 3],
+            material: "a".into(),
+        }
+    }
+
+    #[test]
+    fn saving_keeps_every_byte() {
+        let f = folder("save");
+        fs::write(f.join("a.vmf"), MAP).unwrap();
+        let mut m = Session::open(&f.join("a.vmf")).unwrap();
+        m.save().unwrap();
+        m.save_as(&f.join("b.vmf")).unwrap();
+        assert_eq!(fs::read(f.join("a.vmf")).unwrap(), MAP);
+        assert_eq!(fs::read(f.join("b.vmf")).unwrap(), MAP);
+        assert_eq!(
+            fs::read_dir(&f).unwrap().count(),
+            2,
+            "nothing is left behind"
+        );
+        // Deleted while open: saving brings it back.
+        fs::remove_file(f.join("b.vmf")).unwrap();
+        m.save().unwrap();
+        assert_eq!(fs::read(f.join("b.vmf")).unwrap(), MAP);
+        fs::remove_dir_all(f).unwrap();
+    }
+
+    #[test]
+    fn undo_goes_back_to_the_very_same_file() {
+        let f = folder("undo");
+        fs::write(f.join("a.vmf"), MAP).unwrap();
+        let mut m = Session::open(&f.join("a.vmf")).unwrap();
+        m.edit(&block()).unwrap();
+        m.edit(&block()).unwrap();
+        let two = m.map().to_bytes();
+        assert!(m.changed() && m.undo_name() == Some("Add block"));
+        m.save().unwrap();
+        assert!(!m.changed());
+        assert!(m.undo() && m.changed() && m.undo() && !m.undo());
+        assert_eq!(m.map().to_bytes(), MAP);
+        assert!(m.redo() && m.redo() && !m.redo());
+        assert!(!m.changed(), "this is what was saved");
+        assert_eq!(m.map().to_bytes(), two);
+        // A refused edit leaves no step behind.
+        m.undo();
+        assert!(m.edit(&Command::Delete { keys: vec![0] }).is_err());
+        assert_eq!(m.redo_name(), Some("Add block"));
+        m.edit(&block()).unwrap();
+        assert!(m.redo_name().is_none() && m.changed());
+        fs::remove_dir_all(f).unwrap();
+    }
+
+    #[test]
+    fn saving_does_not_overwrite_other_changes() {
+        let f = folder("changed");
+        let path = f.join("a.vmf");
+        fs::write(&path, MAP).unwrap();
+        let mut m = Session::open(&path).unwrap();
+        fs::write(&path, "world { }").unwrap();
+        assert_eq!(m.save(), Err(CHANGED.into()));
+        assert_eq!(fs::read(&path).unwrap(), b"world { }");
+        fs::remove_dir_all(f).unwrap();
+    }
+
+    #[test]
+    fn a_failed_save_keeps_the_old_map() {
+        let f = folder("failed");
+        let path = f.join("a.vmf");
+        fs::write(&path, MAP).unwrap();
+        let mut m = Session::open(&path).unwrap();
+        m.edit(&block()).unwrap();
+        // A folder in the way makes the write fail.
+        fs::create_dir(f.join("a.vmf.saving")).unwrap();
+        assert!(m.save().is_err() && m.changed());
+        assert_eq!(fs::read(&path).unwrap(), MAP);
+        fs::remove_dir_all(f).unwrap();
+    }
+
+    #[test]
+    fn other_files_are_refused() {
+        let f = folder("other");
+        for (name, text) in [
+            ("a", "hello { \"x\" }"),
+            ("b", "\"key\" \"value\""),
+            ("c", ""),
+        ] {
+            fs::write(f.join(name), text).unwrap();
+            assert!(Session::open(&f.join(name)).is_err(), "{name}");
+        }
+        fs::remove_dir_all(f).unwrap();
+    }
+}

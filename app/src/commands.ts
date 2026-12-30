@@ -1,0 +1,48 @@
+import { invoke } from "@tauri-apps/api/core";
+import type { Vec3 } from "./map";
+import { readMap, unpack, type About, type MapData } from "./map";
+
+/** One side of one brush. */
+export interface FaceId {
+  key: number;
+  side: number;
+}
+
+/** Every change to a map. The Rust side checks each one before it touches the map. */
+export type Command =
+  | { do: "addBlock"; low: Vec3; high: Vec3; material: string }
+  | { do: "addEntity"; class: string; origin: Vec3; values: [string, string][] }
+  | { do: "delete"; keys: number[] }
+  | { do: "duplicate"; keys: number[]; by: Vec3 }
+  | { do: "transform"; keys: number[]; matrix: number[]; textureLock: boolean }
+  | { do: "pushFace"; face: FaceId; by: number }
+  | { do: "extrude"; face: FaceId; by: number }
+  | { do: "drawOnFace"; face: FaceId; corners: Vec3[]; by: number; material: string }
+  | { do: "cut"; keys: number[]; point: Vec3; normal: Vec3 }
+  | { do: "hollow"; keys: number[]; wall: number }
+  | { do: "paint"; faces: FaceId[]; keys: number[]; material: string }
+  | { do: "texture"; faces: FaceId[]; shift: [number | null, number | null]; scale: [number | null, number | null]; turn: number }
+  | { do: "fitTexture"; faces: FaceId[]; size: [number, number] }
+  | { do: "alignTexture"; faces: FaceId[] }
+  | { do: "setValues"; keys: number[]; values: [string, string][] }
+  | { do: "tie"; keys: number[]; class: string }
+  | { do: "untie"; keys: number[] };
+
+export interface Opened {
+  map: MapData;
+  about: About;
+}
+
+const whole = (reply: ArrayBuffer): Opened => ({ map: readMap(reply), about: (unpack(reply).head as { about: About }).about });
+
+export const openMap = async (path: string) => whole(await invoke<ArrayBuffer>("open_map", { path }));
+export const newMap = async () => whole(await invoke<ArrayBuffer>("new_map"));
+export const restoreWork = async (folder: string) => whole(await invoke<ArrayBuffer>("restore_work", { folder }));
+export const editMap = async (command: Command) => whole(await invoke<ArrayBuffer>("edit_map", { command }));
+export const undoMap = async (redo: boolean) => whole(await invoke<ArrayBuffer>("undo", { redo }));
+
+/** What a command would change, without changing it. */
+export async function previewMap(command: Command): Promise<{ map: MapData; hide: number[] }> {
+  const reply = await invoke<ArrayBuffer>("preview", { command });
+  return { map: readMap(reply), hide: (unpack(reply).head as { about: { hide: number[] } }).about.hide };
+}

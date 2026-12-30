@@ -18,7 +18,7 @@ describe("replies from the Rust side", () => {
     new Float32Array(data.buffer, 0, 2).set([1.5, 2.5]);
     new Uint32Array(data.buffer, 8, 2).set([7, 8]);
     new Float32Array(data.buffer, 16, 1).set([9]);
-    const map = readMap(reply({ path: "a", scene: { items: [], materials: [], batches: [] }, lengths: [2, 1, 1, 1] }, data));
+    const map = readMap(reply({ scene: { items: [], materials: [], batches: [] }, lengths: [2, 1, 1, 1] }, data));
     expect([...map.vertices, ...map.indices, ...map.faces, ...map.edges]).toEqual([1.5, 2.5, 7, 8, 9]);
   });
   it("reads texture sizes, and nothing for missing files", () => {

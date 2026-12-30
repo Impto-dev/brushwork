@@ -26,14 +26,15 @@ fn ints(n: &[u32]) -> Vec<u8> {
     n.iter().flat_map(|n| n.to_le_bytes()).collect()
 }
 
-pub fn scene(path: &str, s: &Scene) -> Vec<u8> {
+/// A scene with a few extra facts next to it.
+pub fn scene(s: &Scene, about: serde_json::Value) -> Vec<u8> {
     let lengths = [
         s.vertices.len(),
         s.indices.len(),
         s.faces.len(),
         s.edges.len(),
     ];
-    let head = json!({ "path": path, "scene": s, "lengths": lengths });
+    let head = json!({ "scene": s, "lengths": lengths, "about": about });
     let parts = [
         floats(&s.vertices),
         ints(&s.indices),
@@ -43,12 +44,33 @@ pub fn scene(path: &str, s: &Scene) -> Vec<u8> {
     join(&head, &parts)
 }
 
+/// A small picture of a material for the asset shelf.
+pub fn picture(content: &Content, name: &str) -> Vec<u8> {
+    let texture = Material::load(content, name).and_then(|m| {
+        let keys = ["$basetexture", "%tooltexture", "$iris", "$normalmap"];
+        keys.iter().find_map(|k| texture(content, &m, k))
+    });
+    let Some(t) = texture else {
+        return join(&(), &[]);
+    };
+    let small = t.small(128);
+    let head = json!({ "width": small.width, "height": small.height, "size": [t.width, t.height] });
+    join(&head, &[small.data])
+}
+
+fn texture(content: &Content, m: &Material, key: &str) -> Option<Texture> {
+    let name = m.get(key)?;
+    let name = name.strip_suffix(".vtf").unwrap_or(name);
+    let data = content.read(&format!("materials/{name}.vtf"))?;
+    Texture::parse(&data, LARGEST_TEXTURE)
+}
+
 /// The start of the JSON is `null` when the game has no such model.
 pub fn model(m: Option<&Model>) -> Vec<u8> {
     let Some(m) = m else {
         return join(&(), &[]);
     };
-    let head = json!({ "meshes": m.meshes, "lengths": [m.vertices.len(), m.indices.len()] });
+    let head = json!({ "meshes": m.meshes, "still": m.still, "lengths": [m.vertices.len(), m.indices.len()] });
     join(&head, &[floats(&m.vertices), ints(&m.indices)])
 }
 
@@ -56,12 +78,7 @@ pub fn material(content: &Content, name: &str) -> Vec<u8> {
     let Some(m) = Material::load(content, name) else {
         return join(&(), &[]);
     };
-    let texture = |key: &str| {
-        let name = m.get(key)?;
-        let name = name.strip_suffix(".vtf").unwrap_or(name);
-        let data = content.read(&format!("materials/{name}.vtf"))?;
-        Texture::parse(&data, LARGEST_TEXTURE)
-    };
+    let texture = |key: &str| texture(content, &m, key);
     // Some materials have no main texture, only one for an effect or for the old editor.
     let first = ["$basetexture", "%tooltexture", "$iris"];
     // Water and mirrors get their look from the scene around them, so they show as one colour.

@@ -1,8 +1,11 @@
 // Draws the 3D view and the three flat views with one renderer.
 // Source's axes are used as they are: X right, Y forward, Z up, in map units.
 import * as THREE from "three";
+import { previewMap, type Command } from "../commands";
 import type { MapData } from "../map";
+import { Assets } from "./assets";
 import { gridStep, paneAt, panesFor, type Pane, type PaneId, type ViewLayout } from "./layout";
+import { Tools, type At, type Mark, type Selection, type ToolSettings, type Views } from "./tools";
 import { World } from "./world";
 
 /** Source maps end 16384 units from the centre. */
@@ -11,6 +14,7 @@ const BACK_3D = 0x393939;
 const BACK_FLAT = 0x262626;
 const MINOR = 0x333333;
 const MAJOR = 0x454545;
+const MARKS = { x: "#ec4b5e", y: "#86c232", z: "#4a8ff0", main: "#ffd23f", face: "#ff9a3c" };
 const AXES = [0x9c3b4a, 0x5f8a2b, 0x35659f];
 
 /** Right, forward and up for each key while looking around. */
@@ -31,12 +35,25 @@ interface FlatView {
   unitsPerPx: number;
 }
 
-export class Viewport {
+export class Viewport implements Views {
   onPointer: (text: string) => void = () => {};
-  onPick: (item: number | null) => void = () => {};
+  onSelect: (selection: Selection) => void = () => {};
+  /** Carry out a command. `shown` is the last one that worked in the preview. */
+  onCommand: (command: Command, shown: Command | null) => void = () => {};
   /** More of the map has loaded. */
-  onLoad: (world: World) => void = () => {};
+  onLoad: (missing: ReturnType<World["missing"]>) => void = () => {};
   world: World | null = null;
+  readonly assets: Assets;
+  private tools = new Tools(this);
+  private ghost: World | null = null;
+  private wanted: Command | null = null;
+  private asking = false;
+  /** Goes up when earlier previews no longer matter. */
+  private round = 0;
+  private shown: Command | null = null;
+  /** Why the change under the mouse is not possible. */
+  private problem = "";
+  private overlay: CanvasRenderingContext2D;
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private flatScene = new THREE.Scene();
@@ -54,17 +71,29 @@ export class Viewport {
   private layout: ViewLayout = "one";
   private panes: Pane[] = [];
   private queued = 0;
-  private drag: { pane: Pane; does: "turn" | "slide" | "look" | "pick"; x: number; y: number; moved: number } | null = null;
+  private drag: { pane: Pane; does: "turn" | "slide" | "look" | "pick"; x: number; y: number } | null = null;
+  private held: Pane | null = null;
   /** Movement keys held while looking around. */
   private keys = new Set<string>();
   private lastFly = 0;
   private stop = new AbortController();
   private watcher: ResizeObserver;
 
-  constructor(private canvas: HTMLCanvasElement) {
+  constructor(
+    private canvas: HTMLCanvasElement,
+    overlay: HTMLCanvasElement,
+  ) {
+    this.overlay = overlay.getContext("2d")!;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     this.renderer.setPixelRatio(window.devicePixelRatio);
     this.renderer.autoClear = false;
+    this.assets = new Assets(Math.min(8, this.renderer.capabilities.getMaxAnisotropy()));
+    this.assets.onChange = () => {
+      this.world?.update();
+      this.ghost?.update();
+      if (this.world) this.onLoad(this.world.missing());
+      this.redraw();
+    };
     this.scene.fog = new THREE.Fog(BACK_3D, 1500, 7000);
     this.floor.add(
       lines(floorGrid(8192, 64, 512), 0x474747),
@@ -95,67 +124,194 @@ export class Viewport {
     window.addEventListener("keyup", held, { signal: this.stop.signal });
     window.addEventListener("blur", () => this.endDrag(), { signal: this.stop.signal });
     on("pointercancel", () => this.endDrag());
-    on("pointerleave", () => this.onPointer(""));
+    on("pointerleave", () => {
+      this.onPointer("");
+      this.tools.leave();
+    });
     on("wheel", (e) => this.wheel(e), false);
     this.watcher = new ResizeObserver(() => this.resize());
     this.watcher.observe(canvas.parentElement!);
     this.resize();
   }
 
-  setMap(map: MapData | null) {
+  /** Shows a map. `fresh` means another map than before, so the views start over. */
+  setMap(map: MapData | null, fresh: boolean) {
+    this.dropPreview();
     if (this.world) {
       this.scene.remove(this.world.solid);
       this.flatScene.remove(this.world.flat);
       this.world.dispose();
     }
     this.world = null;
-    this.floor.visible = !map;
+    if (fresh) this.tools.cancel();
     if (!map) return this.redraw();
-    const world = new World(map, Math.min(8, this.renderer.capabilities.getMaxAnisotropy()), () => {
-      this.onLoad(world);
-      this.redraw();
-    });
-    this.world = world;
-    this.scene.add(world.solid);
-    this.flatScene.add(world.flat);
+    this.world = new World(map, this.assets);
+    this.scene.add(this.world.solid);
+    this.flatScene.add(this.world.flat);
+    if (fresh) this.startView(map);
+    this.onLoad(this.world.missing());
+    this.redraw();
+  }
+
+  private startView(map: MapData) {
+    if (!map.items.length) {
+      Object.assign(this, { yaw: -2.2, pitch: 0.5, distance: 900 });
+      this.target.set(0, 0, 32);
+      for (const v of Object.values(this.flat)) Object.assign(v, { center: [0, 0], unitsPerPx: 2 });
+      return;
+    }
     this.frame(null);
     // Start where a player would, if the map says where that is.
     const start = map.items.find((i) => i.label.startsWith("info_player") && i.origin);
-    if (start) {
-      this.yaw = THREE.MathUtils.degToRad(start.angles[1]) + Math.PI;
-      this.pitch = 0.12;
-      this.distance = 256;
-      this.target.set(...start.origin!).add(new THREE.Vector3(0, 0, 64)).addScaledVector(this.outward(), -this.distance);
-    }
-    this.onLoad(world);
+    if (!start) return;
+    this.yaw = THREE.MathUtils.degToRad(start.angles[1]) + Math.PI;
+    this.pitch = 0.12;
+    this.distance = 256;
+    this.target.set(...start.origin!).add(new THREE.Vector3(0, 0, 64)).addScaledVector(this.outward(), -this.distance);
+  }
+
+  select(selection: Selection) {
+    this.world?.select(selection.keys, selection.faces);
+    this.tools.select(selection);
     this.redraw();
   }
 
-  select(item: number | null) {
-    this.world?.select(item);
-    this.redraw();
+  setTools(settings: ToolSettings) {
+    this.tools.set(settings);
+    this.canvas.style.cursor = ["block", "cut", "entity"].includes(settings.tool) ? "crosshair" : "default";
   }
 
   showTools(show: boolean) {
-    this.world?.showTools(show);
+    this.assets.materials.showTools(show);
     this.redraw();
   }
 
+  showFloor(show: boolean) {
+    this.floor.visible = show;
+    this.redraw();
+  }
+
+  /** Lets the tools use a key first. Says whether they did. */
+  key(e: KeyboardEvent): boolean {
+    return this.drag === null && this.tools.key(e);
+  }
+
+  // What the tools need
+
+  preview(command: Command | null) {
+    this.wanted = command;
+    if (!command) this.dropPreview();
+    else if (!this.asking) void this.ask();
+  }
+
+  commit(command: Command) {
+    this.wanted = null;
+    this.round++;
+    const { shown } = this;
+    this.onCommand(command, shown);
+  }
+
+  /** Puts everything back as it is in the map. */
+  dropPreview() {
+    this.wanted = null;
+    this.round++;
+    this.shown = null;
+    this.problem = "";
+    if (!this.ghost) return;
+    this.scene.remove(this.ghost.solid);
+    this.flatScene.remove(this.ghost.flat);
+    this.ghost.dispose();
+    this.ghost = null;
+    this.world?.hide([]);
+    this.world?.select(this.tools.selection.keys, this.tools.selection.faces);
+    this.redraw();
+  }
+
+  /** Asks for one preview at a time and skips to the newest, so it never falls behind the mouse. */
+  private async ask() {
+    this.asking = true;
+    while (this.wanted) {
+      const command = this.wanted;
+      const { round } = this;
+      this.wanted = null;
+      try {
+        const { map, hide } = await previewMap(command);
+        if (round !== this.round) continue;
+        const old = this.ghost;
+        if (old) {
+          this.scene.remove(old.solid);
+          this.flatScene.remove(old.flat);
+        }
+        this.ghost = new World(map, this.assets);
+        old?.dispose();
+        this.scene.add(this.ghost.solid);
+        this.flatScene.add(this.ghost.flat);
+        this.ghost.select(map.items.filter((i) => i.parent === null).map((i) => i.key), []);
+        this.world?.select([], []);
+        this.world?.hide(hide);
+        this.shown = command;
+        this.problem = "";
+      } catch (e) {
+        if (round === this.round) this.problem = String(e);
+      }
+      this.redraw();
+    }
+    this.asking = false;
+  }
+
+  ray({ pane, x, y }: At): THREE.Ray {
+    if (pane.id !== "3d") {
+      const v = this.flat[pane.id];
+      const [a, b] = toMap(pane, v, x, y);
+      const depth = 3 - v.right - v.up;
+      const far = depth === 1 ? -WORLD * 2 : WORLD * 2;
+      const origin = new THREE.Vector3().setComponent(v.right, a).setComponent(v.up, b).setComponent(depth, far);
+      return new THREE.Ray(origin, new THREE.Vector3().setComponent(depth, -Math.sign(far)));
+    }
+    const caster = new THREE.Raycaster();
+    caster.setFromCamera(new THREE.Vector2(((x - pane.x) / pane.w) * 2 - 1, 1 - ((y - pane.y) / pane.h) * 2), this.camera);
+    return caster.ray;
+  }
+
+  project(pane: Pane, p: THREE.Vector3): [number, number] | null {
+    if (pane.id !== "3d") {
+      const v = this.flat[pane.id];
+      const [a, b] = [p.getComponent(v.right), p.getComponent(v.up)];
+      return [pane.x + pane.w / 2 + (a - v.center[0]) / v.unitsPerPx, pane.y + pane.h / 2 - (b - v.center[1]) / v.unitsPerPx];
+    }
+    const c = p.clone().applyMatrix4(this.camera.matrixWorldInverse);
+    if (c.z > -this.camera.near) return null;
+    c.applyMatrix4(this.camera.projectionMatrix);
+    return [pane.x + ((c.x + 1) / 2) * pane.w, pane.y + ((1 - c.y) / 2) * pane.h];
+  }
+
+  axes(pane: Pane) {
+    if (pane.id === "3d") return null;
+    const { right, up } = this.flat[pane.id];
+    return { right, up, depth: 3 - right - up };
+  }
+
+  scaleAt(pane: Pane, p: THREE.Vector3): number {
+    if (pane.id !== "3d") return this.flat[pane.id].unitsPerPx;
+    const away = Math.max(this.camera.near, -p.clone().applyMatrix4(this.camera.matrixWorldInverse).z);
+    return (2 * away * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))) / pane.h;
+  }
+
   /** Moves every view so one thing, or the whole map, fills it. */
-  frame(item: number | null) {
+  frame(keys: number[] | null) {
     if (!this.world) return;
-    const box = this.world.bounds(item);
+    const box = this.world.bounds(keys);
     if (box.isEmpty()) return;
     const [center, size] = [box.getCenter(new THREE.Vector3()), box.getSize(new THREE.Vector3())];
     this.target.copy(center);
     this.distance = THREE.MathUtils.clamp(size.length() * 0.9, 64, WORLD * 2);
-    if (item === null) this.pitch = Math.max(this.pitch, 0.45);
+    if (keys === null) this.pitch = Math.max(this.pitch, 0.45);
     for (const id of ["top", "front", "side"] as const) {
       const v = this.flat[id];
       const pane = panesFor("four", this.canvas.clientWidth, this.canvas.clientHeight).find((p) => p.id === id)!;
       v.center = [center.getComponent(v.right), center.getComponent(v.up)];
       const fit = Math.max(size.getComponent(v.right) / pane.w, size.getComponent(v.up) / pane.h) * 1.15;
-      v.unitsPerPx = THREE.MathUtils.clamp(fit, item === null ? 1 / 32 : 0.25, 128);
+      v.unitsPerPx = THREE.MathUtils.clamp(fit, keys === null ? 1 / 32 : 0.25, 128);
     }
     this.redraw();
   }
@@ -170,7 +326,9 @@ export class Viewport {
     this.stop.abort();
     this.watcher.disconnect();
     cancelAnimationFrame(this.queued);
+    this.dropPreview();
     this.world?.dispose();
+    this.assets.dispose();
     this.floor.children.forEach((o) => free(o as Lines));
     this.renderer.dispose();
   }
@@ -178,12 +336,14 @@ export class Viewport {
   private resize() {
     const { clientWidth: w, clientHeight: h } = this.canvas.parentElement!;
     this.renderer.setSize(w, h);
+    const { canvas } = this.overlay;
+    [canvas.width, canvas.height] = [w * devicePixelRatio, h * devicePixelRatio];
     this.panes = panesFor(this.layout, w, h);
     // Drawn now, not next frame, so the picture never flickers while a panel is dragged.
     this.draw();
   }
 
-  private redraw() {
+  redraw() {
     cancelAnimationFrame(this.queued);
     this.queued = requestAnimationFrame(() => this.draw());
   }
@@ -203,6 +363,91 @@ export class Viewport {
       if (p.id === "3d") this.draw3d(p);
       else this.drawFlat(p, this.flat[p.id]);
     }
+    this.drawOverlay();
+  }
+
+  /** Handles, guides and sizes, drawn on top of the views. */
+  private drawOverlay() {
+    const c = this.overlay;
+    c.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+    c.clearRect(0, 0, c.canvas.width, c.canvas.height);
+    for (const pane of this.panes) {
+      c.save();
+      c.beginPath();
+      c.rect(pane.x, pane.y, pane.w, pane.h);
+      c.clip();
+      const marks = this.tools.marks(pane);
+      // Words go last, so nothing covers them.
+      for (const m of [...marks.filter((m) => m.kind !== "text"), ...marks.filter((m) => m.kind === "text")]) this.drawMark(c, pane, m);
+      c.restore();
+    }
+  }
+
+  private drawMark(c: CanvasRenderingContext2D, pane: Pane, m: Mark) {
+    if (m.kind === "text") {
+      const lines = [m.text, this.problem].filter(Boolean);
+      c.font = "600 13px 'Segoe UI', system-ui, sans-serif";
+      const w = Math.max(...lines.map((l) => c.measureText(l).width)) + 16;
+      const x = Math.min(m.at.x + 18, pane.x + pane.w - w - 6);
+      const y = Math.min(m.at.y + 18, pane.y + pane.h - lines.length * 20 - 8);
+      if (!lines.length) return;
+      c.fillStyle = "#181818e6";
+      c.fillRect(x, y, w, lines.length * 20 + 4);
+      lines.forEach((l, i) => {
+        c.fillStyle = l === this.problem ? "#ff9b8f" : "#ffffff";
+        c.fillText(l, x + 8, y + 16 + i * 20);
+      });
+      return;
+    }
+    if (m.kind === "frame") {
+      c.strokeStyle = "#ffffff";
+      c.setLineDash([4, 3]);
+      c.strokeRect(m.from.x, m.from.y, m.to.x - m.from.x, m.to.y - m.from.y);
+      c.setLineDash([]);
+      return;
+    }
+    c.strokeStyle = c.fillStyle = MARKS[m.color];
+    if (m.kind === "dot") {
+      const p = this.project(pane, m.point);
+      if (!p) return;
+      c.beginPath();
+      if (m.square) c.rect(p[0] - 6, p[1] - 6, 12, 12);
+      else c.arc(...p, m.color === "main" ? 4 : 7, 0, Math.PI * 2);
+      c.fill();
+      return;
+    }
+    c.lineWidth = m.wide ? 2.5 : 1.25;
+    const points = m.points.map((p) => this.project(pane, p));
+    if (m.closed && points.every((p) => p)) {
+      c.beginPath();
+      points.forEach((p) => c.lineTo(...p!));
+      c.closePath();
+      c.stroke();
+      c.globalAlpha = 0.2;
+      if (m.fill) c.fill();
+      c.globalAlpha = 1;
+      return;
+    }
+    // Long lines can start behind you, so each piece is cut where it passes the camera.
+    const all = m.closed ? [...m.points, m.points[0]] : m.points;
+    for (let i = 1; i < all.length; i++) {
+      const [a, b] = this.inFront(pane, all[i - 1], all[i]);
+      if (!a || !b) continue;
+      c.beginPath();
+      c.moveTo(...a);
+      c.lineTo(...b);
+      c.stroke();
+    }
+  }
+
+  private inFront(pane: Pane, a: THREE.Vector3, b: THREE.Vector3) {
+    if (pane.id === "3d") {
+      const edge = -this.camera.near * 1.01;
+      const [za, zb] = [a, b].map((p) => p.clone().applyMatrix4(this.camera.matrixWorldInverse).z);
+      if (za > edge && zb < edge) a = a.clone().lerp(b, (za - edge) / (za - zb));
+      if (zb > edge && za < edge) b = b.clone().lerp(a, (zb - edge) / (zb - za));
+    }
+    return [this.project(pane, a), this.project(pane, b)];
   }
 
   /** From the target towards the camera. */
@@ -276,44 +521,47 @@ export class Viewport {
     this.keys.clear();
   }
 
+  /** While a tool is busy it keeps the view it started in, even when the mouse leaves that. */
+  private at(e: PointerEvent): At | null {
+    const pane = (this.tools.busy || this.drag?.does === "pick" ? this.held : null) ?? paneAt(this.panes, e.offsetX, e.offsetY);
+    if (pane) this.held = pane;
+    return pane ? { pane, x: e.offsetX, y: e.offsetY } : null;
+  }
+
   private pointerDown(e: PointerEvent) {
-    const pane = paneAt(this.panes, e.offsetX, e.offsetY);
-    if (!pane || this.drag || e.button > 2) return;
+    const at = this.at(e);
+    if (!at || this.drag || e.button > 2) return;
     // The canvas cannot take focus, so let go of whatever has it. Keys then work in the view.
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     e.preventDefault();
+    if (e.button === 2 && this.tools.cancel()) return;
     this.canvas.setPointerCapture(e.pointerId);
+    const { pane } = at;
     const flat = pane.id !== "3d";
     const does = e.button === 0 ? "pick" : flat || (e.button === 1 && e.shiftKey) ? "slide" : e.button === 1 ? "turn" : "look";
-    this.drag = { pane, does, x: e.offsetX, y: e.offsetY, moved: 0 };
+    this.drag = { pane, does, x: e.offsetX, y: e.offsetY };
+    if (does === "pick") this.tools.down(at, e.shiftKey);
   }
 
   private pointerUp(e: PointerEvent) {
     const d = this.drag;
+    const at = this.at(e);
     this.endDrag();
-    if (!d || d.does !== "pick" || d.moved > 4 || !this.world) return;
-    const { pane } = d;
-    if (pane.id !== "3d") {
-      const v = this.flat[pane.id];
-      const [x, y] = toMap(pane, v, e.offsetX, e.offsetY);
-      return this.onPick(this.world.pickFlat(v.right, v.up, x, y, 6 * v.unitsPerPx));
-    }
-    const ray = new THREE.Raycaster();
-    const at = new THREE.Vector2(((e.offsetX - pane.x) / pane.w) * 2 - 1, 1 - ((e.offsetY - pane.y) / pane.h) * 2);
-    ray.setFromCamera(at, this.camera);
-    this.onPick(this.world.pick(ray));
+    if (d?.does === "pick" && at) this.tools.up(at, e.shiftKey);
   }
 
   private pointerMove(e: PointerEvent) {
     this.report(e.offsetX, e.offsetY);
     const d = this.drag;
-    if (!d) return;
+    if (!d || d.does === "pick") {
+      const at = this.at(e);
+      if (at) this.tools.move(at, e.shiftKey);
+      return;
+    }
     const dx = e.offsetX - d.x;
     const dy = e.offsetY - d.y;
     d.x = e.offsetX;
     d.y = e.offsetY;
-    d.moved += Math.abs(dx) + Math.abs(dy);
-    if (d.does === "pick") return;
     if (d.pane.id !== "3d") {
       const v = this.flat[d.pane.id];
       v.center = [clamp(v.center[0] - dx * v.unitsPerPx), clamp(v.center[1] + dy * v.unitsPerPx)];
