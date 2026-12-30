@@ -2,7 +2,7 @@
 
 A free, open source map editor for Garry's Mod. The name is a placeholder.
 
-**Very early.** The window opens and the views move, but you can't open or edit maps yet.
+**Very early.** It opens maps, shows them with your game's textures and props, and saves them. You can't edit them yet.
 
 ## Run it
 You need Windows, [Rust](https://rustup.rs), Node.js 24 and Visual Studio Build Tools (C++).
@@ -16,6 +16,8 @@ npx pnpm@10.34.8 dev
 
 ## Where things are
 - `crates/vmf`: reads and writes map files without changing anything you didn't edit
+- `crates/scene`: turns brushes and terrain into shapes to draw
+- `crates/content`: finds Garry's Mod and reads its textures, models and Workshop addons
 - `app/src`: the interface
 - `app/src-tauri`: the desktop window
 - `local-maps/`: put your own `.vmf` files here to test them. Git ignores it.

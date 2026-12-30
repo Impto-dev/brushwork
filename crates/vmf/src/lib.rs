@@ -67,6 +67,14 @@ impl Block {
         })
     }
 
+    /// Every `"key" "value"` directly inside this block.
+    pub fn pairs(&self) -> impl Iterator<Item = (String, String)> + '_ {
+        self.children.iter().filter_map(|n| match n {
+            Node::Pair { key, value } => Some((key.text(), value.text())),
+            Node::Block(_) => None,
+        })
+    }
+
     pub fn blocks<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Block> {
         blocks_named(&self.children, name)
     }

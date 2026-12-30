@@ -1,0 +1,15 @@
+[package]
+name = "content"
+description = "Finds Garry's Mod and reads its materials, textures and models"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+lzma-rs = { version = "0.3", features = ["stream"] }
+serde = { version = "1", features = ["derive"] }
+vmf = { path = "../vmf" }
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"

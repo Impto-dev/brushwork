@@ -1,16 +1,29 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
+import type { MapData } from "../map";
 import type { ViewLayout } from "./layout";
 import { Viewport } from "./scene";
+import type { World } from "./world";
 
-export function ViewportPanel({ layout, onPointer }: { layout: ViewLayout; onPointer: (text: string) => void }) {
+interface Props {
+  layout: ViewLayout;
+  map: MapData | null;
+  selected: number | null;
+  tools: boolean;
+  /** Lets the rest of the editor move the views. */
+  view: RefObject<Viewport | null>;
+  onPointer: (text: string) => void;
+  onPick: (item: number | null) => void;
+  onLoad: (world: World) => void;
+}
+
+export function ViewportPanel({ layout, map, selected, tools, view, onPointer, onPick, onLoad }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const view = useRef<Viewport | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
     try {
       const v = new Viewport(canvas.current!);
-      v.onPointer = onPointer;
+      Object.assign(v, { onPointer, onPick, onLoad });
       view.current = v;
       return () => {
         v.dispose();
@@ -19,9 +32,12 @@ export function ViewportPanel({ layout, onPointer }: { layout: ViewLayout; onPoi
     } catch (e) {
       setError(String(e));
     }
-  }, [onPointer]);
+  }, [view, onPointer, onPick, onLoad]);
 
-  useEffect(() => view.current?.setLayout(layout), [layout]);
+  useEffect(() => view.current?.setLayout(layout), [view, layout]);
+  useEffect(() => view.current?.setMap(map), [view, map]);
+  useEffect(() => view.current?.showTools(tools), [view, map, tools]);
+  useEffect(() => view.current?.select(selected), [view, map, selected]);
 
   return (
     <div className="viewport">

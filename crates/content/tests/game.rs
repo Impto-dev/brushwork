@@ -1,0 +1,132 @@
+//! Archives made by the test itself, then the real game when it is installed.
+
+use content::{model::Model, vmt::Material, vtf::Texture, Content, Pack};
+use std::time::Instant;
+use std::{fs, path::PathBuf};
+
+fn folder(name: &str) -> PathBuf {
+    let f = std::env::temp_dir().join(format!("gme-{name}-{}", std::process::id()));
+    fs::create_dir_all(&f).unwrap();
+    f
+}
+
+fn gma(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut d = b"GMAD\x03".to_vec();
+    d.extend([0; 16]);
+    d.extend(b"\0name\0about\0author\0\x01\0\0\0");
+    for (i, (name, data)) in files.iter().enumerate() {
+        d.extend((i as u32 + 1).to_le_bytes());
+        d.extend(name.as_bytes());
+        d.push(0);
+        d.extend((data.len() as u64).to_le_bytes());
+        d.extend([0; 4]);
+    }
+    d.extend([0; 4]);
+    files.iter().for_each(|(_, data)| d.extend(*data));
+    d
+}
+
+#[test]
+fn reads_addons_plain_and_squeezed() {
+    let f = folder("addons");
+    let data = gma(&[("lua/a.lua", b"skip me"), ("materials/A/b.vmt", b"hello")]);
+    fs::write(f.join("a.gma"), &data).unwrap();
+    let mut squeezed = Vec::new();
+    let known = lzma_rs::compress::Options {
+        unpacked_size: lzma_rs::compress::UnpackedSize::WriteToHeader(Some(data.len() as u64)),
+    };
+    lzma_rs::lzma_compress_with_options(&mut &data[..], &mut squeezed, &known).unwrap();
+    fs::write(f.join("a_legacy.bin"), squeezed).unwrap();
+    let plain = Pack::gma(&f.join("a.gma")).unwrap();
+    let old = Pack::squeezed_gma(&f.join("a_legacy.bin"), &f.join("cache")).unwrap();
+    for pack in [plain, old] {
+        assert_eq!(pack.len(), 1);
+        let mut c = Content::default();
+        c.add_pack(pack);
+        assert_eq!(
+            c.read("materials\\a\\B.vmt").as_deref(),
+            Some(&b"hello"[..])
+        );
+        assert_eq!(c.read("lua/a.lua"), None);
+    }
+    fs::write(f.join("cut.gma"), &data[..40]).unwrap();
+    assert!(Pack::gma(&f.join("cut.gma")).is_err());
+    fs::remove_dir_all(f).unwrap();
+}
+
+#[test]
+fn a_map_cannot_read_files_outside_the_game() {
+    let f = folder("outside");
+    fs::create_dir_all(f.join("game")).unwrap();
+    fs::write(f.join("secret.txt"), "x").unwrap();
+    let mut c = Content::default();
+    c.add_folder(f.join("game"));
+    assert!(c.read("../secret.txt").is_none());
+    assert!(c.read("materials/..\\../secret.txt").is_none());
+    assert!(c.read(f.join("secret.txt").to_str().unwrap()).is_none());
+    fs::remove_dir_all(f).unwrap();
+}
+
+#[test]
+fn reads_the_installed_game() {
+    let Some(gmod) = content::find_gmod() else {
+        println!("Garry's Mod is not installed here, skipped");
+        return;
+    };
+    let t = Instant::now();
+    let c = Content::game(&gmod);
+    println!("game listed in {:?}", t.elapsed());
+    for name in [
+        "brick/brickwall001a",
+        "tools/toolsnodraw",
+        "gm_construct/grass",
+    ] {
+        let Some(m) = Material::load(&c, name) else {
+            assert_ne!(name, "brick/brickwall001a");
+            continue;
+        };
+        let path = format!("materials/{}.vtf", m.get("$basetexture").unwrap());
+        let t = Texture::parse(&c.read(&path).unwrap(), 1024).unwrap();
+        println!(
+            "{name}: {}x{} {:?}, {} sizes",
+            t.width,
+            t.height,
+            t.format,
+            t.mips.len()
+        );
+    }
+    let m = Model::load(&c, "models/props_c17/oildrum001.mdl", 0).unwrap();
+    println!("oil drum: {:?}, {} points", m.meshes, m.vertices.len() / 8);
+    let tallest = m.vertices.chunks(8).map(|v| v[2]).fold(0.0, f32::max);
+    assert!((40.0..50.0).contains(&tallest), "{tallest}");
+}
+
+/// Slow, so only run by hand: `cargo test --release -p content -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn lists_the_workshop() {
+    let gmod = content::find_gmod().expect("Garry's Mod");
+    let t = Instant::now();
+    let cache = folder("workshop");
+    let packs = content::workshop(&gmod, &cache);
+    let took = t.elapsed();
+    let folder = gmod.join("../../workshop/content/4000");
+    let there = fs::read_dir(folder).unwrap().count();
+    assert_eq!(packs.len(), there, "some addons could not be read");
+    let files: usize = packs.iter().map(Pack::len).sum();
+    // Unpack one old addon completely, the way a missing texture would.
+    let mut c = Content::default();
+    packs
+        .into_iter()
+        .filter(Pack::is_squeezed)
+        .take(3)
+        .for_each(|p| {
+            let name = p.names().next().map(String::from);
+            c.add_pack(p);
+            if let Some(n) = name {
+                assert!(c.read(&n).is_some(), "{n}");
+            }
+        });
+    let _ = fs::remove_dir_all(cache);
+    println!("{there} addons, {files} files in {took:?}");
+}
