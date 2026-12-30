@@ -1,0 +1,7 @@
+[package]
+name = "vmf"
+description = "Reads and writes Valve map files without changing anything that was not edited"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false

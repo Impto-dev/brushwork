@@ -1,0 +1,13 @@
+{
+  "name": "gmod-map-editor",
+  "private": true,
+  "version": "0.0.1",
+  "license": "GPL-3.0-or-later",
+  "packageManager": "pnpm@10.34.8",
+  "scripts": {
+    "dev": "pnpm --filter app tauri dev",
+    "build": "pnpm --filter app tauri build --no-bundle",
+    "check": "node scripts/check.mjs"
+  },
+  "pnpm": { "onlyBuiltDependencies": ["esbuild"] }
+}

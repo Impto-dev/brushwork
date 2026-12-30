@@ -1,0 +1,7 @@
+target/
+node_modules/
+dist/
+app/src-tauri/gen/
+local-maps/
+*.log
+.env*

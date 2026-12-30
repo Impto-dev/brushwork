@@ -1,0 +1,14 @@
+[workspace]
+resolver = "2"
+members = ["crates/*", "app/src-tauri"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2021"
+license = "GPL-3.0-or-later"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.release]
+strip = true
