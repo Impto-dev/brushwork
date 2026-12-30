@@ -42,6 +42,32 @@ impl Material {
         Self::load_at(content, &format!("materials/{name}.vmt"), 0)
     }
 
+    /// Every file this material needs, with where it is: other materials and textures.
+    pub fn files(content: &Content, name: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut next = Some(format!("materials/{name}.vmt"));
+        while let Some(path) = next.take().filter(|p| out.len() < 200 && !out.contains(p)) {
+            let Some(data) = content.read(&path) else {
+                break;
+            };
+            out.push(path);
+            let (m, changes) = parse(&data);
+            for value in m.keys.values().chain(changes.values()) {
+                let value = value.to_lowercase().replace('\\', "/");
+                let texture = value.strip_suffix(".vtf").unwrap_or(&value);
+                let texture = format!("materials/{texture}.vtf");
+                if !value.is_empty() && !out.contains(&texture) && content.has(&texture) {
+                    out.push(texture);
+                }
+            }
+            next = m.get("include").map(|i| {
+                let i = i.to_lowercase().replace('\\', "/");
+                format!("{}.vmt", i.strip_suffix(".vmt").unwrap_or(&i))
+            });
+        }
+        out
+    }
+
     fn load_at(content: &Content, path: &str, depth: usize) -> Option<Material> {
         let (m, changes) = parse(&content.read(path)?);
         // A patch is another material with some values changed.

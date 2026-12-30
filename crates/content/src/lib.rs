@@ -55,6 +55,16 @@ impl Content {
         })
     }
 
+    /// The same, but nothing when the file the game would use comes with the game itself.
+    pub fn read_addon(&self, path: &str) -> Option<Vec<u8>> {
+        let path = tidy(path)?;
+        self.layers.iter().find_map(|l| match l {
+            Layer::Folder(f) => f.join(&path).is_file().then_some(None),
+            Layer::Pack(p) if !p.has(&path) => None,
+            Layer::Pack(p) => Some(if p.from_game() { None } else { p.read(&path) }),
+        })?
+    }
+
     pub fn has(&self, path: &str) -> bool {
         let Some(path) = tidy(path) else {
             return false;
@@ -209,6 +219,16 @@ pub fn find_gmod() -> Option<PathBuf> {
         .iter()
         .map(|l| l.join("steamapps/common/GarrysMod"));
     games.into_iter().find(|g| is_gmod(g))
+}
+
+/// The program that starts the game.
+pub fn steam_exe() -> Option<PathBuf> {
+    let name = if cfg!(windows) {
+        "steam.exe"
+    } else {
+        "steam.sh"
+    };
+    Some(steam_folder()?.join(name)).filter(|f| f.is_file())
 }
 
 #[cfg(windows)]

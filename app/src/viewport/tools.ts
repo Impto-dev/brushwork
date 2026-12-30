@@ -50,7 +50,7 @@ export interface Views {
   onSelect(selection: Selection): void;
 }
 
-type Color = "x" | "y" | "z" | "main" | "face";
+type Color = "x" | "y" | "z" | "main" | "face" | "leak";
 export type Mark =
   | { kind: "line"; points: THREE.Vector3[]; color: Color; closed?: boolean; fill?: boolean; wide?: boolean }
   | { kind: "dot"; point: THREE.Vector3; color: Color; square?: boolean }

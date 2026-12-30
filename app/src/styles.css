@@ -125,3 +125,22 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top
 .about { color: var(--muted); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin-bottom: 8px; }
 .look { display: flex; gap: 10px; align-items: center; margin-bottom: 8px; }
 .look .pic { flex: none; }
+
+.build { position: absolute; right: 8px; bottom: 8px; width: min(400px, calc(100% - 70px)); max-height: calc(100% - 60px); display: flex; flex-direction: column; background: #2b2b2bf5; border: 1px solid #4a4a4a; border-radius: 6px; }
+.build header { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 12px; }
+.build header strong { flex: 1; }
+.build ul { list-style: none; margin: 0; padding: 0; overflow: auto; }
+.build li { color: var(--text); padding: 8px 12px; border-top: 1px solid #3c3c3c; }
+.build li > div { display: flex; align-items: center; gap: 8px; }
+.build li strong { flex: 1; overflow-wrap: anywhere; }
+.build li p { color: var(--muted); margin-top: 3px; overflow-wrap: anywhere; }
+.build li .icon, .build header > .icon { flex: none; color: #f0b06a; }
+.build li.stop .icon, .build header.stop > .icon { color: #ff7b6e; }
+.build header.done > .icon { color: #8fd16a; }
+.build button .icon { color: inherit; }
+.build footer { display: flex; justify-content: flex-end; gap: 8px; padding: 8px 12px; border-top: 1px solid #3c3c3c; }
+.build pre { margin: 0; padding: 8px 12px; overflow: auto; min-height: 80px; max-height: 220px; font-size: 12px; border-top: 1px solid #3c3c3c; user-select: text; white-space: pre-wrap; }
+.steps { display: grid; gap: 6px; padding: 4px 12px 12px; }
+.steps div { display: grid; grid-template-columns: 110px 1fr; gap: 10px; align-items: center; color: var(--muted); }
+.steps div[aria-current="step"] { color: var(--text); }
+.steps progress { width: 100%; height: 6px; accent-color: var(--active); }

@@ -2,7 +2,7 @@
 
 A free, open source map editor for Garry's Mod. The name is a placeholder.
 
-**Very early.** It opens, builds and changes maps with your game's textures and props, with undo and crash recovery. It can't compile them or start the game yet.
+**Very early.** It opens, builds and changes maps with your game's textures and props, compiles them and opens them in Garry's Mod.
 
 ## Run it
 You need Windows, [Rust](https://rustup.rs), Node.js 24 and Visual Studio Build Tools (C++).
@@ -18,6 +18,7 @@ npx pnpm@10.34.8 dev
 - `crates/vmf`: reads and writes map files without changing anything you didn't edit
 - `crates/scene`: turns brushes and terrain into shapes to draw
 - `crates/edit`: every change you can make to a map, and the check that brushes stay valid
+- `crates/build`: checks a map, runs the game's compilers, explains what they say and starts the game
 - `crates/content`: finds Garry's Mod and reads its textures, models and Workshop addons
 - `app/src`: the interface
 - `app/src-tauri`: the desktop window

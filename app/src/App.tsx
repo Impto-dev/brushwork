@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { BuildCard, readQuality, useBuild, type Problem, type Quality } from "./Build";
 import { Ask, type Question } from "./Ask";
 import { editMap, newMap, openMap, restoreWork, undoMap, type Command, type Opened } from "./commands";
 import { Icon, type IconName } from "./Icon";
@@ -73,8 +74,11 @@ export function App() {
   const [classes, setClasses] = useState<EntityClass[]>([]);
   const [missing, setMissing] = useState<ReturnType<World["missing"]> | null>(null);
   const [left, setLeft] = useState<{ folder: string; path: string | null; time: number }[]>([]);
+  const [quality, setQuality] = useState<Quality>(readQuality);
   const view = useRef<Viewport | null>(null);
   const map = shown?.map ?? null;
+  const building = useBuild(setQuestion);
+  const startBuild = building.start;
   const change = useCallback((some: Partial<ToolSettings>) => setSettings((s) => ({ ...s, ...some })), []);
 
   // Jobs run one after the other, so two quick edits can never overtake each other.
@@ -183,6 +187,7 @@ export function App() {
   const create = useCallback(() => leave(() => void load(newMap, true).then(() => change({ tool: "block" }))), [leave, load, change]);
 
   useEffect(() => localStorage.setItem("view", layout), [layout]);
+  useEffect(() => localStorage.setItem("quality", quality), [quality]);
   useEffect(() => localStorage.setItem("panels", JSON.stringify(sizes)), [sizes]);
   useEffect(() => {
     if (message && !message.bad) {
@@ -237,6 +242,7 @@ export function App() {
         if (code === "KeyY") return used(undo(true));
         return;
       }
+      if (code === "F9") return used(e.repeat || !map ? undefined : void startBuild(quality, false));
       if (letters || e.altKey) return;
       if (map && view.current?.key(e)) return e.preventDefault();
       if (on?.closest("button, [role=separator]") && ["Space", "Enter", "Tab"].includes(code)) return;
@@ -262,7 +268,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [map, selection, settings.faces, open, create, save, undo, command, change]);
+  }, [map, selection, settings.faces, open, create, save, undo, command, change, startBuild, quality]);
 
   const resize = useCallback((key: keyof PanelSizes, value: number) => setSizes((s) => ({ ...s, [key]: clampSize(key, value) })), []);
   const pickOne = useCallback(
@@ -292,6 +298,23 @@ export function App() {
     }
     if (selection.keys.length) return command({ do: "tie", keys: selection.keys, class: c.name });
     setMessage({ text: `${c.name} is made from brushes. Select them first, then click it again.`, bad: true });
+  };
+
+  const showLeak = building.result?.leak;
+  useEffect(() => view.current?.showLeak(showLeak ?? []), [showLeak]);
+  // Results belong to the map they are about.
+  const forget = building.forget;
+  useEffect(() => {
+    if (shown?.fresh) forget();
+  }, [shown, forget]);
+  const goTo = (p: Problem) => {
+    if (p.keys.length) setSelection({ keys: p.keys, faces: [] });
+    if (p.leak) view.current?.frameLeak();
+    else if (p.keys.length) view.current?.frame(p.keys);
+  };
+  const addFor = (name: string) => {
+    const c = classes.find((c) => c.name === name);
+    if (c) useEntity(c);
   };
 
   const { tool } = settings;
@@ -328,9 +351,15 @@ export function App() {
         </span>
         {about?.changed && <span className="dirty">Not saved</span>}
         <span className="space" />
-        <button disabled title="Not built yet">
-          <Icon name="play" size={12} /> Play in GMod
-        </button>
+        <div className="group">
+          <button className="primary" disabled={!map || !game?.gmod || !!building.step} onClick={() => void building.start(quality, false)} title="Build the map and open it in Garry's Mod (F9)">
+            <Icon name="play" size={12} /> Play in GMod
+          </button>
+          <select value={quality} aria-label="Build quality" title="Quick is for trying things out. Best takes much longer and looks better." onChange={(e) => setQuality(e.target.value as Quality)}>
+            <option value="quick">Quick</option>
+            <option value="best">Best light</option>
+          </select>
+        </div>
       </header>
 
       <main className="left">
@@ -469,6 +498,7 @@ export function App() {
                 </p>
               ))}
             </div>
+            <BuildCard build={building} onGoTo={goTo} onAdd={addFor} onPlayAnyway={() => void building.start(quality, true)} />
             {!map && !busy && (
               <div className="welcome">
                 <button onClick={create}>

@@ -2,7 +2,7 @@
 // Source's axes are used as they are: X right, Y forward, Z up, in map units.
 import * as THREE from "three";
 import { previewMap, type Command } from "../commands";
-import type { MapData } from "../map";
+import type { MapData, Vec3 } from "../map";
 import { Assets } from "./assets";
 import { gridStep, paneAt, panesFor, type Pane, type PaneId, type ViewLayout } from "./layout";
 import { Tools, type At, type Mark, type Selection, type ToolSettings, type Views } from "./tools";
@@ -14,7 +14,7 @@ const BACK_3D = 0x393939;
 const BACK_FLAT = 0x262626;
 const MINOR = 0x333333;
 const MAJOR = 0x454545;
-const MARKS = { x: "#ec4b5e", y: "#86c232", z: "#4a8ff0", main: "#ffd23f", face: "#ff9a3c" };
+const MARKS = { x: "#ec4b5e", y: "#86c232", z: "#4a8ff0", main: "#ffd23f", face: "#ff9a3c", leak: "#ff3b30" };
 const AXES = [0x9c3b4a, 0x5f8a2b, 0x35659f];
 
 /** Right, forward and up for each key while looking around. */
@@ -54,6 +54,8 @@ export class Viewport implements Views {
   /** Why the change under the mouse is not possible. */
   private problem = "";
   private overlay: CanvasRenderingContext2D;
+  /** The way out of a map with a hole, from outside to the thing that can be reached. */
+  private leak: THREE.Vector3[] = [];
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private flatScene = new THREE.Scene();
@@ -298,9 +300,18 @@ export class Viewport implements Views {
   }
 
   /** Moves every view so one thing, or the whole map, fills it. */
-  frame(keys: number[] | null) {
-    if (!this.world) return;
-    const box = this.world.bounds(keys);
+  /** Shows where a map leaks. An empty list hides it. */
+  showLeak(points: Vec3[]) {
+    this.leak = points.map((p) => new THREE.Vector3(...p));
+    this.redraw();
+  }
+
+  frameLeak() {
+    if (this.leak.length) this.frame(null, new THREE.Box3().setFromPoints(this.leak).expandByScalar(64));
+  }
+
+  frame(keys: number[] | null, box = this.world?.bounds(keys)) {
+    if (!box) return;
     if (box.isEmpty()) return;
     const [center, size] = [box.getCenter(new THREE.Vector3()), box.getSize(new THREE.Vector3())];
     this.target.copy(center);
@@ -377,6 +388,7 @@ export class Viewport implements Views {
       c.rect(pane.x, pane.y, pane.w, pane.h);
       c.clip();
       const marks = this.tools.marks(pane);
+      if (this.leak.length) marks.push({ kind: "line", points: this.leak, color: "leak", wide: true }, { kind: "dot", point: this.leak[0], color: "leak" });
       // Words go last, so nothing covers them.
       for (const m of [...marks.filter((m) => m.kind !== "text"), ...marks.filter((m) => m.kind === "text")]) this.drawMark(c, pane, m);
       c.restore();

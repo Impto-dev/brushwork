@@ -1,0 +1,17 @@
+[package]
+name = "build"
+description = "Turns a map into something Garry's Mod can load, and starts the game with it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+content = { path = "../content" }
+scene = { path = "../scene" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+vmf = { path = "../vmf" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_DataExchange", "Win32_UI_WindowsAndMessaging"] }

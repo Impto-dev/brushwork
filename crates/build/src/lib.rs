@@ -1,0 +1,235 @@
+//! Turns a map into something Garry's Mod can load, using the game's own compilers.
+
+pub mod check;
+mod extra;
+pub mod game;
+pub mod install;
+pub mod log;
+
+use check::{Level, Problem};
+use content::Content;
+use serde::Serialize;
+use std::collections::HashSet;
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, RecvTimeoutError};
+use std::thread;
+use std::time::Duration;
+use vmf::Document;
+
+pub struct Settings<'a> {
+    pub gmod: &'a Path,
+    /// Everything made along the way goes in here. It is emptied first.
+    pub folder: &'a Path,
+    pub name: &'a str,
+    /// Best looking light, for a map that is done. Takes much longer.
+    pub full: bool,
+    /// Go on when the map has a leak.
+    pub anyway: bool,
+    /// Kinds of entity that must have brushes.
+    pub solid: &'a HashSet<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Step {
+    Shapes,
+    Sight,
+    Light,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct Outcome {
+    /// The finished map, if it got that far.
+    pub map: Option<PathBuf>,
+    pub problems: Vec<Problem>,
+    /// The way out of the map, from outside to the thing that can be reached.
+    pub leak: Vec<[f64; 3]>,
+    /// Workshop files the compilers needed. They are inside the finished map.
+    pub packed: usize,
+    pub log: String,
+}
+
+pub const STOPPED: &str = "Stopped.";
+
+pub fn build(
+    map: &Document,
+    content: &Content,
+    s: &Settings,
+    stop: &AtomicBool,
+    progress: &dyn Fn(Step, u8),
+) -> Result<Outcome, String> {
+    let scene = scene::build(map);
+    let lit = check::is_lit(&scene, s.gmod);
+    let mut out = Outcome {
+        problems: check::before(&scene, map, s.solid, lit),
+        ..Default::default()
+    };
+    if out.problems.iter().any(|p| p.level == Level::Stop) {
+        return Ok(out);
+    }
+
+    let write = |e| format!("The map could not be built. {e}");
+    if s.folder.exists() {
+        fs::remove_dir_all(s.folder).map_err(write)?;
+    }
+    fs::create_dir_all(s.folder).map_err(write)?;
+    let file = |ending: &str| s.folder.join(format!("{}.{ending}", s.name));
+    fs::write(file("vmf"), map.to_bytes()).map_err(write)?;
+    let packed = s.folder.join("workshop");
+    out.packed = extra::collect(&scene, content, &packed).map_err(write)?;
+
+    let run = |tool: &str, args: &[&str], out: &mut Outcome, step| {
+        run(s, tool, args, stop, &|n| progress(step, n)).map(|(text, ok)| {
+            log::read(&text, &scene, &mut out.problems);
+            out.log += &text;
+            if !ok && !out.problems.iter().any(|p| p.level == Level::Stop) {
+                out.problems.push(log::gave_up(tool, &text));
+            }
+            ok
+        })
+    };
+
+    progress(Step::Shapes, 0);
+    let embed = packed.to_string_lossy();
+    let with: &[&str] = &["-embed", &embed];
+    let ok = run(
+        "vbsp",
+        if out.packed > 0 { with } else { &[] },
+        &mut out,
+        Step::Shapes,
+    )?;
+    out.leak = fs::read_to_string(file("lin"))
+        .map(|t| log::line(&t))
+        .unwrap_or_default();
+    let leaks = out.problems.iter().any(|p| p.leak);
+    if !ok || (leaks && !s.anyway) {
+        return Ok(out);
+    }
+
+    // With a leak, or nothing placed in the map yet, the compiler doesn't know what is inside.
+    // Then there is nothing to work out, and it leaves this file out.
+    if file("prt").is_file() {
+        progress(Step::Sight, 0);
+        let fast: &[&str] = if s.full { &[] } else { &["-fast"] };
+        if !run("vvis", fast, &mut out, Step::Sight)? {
+            return Ok(out);
+        }
+    }
+    // Without this step the game shows everything fully bright. With it, but no lights, it is black.
+    if lit {
+        progress(Step::Light, 0);
+        let args: &[&str] = if s.full {
+            &[
+                "-both",
+                "-final",
+                "-StaticPropLighting",
+                "-StaticPropPolys",
+                "-textureshadows",
+            ]
+        } else {
+            &["-both", "-fast"]
+        };
+        if !run("vrad", args, &mut out, Step::Light)? {
+            return Ok(out);
+        }
+    }
+    out.map = Some(file("bsp")).filter(|f| f.is_file());
+    Ok(out)
+}
+
+/// Runs one compiler. Returns what it wrote and whether it finished well.
+fn run(
+    s: &Settings,
+    tool: &str,
+    args: &[&str],
+    stop: &AtomicBool,
+    progress: &dyn Fn(u8),
+) -> Result<(String, bool), String> {
+    let exe = [format!("bin/win64/{tool}.exe"), format!("bin/{tool}.exe")]
+        .iter()
+        .map(|p| s.gmod.join(p))
+        .find(|p| p.is_file())
+        .ok_or(format!(
+            "{tool}.exe is missing from Garry's Mod. In Steam, verify the game's files."
+        ))?;
+    // Leave some of the computer free.
+    let cores = thread::available_parallelism().map_or(4, |n| n.get());
+    let threads = cores.saturating_sub(2).clamp(1, 32).to_string();
+    let mut command = Command::new(exe);
+    command
+        .current_dir(s.folder)
+        .args(["-low", "-novconfig", "-threads", &threads])
+        .args(args)
+        .arg("-game")
+        .arg(s.gmod.join("garrysmod"))
+        .arg(s.name)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(NO_WINDOW);
+    }
+    let mut child = command
+        .spawn()
+        .map_err(|e| format!("{tool} could not start. {e}"))?;
+    let mut pipe = child.stdout.take().ok_or("no output")?;
+    let (send, parts) = channel();
+    thread::spawn(move || {
+        let mut part = [0; 4096];
+        while let Ok(n @ 1..) = pipe.read(&mut part) {
+            if send.send(part[..n].to_vec()).is_err() {
+                break;
+            }
+        }
+    });
+    let mut text = Vec::new();
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(STOPPED.into());
+        }
+        match parts.recv_timeout(Duration::from_millis(100)) {
+            Ok(part) => {
+                text.extend(part);
+                if let Some(n) = log::tenths(&text) {
+                    progress(n);
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    let ok = child.wait().is_ok_and(|e| e.success());
+    Ok((String::from_utf8_lossy(&text).replace("\r", ""), ok))
+}
+
+/// A name the compilers and the game's console can handle.
+pub fn map_name(path: Option<&Path>) -> String {
+    let stem = path.and_then(Path::file_stem).unwrap_or_default();
+    let name: String = stem
+        .to_string_lossy()
+        .to_lowercase()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(48)
+        .collect();
+    if name.chars().any(|c| c.is_ascii_alphanumeric()) {
+        name
+    } else {
+        "new_map".into()
+    }
+}

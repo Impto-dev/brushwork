@@ -23,6 +23,8 @@ const PATHS = {
   down: "M3 6l5 5 5-5",
   close: "M3 3l10 10M13 3L3 13",
   list: "M2 4h12M2 8h12M2 12h12",
+  ok: "M3 8.5l3.5 3.5L13 4.5",
+  warn: "M8 2l7 12H1zM8 6v4M8 12v.5",
   play: "M4 2l9 6-9 6z",
   palette: "M10 2l4 4-6 6-4-4zM4 8c-2 1-1 4-3 5 3 1 5 0 6-2",
 } as const;

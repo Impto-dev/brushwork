@@ -13,6 +13,7 @@ use serde_json::json;
 use session::Session;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, RwLock};
 use std::time::Duration;
 use std::{fs, thread};
@@ -24,6 +25,9 @@ struct Editor {
     recovery: Mutex<Option<Recovery>>,
     content: RwLock<Content>,
     status: Mutex<GameStatus>,
+    /// Held while a map is being built, so there is never more than one.
+    building: Mutex<()>,
+    stop_building: AtomicBool,
 }
 
 #[derive(Default, Clone, Serialize)]
@@ -276,6 +280,85 @@ fn load_model(path: String, skin: usize, editor: State<Editor>) -> Response {
     Response::new(reply::model(Model::load(&content, &path, skin).as_ref()))
 }
 
+/// How a build went. `name` is what the game calls the map.
+#[derive(Serialize)]
+struct Built {
+    name: Option<String>,
+    #[serde(flatten)]
+    outcome: build::Outcome,
+}
+
+/// Compiles the map as it is now, saved or not, and puts it in the game's maps folder.
+#[tauri::command(async)]
+fn build_map(full: bool, anyway: bool, app: AppHandle) -> Result<Built, String> {
+    let editor = app.state::<Editor>();
+    let _one = editor
+        .building
+        .try_lock()
+        .map_err(|_| "A map is being built already.")?;
+    editor.stop_building.store(false, Ordering::Relaxed);
+    let (map, path) = {
+        let map = lock(&editor.map);
+        let s = map.as_ref().ok_or(NO_MAP)?;
+        (s.map().clone(), s.path.clone())
+    };
+    let gmod = lock(&editor.status).gmod.clone();
+    let gmod = gmod.ok_or("Garry's Mod was not found. Choose its folder first.")?;
+    let folders = app.path();
+    let cache = folders.app_cache_dir().map_err(|e| e.to_string())?;
+    let data = folders.app_data_dir().map_err(|e| e.to_string())?;
+    let name = build::map_name(path.as_deref());
+    let classes = content::fgd::load(&gmod);
+    let solid = classes
+        .into_iter()
+        .filter(|c| c.solid)
+        .map(|c| c.name.to_lowercase());
+    let settings = build::Settings {
+        gmod: &gmod,
+        // Two editors must not build in the same place.
+        folder: &cache.join(format!("build/{}", std::process::id())),
+        name: &name,
+        full,
+        anyway,
+        solid: &solid.collect(),
+    };
+    let progress = |step: build::Step, tenths: u8| {
+        let _ = app.emit("building", json!({ "step": step, "tenths": tenths }));
+    };
+    let outcome = {
+        let content = editor.content.read().unwrap_or_else(|e| e.into_inner());
+        build::build(&map, &content, &settings, &editor.stop_building, &progress)
+    };
+    let done = outcome.and_then(|outcome| {
+        let maps = gmod.join("garrysmod/maps");
+        let list = data.join("our-maps.json");
+        let install = |built: &PathBuf| build::install::install(built, &maps, &name, &list);
+        let name = outcome.map.as_ref().map(install).transpose()?;
+        Ok(Built { name, outcome })
+    });
+    let _ = fs::remove_dir_all(settings.folder);
+    done
+}
+
+#[tauri::command]
+fn stop_build(editor: State<Editor>) {
+    editor.stop_building.store(true, Ordering::Relaxed);
+}
+
+#[tauri::command(async)]
+fn game_open() -> bool {
+    build::game::is_open()
+}
+
+#[tauri::command(async)]
+fn play_map(name: String) -> Result<(), String> {
+    // It becomes part of a console command.
+    if build::map_name(Some(Path::new(&name))) != name {
+        return Err("That is not a map name.".into());
+    }
+    build::game::play(&name)
+}
+
 /// For when Garry's Mod is somewhere we did not look.
 #[tauri::command]
 async fn choose_gmod(window: WebviewWindow, app: AppHandle) -> Result<bool, String> {
@@ -405,7 +488,11 @@ fn main() {
             game_status,
             load_material,
             load_model,
-            choose_gmod
+            choose_gmod,
+            build_map,
+            stop_build,
+            game_open,
+            play_map
         ])
         .run(tauri::generate_context!())
         .expect("the editor window could not start");

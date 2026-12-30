@@ -167,6 +167,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "build"
+version = "0.0.1"
+dependencies = [
+ "content",
+ "scene",
+ "serde",
+ "serde_json",
+ "vmf",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1062,6 +1074,7 @@ checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
 name = "gmod-map-editor"
 version = "0.0.1"
 dependencies = [
+ "build",
  "content",
  "edit",
  "rfd",
