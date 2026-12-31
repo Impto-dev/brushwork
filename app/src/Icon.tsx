@@ -39,9 +39,19 @@ const PATHS = {
   paint: "M2 2h10v4H2zM12 4h2.5v4H8v2M6.8 10h2.4v5H6.8z",
   help: "M8 15A7 7 0 1 0 8 1a7 7 0 0 0 0 14zM6 6.2c0-3 4-2.6 4-.2 0 1.5-2 1.5-2 3M8 11.5v.3",
   keys: "M1 4h14v8H1zM3.5 6.5h.1M6.5 6.5h.1M9.5 6.5h.1M12.5 6.5h.1M4.5 9.5h7",
+  script: "M3 1h7l3 3v11H3zM6 7L4.5 9 6 11M10 7l1.5 2L10 11",
+  spiral: "M8 1v14M8 4h5v2H8M8 6h6v2H8M8 8h5v2H8M8 10H3v2h5M8 12H4v2h4",
+  arch: "M2 15V8a6 6 0 0 1 12 0v7h-3V8a3 3 0 0 0-6 0v7z",
+  fence: "M1 6h14M1 11h14M3 3v11M8 3v11M13 3v11",
+  scatter: "M3 4h2v2H3zM10 2h2v2h-2zM7 7h2v2H7zM12 9h2v2h-2zM3 11h2v2H3zM9 12h2v2H9z",
+  swap: "M2 5h10L9 2M14 11H4l3 3",
+  plus: "M8 3v10M3 8h10",
 } as const;
 
 export type IconName = keyof typeof PATHS;
+
+/** Scripts name their own icon, so it may not exist. */
+export const iconOr = (name: string, other: IconName): IconName => (Object.hasOwn(PATHS, name) ? (name as IconName) : other);
 
 export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
   return (

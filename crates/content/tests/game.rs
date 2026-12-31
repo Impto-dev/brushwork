@@ -128,6 +128,13 @@ fn reads_the_installed_game() {
     let light = find("light").keys.iter().find(|k| k.name == "_light");
     assert_eq!(light.unwrap().default, "255 255 255 200");
     assert!(!find("lua_run").solid && !find("prop_static").solid);
+    let kind = |name: &str| {
+        let m = Model::load(&c, &format!("models/{name}.mdl"), 0).unwrap();
+        (m.still, m.moves)
+    };
+    // Looks like it can stand still, but the game says no.
+    assert_eq!(kind("props_junk/wood_crate001a"), (false, true));
+    assert_eq!(kind("props_c17/concrete_barrier001a"), (true, false));
     let m = Model::load(&c, "models/props_c17/oildrum001.mdl", 0).unwrap();
     println!("oil drum: {:?}, {} points", m.meshes, m.vertices.len() / 8);
     let tallest = m.vertices.chunks(8).map(|v| v[2]).fold(0.0, f32::max);

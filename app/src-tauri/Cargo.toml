@@ -15,6 +15,7 @@ content = { path = "../../crates/content" }
 edit = { path = "../../crates/edit" }
 rfd = "0.18"
 scene = { path = "../../crates/scene" }
+script = { path = "../../crates/script" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2.13", features = [] }

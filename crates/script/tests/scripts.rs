@@ -1,0 +1,341 @@
+use scene::math::*;
+use script::{read, run, Call, Model, Models, Outcome, Place, Setting, BUILT_IN, NEW};
+use serde_json::json;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::Instant;
+use vmf::Document;
+
+fn models() -> Models {
+    Rc::new(|path| {
+        path.contains("crate").then_some(Model {
+            low: -20.0,
+            still: false,
+            moves: true,
+        })
+    })
+}
+
+fn call(at: &[Vec3]) -> Call {
+    Call {
+        at: at.to_vec(),
+        material: "dev/one".into(),
+        ..Default::default()
+    }
+}
+
+fn go(code: &str, map: &Document, call: &Call) -> Outcome {
+    let out = run(code, map, call, models()).unwrap_or_else(|p| panic!("{p}\n{code}"));
+    // What the file says is what counts, so read it back.
+    let again = Document::parse(&out.applied.map.to_bytes()).unwrap();
+    assert!(scene::build(&again).items.iter().all(|i| !i.broken));
+    out
+}
+
+fn build(body: &str) -> String {
+    format!("function build(at, s)\n{body}\nend")
+}
+
+fn wrong(code: &str, call: &Call) -> String {
+    match run(code, &edit::new_map(), call, models()) {
+        Err(p) => p.to_string(),
+        Ok(_) => panic!("this should not work: {code}"),
+    }
+}
+
+const HERE: [Vec3; 1] = [[0.0; 3]];
+
+fn floor() -> Document {
+    let block = edit::Command::AddBlock {
+        low: [-1024.0, -1024.0, -16.0],
+        high: [1024.0, 1024.0, 0.0],
+        material: "dev/floor".into(),
+    };
+    edit::apply(&edit::new_map(), &block).unwrap().map
+}
+
+fn code(name: &str) -> &'static str {
+    BUILT_IN.iter().find(|b| b.0 == name).unwrap().1
+}
+
+#[test]
+fn a_staircase_is_one_change() {
+    let map = floor();
+    let before = map.to_bytes();
+    let out = go(code("spiral_stairs"), &map, &call(&[[64.0, 0.0, 0.0]]));
+    assert_eq!((out.brushes, out.entities, out.changed), (21, 0, 0));
+    // The map it was given is untouched, so undo is simply going back to it.
+    assert_eq!(map.to_bytes(), before);
+    // All of it is one thing to select.
+    let picked = out.applied.select.unwrap();
+    assert_eq!(picked.len(), 1);
+    let stairs = out.applied.map.find(picked[0]).unwrap();
+    assert_eq!(stairs.get("classname").unwrap(), "func_detail");
+    assert_eq!(stairs.blocks("solid").count(), 21);
+}
+
+#[test]
+fn ready_made_scripts_work_at_every_end_of_their_sliders() {
+    let map = floor();
+    for (name, code) in BUILT_IN.into_iter().chain([("new", NEW)]) {
+        let tool = read(code).unwrap_or_else(|p| panic!("{name}: {p}"));
+        assert!(!tool.about.is_empty());
+        let mut values = HashMap::new();
+        if name == "swap_textures" {
+            values.insert("Change this".to_string(), json!("dev/floor"));
+            values.insert("Into this".to_string(), json!("a/b"));
+        }
+        let sent = serde_json::to_value(&tool.settings).unwrap();
+        for s in sent.as_array().unwrap() {
+            let ends = match s["kind"].as_str().unwrap() {
+                "number" => vec![s["low"].clone(), s["high"].clone(), s["default"].clone()],
+                "check" => vec![json!(true), json!(false)],
+                _ => continue,
+            };
+            for end in ends {
+                let mut call = call(&[[0.0; 3], [512.0, 200.0, 0.0]]);
+                call.values = values.clone();
+                call.values
+                    .insert(s["name"].as_str().unwrap().into(), end.clone());
+                let start = Instant::now();
+                let out = go(code, &map, &call);
+                assert!(
+                    start.elapsed().as_secs_f64() < 2.0,
+                    "{name} {s} {end} is slow"
+                );
+                assert!(
+                    out.brushes + out.entities + out.changed > 0,
+                    "{name} {s} {end}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn scripts_cannot_reach_anything_but_the_map() {
+    for name in [
+        "io",
+        "os",
+        "require",
+        "loadstring",
+        "load",
+        "dofile",
+        "package",
+        "debug",
+        "getfenv",
+        "setfenv",
+        "newproxy",
+        "collectgarbage",
+    ] {
+        go(
+            &build(&format!("assert({name} == nil, '{name}')")),
+            &floor(),
+            &call(&HERE),
+        );
+    }
+    // What is left cannot be changed for good either.
+    assert!(wrong(&build("string.rep = nil"), &call(&HERE)).contains("Line 2"));
+}
+
+#[test]
+fn stops_scripts_that_never_end_or_eat_memory() {
+    let start = Instant::now();
+    std::thread::scope(|all| {
+        for body in [
+            "while true do end",
+            "while true do pcall(function() while true do end end) end",
+            "string.find(string.rep('a', 60), string.rep('a*', 30) .. 'b')",
+        ] {
+            all.spawn(move || {
+                let text = wrong(&build(body), &call(&HERE));
+                assert!(text.contains("too long"), "{body}");
+            });
+        }
+        all.spawn(|| {
+            let text = read("while true do end").unwrap_err().text;
+            assert!(text.contains("too long"));
+        });
+    });
+    assert!(start.elapsed().as_secs() < 10);
+    let big = "local t = {} for i = 1, 1e9 do t[i] = string.rep('x', 1e6) .. i end";
+    assert!(wrong(&build(big), &call(&HERE)).contains("memory"));
+    let many = "for i = 1, 1e6 do map.block { from = at, to = at + vec(8, 8, 8) } end";
+    let text = wrong(&build(many), &call(&HERE));
+    assert!(
+        text.contains("at once") || text.contains("too long"),
+        "{text}"
+    );
+}
+
+#[test]
+fn says_which_line_is_wrong() {
+    let here = call(&HERE);
+    let cases = [
+        ("local a = = 1", "Line 2: "),
+        ("\n\nlocal a = nil + 1", "Line 4: "),
+        ("\nmap.blok {}", "Line 3: There is no map.blok."),
+        ("map.block { from = at }", "Line 2: map.block needs to."),
+        (
+            "map.block { from = at, to = at, colour = 1 }",
+            "Line 2: map.block has no colour.",
+        ),
+        (
+            "map.block { from = at, to = at }",
+            "Line 2: Make the block a bit bigger.",
+        ),
+        (
+            "print(s.Steps)",
+            "Line 2: There is no setting called Steps.",
+        ),
+        ("error('Pick one first.', 0)", "Pick one first."),
+        (
+            "\npcall(function() map.block { from = at, to = at } end)",
+            "Make the block",
+        ),
+    ];
+    for (body, says) in cases {
+        let text = wrong(&build(body), &here);
+        assert!(text.starts_with(says), "{body} says {text}");
+    }
+    assert!(read("local x = 1").unwrap_err().text.contains("build"));
+    assert!(read("map.block {}\nfunction build() end")
+        .unwrap_err()
+        .to_string()
+        .starts_with("Line 1"));
+    assert!(wrong(NEW, &call(&[])).contains("Click"));
+}
+
+#[test]
+fn reads_what_a_script_says_about_itself() {
+    let tool = read(
+        "tool { name = 'A', place = 'line' }
+        setting.number('Tall', 10, 0, 20)
+        setting.choice('Kind', { 'x', 'y' })
+        function build() end",
+    )
+    .unwrap();
+    assert_eq!((tool.name.as_str(), tool.place), ("A", Place::Line));
+    let names: Vec<&str> = tool
+        .settings
+        .iter()
+        .map(|s: &Setting| s.name.as_str())
+        .collect();
+    assert_eq!(names, ["Tall", "Kind"]);
+    for bad in [
+        "setting.number('A', 5, 9, 1)",
+        "setting.check('A') setting.check('A')",
+        "tool { nme = 'x' }",
+        "tool { place = 'moon' }",
+        "setting.nuber('A', 1)",
+    ] {
+        assert!(
+            read(&format!("{bad}\nfunction build() end")).is_err(),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn odd_values_become_the_start_value() {
+    let code =
+        "setting.number('N', 5, 1, 9) setting.choice('C', {'x', 'y'}) setting.check('B', true)
+        function build(at, s) print(s.N, s.C, s.B) end";
+    let mut c = call(&HERE);
+    for (n, k, b, says) in [
+        (json!(700), json!("y"), json!(false), "9  y  false"),
+        (json!("text"), json!("z"), json!(3), "5  x  true"),
+    ] {
+        c.values = [("N", n), ("C", k), ("B", b)]
+            .map(|(k, v)| (k.to_string(), v))
+            .into();
+        assert_eq!(go(code, &floor(), &c).log, [says]);
+    }
+}
+
+#[test]
+fn changes_and_looks_at_things() {
+    let body = "
+        local a = map.block { from = at, to = at + vec(64, 32, 16), texture = 'x/y' }
+        assert(a.size == vec(64, 32, 16)) assert(a.texture == 'x/y') assert(a.class == 'block')
+        map.move(a, vec(0.1, 0, 100))
+        assert(math.abs(a.low.x - 0.1) < 0.001 and a.low.z == 100)
+        local b = map.copy(a, vec(100, 0, 0))[1]
+        map.turn(b, 90)
+        assert(math.abs(b.size.x - 32) < 0.01, tostring(b.size))
+        map.paint(b, 'new/one')
+        assert(b.texture == 'new/one')
+        map.remove(a)
+        assert(#map.made() == 1 and map.made()[1] == b)
+        local door = map.tie('func_door', b)
+        map.set(door, { targetname = 'Front', speed = 200, spawnflags = true })
+        assert(map.find('front')[1] == door and door:get('speed') == '200')
+        assert(#map.find('func_door') == 1 and door.name == 'Front')
+        local light = map.entity { class = 'light', at = vec(1, 2, 3), values = { _light = '255 255 255 \"200' } }
+        assert(light.at == vec(1, 2, 3))
+        local p = map.prop { model = 'models/crate.mdl', at = vec(0, 0, 0), pushed = true, turn = 45 }
+        assert(p.class == 'prop_physics' and p.at.z == 20 and p:get('angles') == '0 45 0')
+        assert(#map.selected() == 0 and #map.all() == 4)
+        assert(map.ground(vec(5, 5, 50)).z == 0 and map.ground(vec(5000, 5, 50)) == nil)
+        assert(map.swap('NEW/one', 'z/z') == 1)";
+    let out = go(&build(body), &floor(), &call(&HERE));
+    assert_eq!((out.brushes, out.entities, out.changed), (1, 2, 0));
+    assert_eq!(out.applied.select.unwrap().len(), 3);
+}
+
+#[test]
+fn the_same_script_gives_the_same_result() {
+    let c = call(&[[0.0; 3], [512.0, 512.0, 0.0]]);
+    let look = || {
+        let out = go(code("scatter_props"), &floor(), &c);
+        let items = scene::build(&out.applied.map).items;
+        let spots: Vec<_> = items.iter().map(|i| (i.origin, i.angles)).collect();
+        format!("{spots:?}")
+    };
+    assert_eq!(look(), look());
+}
+
+#[test]
+fn a_fence_follows_the_ground() {
+    let ramp = edit::Command::Ramp {
+        low: [0.0, -100.0, 0.0],
+        high: [512.0, 100.0, 40.0],
+        up: edit::Way {
+            axis: 0,
+            back: false,
+        },
+        material: "dev/one".into(),
+    };
+    let map = edit::apply(&floor(), &ramp).unwrap().map;
+    let out = go(code("fence"), &map, &call(&[[0.0; 3], [512.0, 0.0, 0.0]]));
+    let scene = scene::build_only(&out.applied.map, &out.applied.changed);
+    let top = scene.items.iter().map(|i| i.high[2]).fold(0.0, f64::max);
+    assert!((top - 104.0).abs() < 0.1, "{top}");
+}
+
+/// Uses maps from `local-maps`, so it does nothing without them.
+#[test]
+fn scripts_are_quick_on_real_maps() {
+    let maps = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../local-maps");
+    let Ok(dir) = std::fs::read_dir(maps) else {
+        return;
+    };
+    for path in dir.map(|e| e.unwrap().path()) {
+        let map = Document::parse(&std::fs::read(&path).unwrap()).unwrap();
+        for name in ["spiral_stairs", "fence", "scatter_props"] {
+            let start = Instant::now();
+            let done = run(
+                code(name),
+                &map,
+                &call(&[[0.0; 3], [900.0, 400.0, 0.0]]),
+                models(),
+            );
+            let took = start.elapsed();
+            assert!(
+                done.is_ok() && took.as_secs() < 3,
+                "{path:?} {name} {took:?}"
+            );
+            println!("{:?} {name}: {took:?}", path.file_name().unwrap());
+        }
+    }
+}

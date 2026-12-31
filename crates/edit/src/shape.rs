@@ -226,6 +226,75 @@ fn area(corners: &[Vec3]) -> f64 {
     dot(sum, sum).sqrt() / 2.0
 }
 
+/// The sides of the smallest shape without dents that holds all the points.
+pub fn around(points: &[Vec3], material: &str) -> Result<Vec<Flat>, String> {
+    const MOST: usize = 64;
+    /// Points this close to a side lie on it.
+    const ON: f64 = 0.02;
+    let mut own: Vec<Vec3> = Vec::new();
+    for p in points {
+        if !p.iter().all(|n| n.is_finite()) {
+            return Err("One of the points is not a number.".into());
+        }
+        if own.iter().all(|o| dot(sub(*o, *p), sub(*o, *p)) > ON * ON) {
+            own.push(*p);
+        }
+    }
+    if own.len() > MOST {
+        return Err(format!("One shape can have at most {MOST} corners."));
+    }
+    let mut found: Vec<(Vec<usize>, Flat)> = Vec::new();
+    for a in 0..own.len() {
+        for b in a + 1..own.len() {
+            for c in b + 1..own.len() {
+                let three = [a, b, c];
+                if found
+                    .iter()
+                    .any(|(on, _)| three.iter().all(|i| on.contains(i)))
+                {
+                    continue;
+                }
+                let Some(n) = unit(cross(sub(own[b], own[a]), sub(own[c], own[a]))) else {
+                    continue;
+                };
+                let away = |p: &Vec3| dot(n, sub(*p, own[a]));
+                let highest = own.iter().map(away).fold(0.0, f64::max);
+                let lowest = own.iter().map(away).fold(0.0, f64::min);
+                if highest > ON && lowest < -ON {
+                    continue;
+                }
+                if highest <= ON && lowest >= -ON {
+                    return Err("All corners lie in one flat sheet.".into());
+                }
+                let n = if highest > ON { mul(n, -1.0) } else { n };
+                let on: Vec<usize> = (0..own.len())
+                    .filter(|i| away(&own[*i]).abs() <= ON)
+                    .collect();
+                // The widest three points describe the side best.
+                let mut best = (0.0, [own[a], own[b], own[c]]);
+                for (i, p) in on.iter().enumerate() {
+                    for (j, q) in on.iter().enumerate().skip(i + 1) {
+                        for r in &on[j + 1..] {
+                            let three = [own[*p], own[*q], own[*r]];
+                            let wide = area(&three);
+                            if wide > best.0 {
+                                best = (wide, three);
+                            }
+                        }
+                    }
+                }
+                let mut flat = Flat::new(own[a], n, material);
+                flat.points = best.1;
+                if flat.normal().is_none_or(|m| dot(m, n) < 0.0) {
+                    flat = flat.flipped();
+                }
+                found.push((on, flat));
+            }
+        }
+    }
+    Ok(found.into_iter().map(|(_, f)| f).collect())
+}
+
 /// Says what is wrong with a brush, reading it exactly as it is written in the file.
 pub fn check(solid: &Block) -> Result<(), &'static str> {
     let all = sides(solid);

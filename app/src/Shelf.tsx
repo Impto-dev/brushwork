@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Icon } from "./Icon";
+import { Icon, iconOr } from "./Icon";
 import { listAssets, type EntityClass } from "./map";
+import type { Script } from "./scripts";
 import { forgetMissing, picture, type PictureKind } from "./pictures";
 
 const TILE = [104, 98] as const;
-export type Tab = "Materials" | "Props" | "Entities";
+export type Tab = "Materials" | "Props" | "Entities" | "Scripts";
 
 /** Materials that are not made for walls. They only show up when you search. */
 const ODD = /^(models|vgui|engine|effects|particle|particles|sprites|hud|console|debug|editor|decals|overlays|shadertest|voice|hlmv|pp|gui|icon16|flags16|backpack|logo|overviews|skybox)\//;
@@ -22,6 +23,14 @@ interface Props {
   onMaterial: (name: string, apply: boolean) => void;
   onProp: (path: string) => void;
   onEntity: (c: EntityClass) => void;
+  scripts: Script[];
+  script: string;
+  onScript: (s: Script) => void;
+  onNewScript: () => void;
+  onScriptFolder: () => void;
+  /** What is being picked for a script, if anything. */
+  picking: string;
+  onStopPicking: () => void;
 }
 
 export function Shelf(p: Props) {
@@ -39,10 +48,14 @@ export function Shelf(p: Props) {
     return () => void (here = false);
   }, [p.version]);
 
+  // What you searched for before has nothing to do with this.
+  useEffect(() => setSearch(""), [p.picking]);
+
   const shown = useMemo(() => {
     const words = search.toLowerCase().split(/\s+/).filter(Boolean);
     const fits = (n: string) => words.every((w) => n.includes(w));
     if (tab === "Entities") return p.classes.filter((c) => fits(c.name)).map((c) => c.name);
+    if (tab === "Scripts") return p.scripts.filter((s) => fits((s.tool?.name ?? s.id).toLowerCase())).map((s) => s.id);
     if (tab === "Props") return models.filter(fits);
     if (words.length) return materials.filter(fits);
     // What the map already uses comes first.
@@ -50,24 +63,42 @@ export function Shelf(p: Props) {
     const rest = materials.filter((n) => !used.has(n) && !ODD.test(n));
     // Loose materials outside any folder are mostly leftovers from addons.
     return [...p.used.filter((n) => !ODD.test(n)), ...rest.filter((n) => n.includes("/")), ...rest.filter((n) => !n.includes("/"))];
-  }, [tab, search, materials, models, p.classes, p.used]);
+  }, [tab, search, materials, models, p.classes, p.used, p.scripts]);
 
   return (
     <>
       <div className="bar">
         <Icon name="palette" />
-        <strong>{p.only === "Materials" ? "Textures" : (p.only ?? "Assets")}</strong>
+        <strong>{p.picking ? `Pick for ${p.picking}` : p.only === "Materials" ? "Textures" : (p.only ?? "Assets")}</strong>
         <div className="tabs" role="group" aria-label="Kind of asset" hidden={!!p.only}>
-          {(["Materials", "Props", "Entities"] as const).map((t) => (
+          {(["Materials", "Props", "Entities", "Scripts"] as const).map((t) => (
             <button key={t} aria-pressed={t === tab} onClick={() => setTab(t)}>
               {t}
             </button>
           ))}
         </div>
+        {p.picking && <button onClick={p.onStopPicking}>Stop picking</button>}
         <span className="muted">{shown.length.toLocaleString()}</span>
+        {tab === "Scripts" && <button onClick={p.onScriptFolder}>Open scripts folder</button>}
         <input className="shelf-search" type="search" placeholder={`Search ${tab.toLowerCase()}`} aria-label={`Search ${tab.toLowerCase()}`} value={search} onChange={(e) => setSearch(e.target.value)} />
       </div>
-      {tab === "Entities" ? (
+      {tab === "Scripts" ? (
+        <div className="cards">
+          {shown.map((id) => {
+            const s = p.scripts.find((s) => s.id === id)!;
+            return (
+              <button key={id} className="card" aria-pressed={id === p.script} title={s.problem ? `This script has a mistake. ${s.problem.text}` : s.tool?.about} onClick={() => p.onScript(s)}>
+                <Icon name={s.problem ? "warn" : iconOr(s.tool?.icon ?? "", "script")} size={34} />
+                <span>{s.tool?.name ?? s.id}</span>
+              </button>
+            );
+          })}
+          <button className="card new" onClick={p.onNewScript}>
+            <Icon name="plus" size={34} />
+            <span>New script</span>
+          </button>
+        </div>
+      ) : tab === "Entities" ? (
         <Tiles key={`e ${search}`} names={shown} chosen={p.entity} label={(n) => n} title={(n) => p.classes.find((c) => c.name === n)?.about ?? n} onPick={(n) => p.onEntity(p.classes.find((c) => c.name === n)!)} />
       ) : tab === "Props" ? (
         <Tiles key={`p ${search}`} kind="prop" names={shown} chosen={p.prop.replace(/^models\//, "").replace(/\.mdl$/, "")} onPick={(n) => p.onProp(`models/${n}.mdl`)} />

@@ -3,19 +3,21 @@
 
 mod recovery;
 mod reply;
+mod scripts;
 mod session;
 
 use content::{model::Model, Content};
 use edit::Command;
 use recovery::{Found, Recovery};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use session::Session;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::{fs, thread};
 use tauri::{ipc::Response, AppHandle, Emitter, Manager, State, WebviewWindow, WindowEvent};
 
@@ -110,23 +112,143 @@ fn new_map(editor: State<Editor>) -> Response {
     show(&editor, Session::new_map())
 }
 
-/// What a command would do, without doing it. Only the changed things are sent.
+/// A change to the map: a script, or one of the editor's own commands.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Change {
+    Script {
+        script: String,
+        #[serde(flatten)]
+        call: script::Call,
+    },
+    Edit(Command),
+}
+
+/// What a script did, for the result line.
+#[derive(Serialize)]
+struct Report {
+    name: String,
+    brushes: usize,
+    entities: usize,
+    changed: usize,
+    log: Vec<String>,
+    ms: u64,
+}
+
+fn run_script(
+    app: &AppHandle,
+    map: &vmf::Document,
+    id: &str,
+    call: &script::Call,
+) -> Result<(edit::Applied, Report), String> {
+    let code = scripts::code(&scripts_folder(app)?, id)?;
+    let own = app.clone();
+    let models = move |path: &str| {
+        let editor = own.state::<Editor>();
+        let content = editor.content.read().unwrap_or_else(|e| e.into_inner());
+        let m = Model::load(&content, path, 0)?;
+        // Eight numbers for each point. The third is its height.
+        let low = m.vertices.iter().skip(2).step_by(8);
+        Some(script::Model {
+            low: low.fold(0.0, |a: f32, b| a.min(*b)).into(),
+            still: m.still,
+            moves: m.moves,
+        })
+    };
+    let start = Instant::now();
+    let done = script::run(&code, map, call, Rc::new(models)).map_err(|p| p.to_string())?;
+    let report = Report {
+        name: script::read(&code).map_or("Script".into(), |t| t.name),
+        brushes: done.brushes,
+        entities: done.entities,
+        changed: done.changed,
+        log: done.log,
+        ms: start.elapsed().as_millis() as u64,
+    };
+    Ok((done.applied, report))
+}
+
+/// What a change would do, without doing it. Only the changed things are sent.
 #[tauri::command(async)]
-fn preview(command: Command, editor: State<Editor>) -> Result<Response, String> {
+fn preview(change: Change, app: AppHandle, editor: State<Editor>) -> Result<Response, String> {
     // A copy, so a slow preview never holds up saving.
     let map = lock(&editor.map).as_ref().ok_or(NO_MAP)?.map().clone();
-    let done = edit::apply(&map, &command)?;
+    let (done, report) = match &change {
+        Change::Edit(command) => (edit::apply(&map, command)?, None),
+        Change::Script { script, call } => {
+            let (done, report) = run_script(&app, &map, script, call)?;
+            (done, Some(report))
+        }
+    };
     let hide: HashSet<&u32> = done.changed.union(&done.removed).collect();
     let scene = scene::build_only(&done.map, &done.changed);
-    Ok(Response::new(reply::scene(&scene, json!({ "hide": hide }))))
+    let about = json!({ "hide": hide, "report": report });
+    Ok(Response::new(reply::scene(&scene, about)))
 }
 
 #[tauri::command(async)]
-fn edit_map(command: Command, editor: State<Editor>) -> Result<Response, String> {
+fn edit_map(change: Change, app: AppHandle, editor: State<Editor>) -> Result<Response, String> {
+    let (script, call) = match change {
+        Change::Edit(command) => {
+            let mut map = lock(&editor.map);
+            let s = map.as_mut().ok_or(NO_MAP)?;
+            let done = s.edit(&command)?;
+            return Ok(whole(s, done.select));
+        }
+        Change::Script { script, call } => (script, call),
+    };
+    // It works on a copy, so a slow script never holds up saving.
+    let (copy, number) = {
+        let map = lock(&editor.map);
+        let s = map.as_ref().ok_or(NO_MAP)?;
+        (s.map().clone(), s.number())
+    };
+    let (done, report) = run_script(&app, &copy, &script, &call)?;
+    if done.changed.is_empty() && done.removed.is_empty() {
+        return Err(format!("{} changed nothing.", report.name));
+    }
     let mut map = lock(&editor.map);
     let s = map.as_mut().ok_or(NO_MAP)?;
-    let done = s.edit(&command)?;
+    if s.number() != number {
+        return Err("The map changed in the meantime. Try again.".into());
+    }
+    s.put(&report.name, &done);
     Ok(whole(s, done.select))
+}
+
+fn scripts_folder(app: &AppHandle) -> Result<PathBuf, String> {
+    let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    Ok(data.join("scripts"))
+}
+
+#[tauri::command(async)]
+fn list_scripts(app: AppHandle) -> Result<Vec<scripts::Listed>, String> {
+    Ok(scripts::list(&scripts_folder(&app)?))
+}
+
+#[tauri::command(async)]
+fn read_script(id: String, app: AppHandle) -> Result<String, String> {
+    scripts::code(&scripts_folder(&app)?, &id)
+}
+
+/// Gives back the name it was saved under, which is new for a ready-made script.
+#[tauri::command(async)]
+fn save_script(id: String, code: String, app: AppHandle) -> Result<String, String> {
+    scripts::save(&scripts_folder(&app)?, &id, &code)
+}
+
+#[tauri::command(async)]
+fn new_script(app: AppHandle) -> Result<String, String> {
+    scripts::create(&scripts_folder(&app)?)
+}
+
+/// Shows the user's own scripts in Explorer.
+#[tauri::command(async)]
+fn open_scripts(app: AppHandle) -> Result<(), String> {
+    let folder = scripts_folder(&app)?;
+    fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    let opened = std::process::Command::new("explorer").arg(folder).spawn();
+    opened.map(|_| ()).map_err(|e| e.to_string())
 }
 
 #[tauri::command(async)]
@@ -475,6 +597,11 @@ fn main() {
             new_map,
             preview,
             edit_map,
+            list_scripts,
+            read_script,
+            save_script,
+            new_script,
+            open_scripts,
             undo,
             save_map,
             save_map_as,

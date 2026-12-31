@@ -1,0 +1,15 @@
+[package]
+name = "script"
+description = "Runs small Lua tools that change a map, without access to files or the internet"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+edit = { path = "../edit" }
+mlua = { version = "0.12.3", features = ["luau"] }
+scene = { path = "../scene" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+vmf = { path = "../vmf" }

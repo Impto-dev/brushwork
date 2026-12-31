@@ -112,9 +112,11 @@ fn parse(
     }
     let materials = materials(mdl, skin, exists)?;
     let places = vertex_places(vvd)?;
+    let text = settings(mdl);
+    let moves = text.contains("prop_data");
     let mut out = Model {
-        still: bytes::u32(mdl, 152)? & 0x10 != 0,
-        moves: has_prop_data(mdl),
+        still: bytes::u32(mdl, 152)? & 0x10 != 0 && (!moves || allows_static(&text)),
+        moves,
         meshes: Vec::new(),
         vertices: Vec::new(),
         indices: Vec::new(),
@@ -173,11 +175,18 @@ fn parse(
 }
 
 /// Models carry a piece of text with extra settings.
-fn has_prop_data(mdl: &[u8]) -> bool {
+fn settings(mdl: &[u8]) -> String {
     let text = || {
         let at = bytes::u32(mdl, 312)? as usize;
         let long = bytes::u32(mdl, 316)? as usize;
         mdl.get(at..at.checked_add(long)?)
     };
-    text().is_some_and(|t| t.windows(9).any(|w| w.eq_ignore_ascii_case(b"prop_data")))
+    String::from_utf8_lossy(text().unwrap_or_default()).to_lowercase()
+}
+
+/// A model that can be moved may only stand still for good when it says so.
+fn allows_static(settings: &str) -> bool {
+    let mut words = settings.split(|c: char| c.is_whitespace() || "\"{}\0".contains(c));
+    let mut words = words.by_ref().filter(|w| !w.is_empty());
+    words.any(|w| w == "allowstatic") && words.next().is_some_and(|w| w != "0")
 }

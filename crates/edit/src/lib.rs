@@ -103,6 +103,17 @@ pub enum Command {
         up: Way,
         material: String,
     },
+    /// The smallest block without dents that holds all these points. For wedges, arches and pillars.
+    AddShape {
+        points: Vec<Vec3>,
+        material: String,
+    },
+    /// Swaps one material for another on brushes and brush entities.
+    SwapMaterial {
+        keys: Vec<u32>,
+        from: String,
+        to: String,
+    },
     /// Puts a material on some sides and on every side of some brushes or entities.
     Paint {
         faces: Vec<FaceId>,
@@ -168,7 +179,8 @@ impl Command {
             Command::Opening { .. } => "Make an opening",
             Command::Stairs { .. } => "Add stairs",
             Command::Ramp { .. } => "Add ramp",
-            Command::Paint { .. } => "Set material",
+            Command::AddShape { .. } => "Add shape",
+            Command::Paint { .. } | Command::SwapMaterial { .. } => "Set material",
             Command::Texture { .. } | Command::FitTexture { .. } | Command::AlignTexture { .. } => {
                 "Change texture"
             }
@@ -190,6 +202,7 @@ pub struct Applied {
 }
 
 const GONE: &str = "That is not in the map any more.";
+const SMALL: &str = "Make the shape a bit bigger.";
 const TERRAIN: &str = "Terrain can only be moved for now, not reshaped.";
 
 /// The smallest map that works: a sealed editor file with nothing in it.
@@ -210,31 +223,73 @@ struct Edit {
 }
 
 pub fn apply(map: &Document, command: &Command) -> Result<Applied, String> {
-    let mut e = Edit {
-        out: Applied {
+    let mut batch = Batch::new(map);
+    batch.run(command)?;
+    Ok(batch.finish())
+}
+
+/// Many commands that become one change, such as everything a script does.
+pub struct Batch {
+    edit: Edit,
+    changed: HashSet<u32>,
+}
+
+impl Batch {
+    pub fn new(map: &Document) -> Batch {
+        let out = Applied {
             map: map.clone(),
             changed: HashSet::new(),
             removed: HashSet::new(),
             select: None,
-        },
-        ids: Ids::new(map),
-        line: map.line(),
-    };
-    e.run(command)?;
-    for key in &e.out.changed {
-        let Some(b) = e.out.map.find(*key) else {
-            continue;
         };
-        let own = b.name().eq_ignore_ascii_case("solid").then_some(b);
-        // Changing a setting or a texture must still work on brushes that were already odd.
-        if own.is_some() && command.moves_sides() || matches!(command, Command::Transform { .. }) {
-            let parts = b.blocks("hidden").flat_map(|h| h.blocks("solid"));
-            for solid in own.into_iter().chain(b.blocks("solid")).chain(parts) {
-                check(solid)?;
-            }
+        Batch {
+            edit: Edit {
+                out,
+                ids: Ids::new(map),
+                line: map.line(),
+            },
+            changed: HashSet::new(),
         }
     }
-    Ok(e.out)
+
+    /// The map as it is so far.
+    pub fn map(&self) -> &Document {
+        &self.edit.out.map
+    }
+
+    /// Gives back what the command made or changed. After an error the batch must not be used:
+    /// part of the command may have been done.
+    pub fn run(&mut self, command: &Command) -> Result<Vec<u32>, String> {
+        let e = &mut self.edit;
+        e.out.select = None;
+        e.run(command)?;
+        for key in &e.out.changed {
+            let Some(b) = e.out.map.find(*key) else {
+                continue;
+            };
+            let own = b.name().eq_ignore_ascii_case("solid").then_some(b);
+            // Changing a setting or a texture must still work on brushes that were already odd.
+            if own.is_some() && command.moves_sides()
+                || matches!(command, Command::Transform { .. })
+            {
+                let parts = b.blocks("hidden").flat_map(|h| h.blocks("solid"));
+                for solid in own.into_iter().chain(b.blocks("solid")).chain(parts) {
+                    check(solid)?;
+                }
+            }
+        }
+        let now: Vec<u32> = e.out.changed.drain().collect();
+        self.changed.extend(&now);
+        self.changed.retain(|k| !e.out.removed.contains(k));
+        Ok(e.out.select.clone().unwrap_or(now))
+    }
+
+    pub fn finish(self) -> Applied {
+        Applied {
+            changed: self.changed,
+            ..self.edit.out
+        }
+    }
 }
 
 impl Command {
@@ -242,6 +297,7 @@ impl Command {
         !matches!(
             self,
             Command::Paint { .. }
+                | Command::SwapMaterial { .. }
                 | Command::Texture { .. }
                 | Command::FitTexture { .. }
                 | Command::AlignTexture { .. }
@@ -346,6 +402,29 @@ impl Edit {
                 up,
                 material,
             } => self.ramp(*low, *high, *up, material),
+            Command::AddShape { points, material } => {
+                let shape = shape::around(points, material)?;
+                let shape = solid(&shape, &mut self.ids, self.line)?.ok_or(SMALL)?;
+                let keys = self.add_to_world(vec![shape])?;
+                self.made(keys);
+                Ok(())
+            }
+            Command::SwapMaterial { keys, from, to } => {
+                let mut faces = Vec::new();
+                for k in keys {
+                    let b = self.out.map.find(*k).ok_or(GONE)?;
+                    for s in solids_of(b) {
+                        for (side, b) in s.blocks("side").enumerate() {
+                            let has = b.get("material");
+                            if has.is_some_and(|m| m.replace('\\', "/").eq_ignore_ascii_case(from))
+                            {
+                                faces.push(FaceId { key: s.key(), side });
+                            }
+                        }
+                    }
+                }
+                self.each_side(&faces, |side, _| side.set("material", to))
+            }
             Command::Paint {
                 faces,
                 keys,

@@ -2,6 +2,8 @@
 // mouse position into a command, shows what that command would do, and carries it out when you let go.
 import * as THREE from "three";
 import type { Command, FaceId } from "../commands";
+import type { Vec3 } from "../map";
+import type { Place, Values } from "../scripts";
 import { hang, joinRooms, openingAt, WALL } from "./building";
 import { about, alongLine, AXIS, mainAxis, onPlane, rectangle, rows, snapOn, snapTo, tidy, vec } from "./geometry";
 import type { Pane } from "./layout";
@@ -11,7 +13,9 @@ import { distanceToLine } from "./world";
 export type ToolName =
   | ("select" | "move" | "rotate" | "scale" | "block" | "extrude" | "cut" | "entity")
   // Parts of a building, for beginners.
-  | ("room" | "wall" | "door" | "window" | "stairs" | "ramp" | "paint" | "light" | "player");
+  | ("room" | "wall" | "door" | "window" | "stairs" | "ramp" | "paint" | "light" | "player")
+  // One of the scripts. Which one is in the settings.
+  | "script";
 
 /** Things a key starts right where the mouse is. */
 export type Act = "move" | "copy" | "rotate" | "scale" | "pull";
@@ -37,6 +41,8 @@ export interface ToolSettings {
   material: string;
   /** `lift` is how far a prop reaches below its own origin. */
   entity: { class: string; values: [string, string][]; lift?: number };
+  /** `version` goes up when its code changed. */
+  script: { id: string; place: Place; values: Values; version: number } | null;
 }
 
 export interface Selection {
@@ -67,6 +73,8 @@ export interface Views {
   redraw(): void;
   preview(command: Command | null): void;
   commit(command: Command): void;
+  /** A script has a spot now, or lost it. */
+  onPin(pinned: boolean): void;
   onSelect(selection: Selection): void;
 }
 
@@ -105,7 +113,7 @@ const COLORS = ["x", "y", "z"] as const;
 const REACH = 9;
 
 export class Tools {
-  settings: ToolSettings = { tool: "select", grid: 16, snap: true, faces: false, textureLock: true, material: "", entity: { class: "", values: [] } };
+  settings: ToolSettings = { tool: "select", grid: 16, snap: true, faces: false, textureLock: true, material: "", entity: { class: "", values: [] }, script: null };
   selection: Selection = NOTHING;
   private action: Action | null = null;
   private press: { at: At; shift: boolean; moved: boolean } | null = null;
@@ -113,6 +121,8 @@ export class Tools {
   private lastCommand: Command | null = null;
   private hover: Hit | null = null;
   private aimed: Aim | null = null;
+  /** Where a script will build. It waits there while you change its settings. */
+  private pin: Vec3[] | null = null;
   /** How low and high new blocks from a flat view are. Follows what you last drew or selected. */
   private depth = [new THREE.Vector2(0, 64), new THREE.Vector2(0, 64), new THREE.Vector2(0, 64)];
 
@@ -128,11 +138,68 @@ export class Tools {
 
   /** New settings from the buttons. Changing tool stops what you were doing. */
   set(settings: ToolSettings) {
-    if (settings.tool !== this.settings.tool) this.cancel();
+    const other = settings.tool !== this.settings.tool || settings.script?.id !== this.settings.script?.id || settings.script?.place !== this.settings.script?.place;
+    if (other) {
+      this.cancel();
+      this.unpin();
+    }
     this.dropAim();
     this.settings = settings;
     this.hover = null;
+    // These need no spot, so they show what they would do right away.
+    if (other && settings.tool === "script" && settings.script?.place === "selection") this.hold([]);
+    else if (this.pin && !this.action) this.hold(this.pin);
     this.views.redraw();
+  }
+
+  // Scripts
+
+  private scriptAt(at: Vec3[]): Command {
+    const { script, material } = this.settings;
+    return { do: "script", script: script!.id, at, keys: this.selection.keys, values: script!.values, material };
+  }
+
+  private hold(at: Vec3[]) {
+    if (!this.pin) this.views.onPin(true);
+    this.pin = at;
+    this.views.preview(this.scriptAt(at));
+  }
+
+  /** Lets go of the spot. Says whether there was one. */
+  unpin(): boolean {
+    if (!this.pin) return false;
+    this.pin = null;
+    this.views.onPin(false);
+    this.views.preview(null);
+    this.views.redraw();
+    return true;
+  }
+
+  /** After something ended without a change. A script that works on what is selected goes on. */
+  private settle() {
+    if (this.pin && this.settings.script?.place === "selection") this.hold(this.pin);
+    else if (!this.unpin()) this.views.preview(null);
+  }
+
+  /** Puts what the script shows in the map. */
+  place() {
+    if (!this.pin || this.action) return;
+    const command = this.scriptAt(this.pin);
+    this.pin = null;
+    this.views.onPin(false);
+    this.views.commit(command);
+  }
+
+  /** Whether this tool shows what a click would do while you point. */
+  private get aims() {
+    const { tool, script } = this.settings;
+    return AIMED.includes(tool) || (tool === "script" && script?.place === "point");
+  }
+
+  /** Clicks pick things, as they do without a tool. */
+  private get picks() {
+    const { tool, script } = this.settings;
+    return ["select", "move", "rotate", "scale"].includes(tool) || (tool === "script" && script?.place === "selection");
   }
 
   select(selection: Selection) {
@@ -143,6 +210,8 @@ export class Tools {
         const [low, high] = [box.min.getComponent(i), box.max.getComponent(i)];
         if (high - low >= 1) this.depth[i].set(low, high);
       }
+    // The map or the selection is different now, so what the script does may be too.
+    if (this.pin && !this.action) this.hold(this.pin);
   }
 
   // Mouse
@@ -169,7 +238,8 @@ export class Tools {
       }
       return;
     }
-    if (AIMED.includes(this.settings.tool)) {
+    if (this.pin) return;
+    if (this.aims) {
       const old = this.aimed?.command ?? null;
       this.aimed = this.aim(at, shift);
       const now = this.aimed?.command ?? null;
@@ -187,7 +257,7 @@ export class Tools {
     const p = this.press;
     this.press = null;
     // Placing something is always a click, even when the mouse slips.
-    if (p && (!p.moved || AIMED.includes(this.settings.tool))) this.click(at, shift);
+    if (p && (!p.moved || this.aims)) this.click(at, shift);
   }
 
   leave() {
@@ -208,7 +278,7 @@ export class Tools {
     if (!this.action) return false;
     this.action = null;
     this.lastCommand = null;
-    this.views.preview(null);
+    this.settle();
     this.views.redraw();
     return true;
   }
@@ -218,7 +288,13 @@ export class Tools {
   /** Keys while something is going on: an axis, an exact number, done or stop. Says whether the key was used. */
   key(e: { code: string; key: string; shiftKey: boolean; ctrlKey: boolean }): boolean {
     const a = this.action;
-    if (!a) return false;
+    if (!a) {
+      if (!this.pin || e.ctrlKey) return false;
+      if (e.code === "Escape") return this.settings.script?.place !== "selection" && this.unpin();
+      if (e.code !== "Enter" && e.code !== "NumpadEnter") return false;
+      this.place();
+      return true;
+    }
     if (e.ctrlKey) return true;
     const axis = ["KeyX", "KeyY", "KeyZ"].indexOf(e.code);
     if (e.code === "Escape") return this.cancel();
@@ -275,8 +351,9 @@ export class Tools {
     const command = this.lastCommand;
     this.action = null;
     this.lastCommand = null;
-    if (command) this.views.commit(command);
-    else this.views.preview(null);
+    if (command?.do === "script") this.hold(command.at);
+    else if (command) this.views.commit(command);
+    else this.settle();
     this.views.redraw();
   }
 
@@ -302,6 +379,7 @@ export class Tools {
     if (tool === "wall") return this.drawWall(at);
     if (tool === "stairs" || tool === "ramp") return this.drawClimb(at, tool);
     if (tool === "cut") return this.drawCut(at);
+    if (tool === "script" && (this.settings.script?.place === "line" || this.settings.script?.place === "area")) return this.drawSpan(at, this.settings.script.place);
     if (tool === "extrude") {
       const hit = at.pane.id === "3d" ? this.views.world?.pick(this.views.ray(at)) : null;
       return hit && hit.side >= 0 ? this.pull(hit, at) : null;
@@ -312,7 +390,7 @@ export class Tools {
   /** Dragging without a handle: move things in a flat view, or draw a frame to select. */
   private startDrag(at: At, shift: boolean): Action | null {
     const axes = this.views.axes(at.pane);
-    if (!axes || !["select", "move", "rotate", "scale"].includes(this.settings.tool)) return null;
+    if (!axes || !this.picks) return null;
     const item = this.itemAt(at);
     const world = this.views.world!;
     if (item !== null && this.selection.keys.includes(world.owner(item))) return this.slide(at, null, this.selection.keys, shift);
@@ -347,12 +425,16 @@ export class Tools {
   private click(at: At, shift: boolean) {
     const world = this.views.world;
     if (!world) return;
-    if (AIMED.includes(this.settings.tool)) {
+    if (this.aims) {
       const command = this.aim(at, shift)?.command;
+      if (command?.do === "script") {
+        this.aimed = null;
+        return this.hold(command.at);
+      }
       this.dropAim();
       return command ? this.views.commit(command) : undefined;
     }
-    if (!["select", "move", "rotate", "scale", "extrude"].includes(this.settings.tool)) return;
+    if (!this.picks && this.settings.tool !== "extrude") return;
     const { keys, faces } = this.selection;
     if (this.settings.faces && at.pane.id === "3d") {
       const hit = world.pick(this.views.ray(at));
@@ -385,6 +467,12 @@ export class Tools {
       const lamp = hang(world, spot.clone().setZ(spot.z + 1));
       const marks: Mark[] = [{ kind: "line", points: [spot, lamp], color: "main" }];
       return { command: { do: "addEntity", class: "light", origin: vec(lamp), values: LAMP }, label: "Light", marks };
+    }
+    if (tool === "script") {
+      const spot = this.standing(at);
+      if (!spot) return { command: null, label: "Do this in the 3D or top view", marks: [] };
+      for (const i of [0, 1]) spot.setComponent(i, snapTo(spot.getComponent(i), this.grid));
+      return { command: this.scriptAt([vec(spot)]), label: "", marks: [{ kind: "dot", point: spot, color: "main" }] };
     }
     if (tool === "entity") return this.aimEntity(at);
     if (at.pane.id !== "3d") return { command: null, label: "Do this in the 3D view", marks: [] };
@@ -788,6 +876,23 @@ export class Tools {
     );
   }
 
+  /** A line or a rectangle on the floor, for a script. */
+  private drawSpan(start: At, place: "line" | "area"): Action | null {
+    const spot = this.standing(start);
+    if (!spot) return this.notHere("Do this in the 3D or top view");
+    const { z } = spot;
+    const from = this.onGround(start, z) ?? spot;
+    return this.make("Script", (at, a) => {
+      const to = this.onGround(at, z) ?? from;
+      const [x, y] = [Math.abs(to.x - from.x), Math.abs(to.y - from.y)];
+      const points = place === "line" ? [from, to] : rectangle(from, to, AXIS[2]);
+      a.label = place === "line" ? `${tidy(Math.hypot(x, y))} long` : `${tidy(x)} × ${tidy(y)}`;
+      a.marks.push({ kind: "line", points, color: "main", closed: place === "area", wide: true });
+      const enough = place === "line" ? Math.hypot(x, y) >= 1 : Math.min(x, y) >= 1;
+      return enough ? this.scriptAt([vec(from), vec(to)]) : null;
+    });
+  }
+
   private hasSize(corners: THREE.Vector3[]) {
     return corners.length === 4 && corners[0].distanceTo(corners[1]) > 0.01 && corners[0].distanceTo(corners[3]) > 0.01;
   }
@@ -920,7 +1025,12 @@ export class Tools {
       const line: Mark = { kind: "line", points: h.points, color, wide: true };
       return h.tip ? [line, { kind: "dot", point: h.tip, color, square: this.settings.tool === "scale" }] : [line];
     });
-    const { hover, settings, aimed } = this;
+    const { hover, settings, aimed, pin } = this;
+    if (pin?.length) {
+      const points = pin.map((p) => new THREE.Vector3(...p));
+      if (points.length > 1) out.push({ kind: "line", points: settings.script?.place === "area" ? rectangle(points[0], points[1], AXIS[2]) : points, color: "main", closed: settings.script?.place === "area" });
+      else out.push({ kind: "dot", point: points[0], color: "main" });
+    }
     if (aimed) {
       out.push(...aimed.marks);
       if (this.last?.pane.id === pane.id && (aimed.label || aimed.problem)) out.push({ kind: "text", text: aimed.label, at: this.last, problem: aimed.problem });

@@ -2,9 +2,10 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { Command } from "./commands";
 import type { Step } from "./guide";
-import { Icon, type IconName } from "./Icon";
+import { Icon, iconOr, type IconName } from "./Icon";
 import { fileName, loadModel, type EntityClass, type Item, type MapData } from "./map";
 import { Three, Properties } from "./Properties";
+import type { Script } from "./scripts";
 import { Picture } from "./Shelf";
 import { LAMP, type Selection, type ToolName } from "./viewport/tools";
 
@@ -47,9 +48,13 @@ interface RailProps {
   /** The one the guide is pointing at. */
   pulse: string;
   onPick: (tool: ToolName) => void;
+  /** Ready-made scripts, as tools. */
+  scripts: Script[];
+  script: string;
+  onScript: (s: Script) => void;
 }
 
-export function Rail({ tool, disabled, pulse, onPick }: RailProps) {
+export function Rail({ tool, disabled, pulse, onPick, scripts, script, onScript }: RailProps) {
   return (
     <section className="panel" aria-label="Tools">
       <div className="lab" onMouseDown={(e) => e.preventDefault()}>
@@ -63,6 +68,16 @@ export function Rail({ tool, disabled, pulse, onPick }: RailProps) {
             ))}
           </div>
         ))}
+        {scripts.length > 0 && (
+          <div role="group" aria-label="More">
+            <h3>More</h3>
+            {scripts.map((s) => (
+              <button key={s.id} disabled={disabled} aria-pressed={!disabled && tool === "script" && s.id === script} title={s.tool!.about} onClick={() => onScript(s)}>
+                <Icon name={iconOr(s.tool!.icon, "script")} size={18} /> {s.tool!.name.replace(" along a line", "")}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
     </section>
   );

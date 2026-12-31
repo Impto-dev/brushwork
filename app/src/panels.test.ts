@@ -6,5 +6,5 @@ test("missing or broken saved sizes fall back to the defaults", () => {
 });
 
 test("saved sizes are kept inside sensible limits", () => {
-  expect(readSizes('{"right":400,"shelf":99999,"outliner":-5}')).toEqual({ right: 400, shelf: 420, outliner: 90 });
+  expect(readSizes('{"right":400,"shelf":99999,"outliner":-5}')).toEqual({ right: 400, shelf: 420, outliner: 90, code: 560 });
 });

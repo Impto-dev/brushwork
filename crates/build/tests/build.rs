@@ -295,3 +295,76 @@ fn names_are_safe() {
     assert_eq!(name("äö.vmf"), "new_map");
     assert_eq!(map_name(None), "new_map");
 }
+
+/// Script shapes stand at odd angles, off the grid. The game must still take them.
+#[test]
+fn shapes_made_by_scripts_compile() {
+    let Some(gmod) = content::find_gmod() else {
+        return;
+    };
+    let c = Content::game(&gmod);
+    let mut map = room(None, LIGHT, WALL);
+    for (name, at, facing) in [
+        ("spiral_stairs", [[-100.0, -100.0], [0.0, 0.0]], 45),
+        ("arch", [[110.0, 60.0], [0.0, 0.0]], 30),
+        ("fence", [[-200.0, 100.0], [30.0, 230.0]], 0),
+        ("scatter_props", [[60.0, -230.0], [230.0, -90.0]], 0),
+    ] {
+        let code = script::BUILT_IN.iter().find(|b| b.0 == name).unwrap().1;
+        let call = script::Call {
+            at: at.map(|[x, y]| [x, y, -256.0]).to_vec(),
+            values: [("Facing".to_string(), facing.into())].into(),
+            ..Default::default()
+        };
+        let own = Content::game(&gmod);
+        let models = move |path: &str| {
+            let m = content::model::Model::load(&own, path, 0)?;
+            Some(script::Model {
+                low: 0.0,
+                still: m.still,
+                moves: m.moves,
+            })
+        };
+        let done = script::run(code, &map, &call, std::rc::Rc::new(models));
+        map = done.unwrap_or_else(|p| panic!("{name}: {p}")).applied.map;
+    }
+    let out = compile(&gmod, &c, "scripts", &map, false);
+    assert!(out.problems.is_empty() && out.leak.is_empty());
+    let data = fs::read(out.map.as_ref().unwrap()).unwrap();
+    let n = |at: usize| u32::from_le_bytes(data[at..at + 4].try_into().unwrap()) as usize;
+    // Brushes, 12 bytes each: the room, stairs, arch and fence. None may be dropped.
+    let brushes = scene::build(&map)
+        .items
+        .iter()
+        .filter(|i| i.sides > 0)
+        .count();
+    assert!(brushes > 40 && n(12 + 18 * 16) / 12 >= brushes, "{brushes}");
+    fs::remove_file(out.map.unwrap()).unwrap();
+}
+
+/// We say which models may be `prop_static`. The game's compiler has the last word.
+#[test]
+fn models_that_stand_still_are_taken_by_the_game() {
+    let Some(gmod) = content::find_gmod() else {
+        return;
+    };
+    let c = Content::game(&gmod);
+    let names = c.list("models", ".mdl");
+    let still = |name: &&String| {
+        let m = content::model::Model::load(&c, &format!("models/{name}.mdl"), 0);
+        m.is_some_and(|m| m.still)
+    };
+    let some = names.iter().filter(|n| n.starts_with("props")).step_by(9);
+    let props = some.filter(still).enumerate().map(|(i, name)| {
+        let id = 1000 + i;
+        format!("entity\n{{\n\"id\" \"{id}\"\n\"classname\" \"prop_static\"\n\"model\" \"models/{name}.mdl\"\n\"origin\" \"0 0 0\"\n\"solid\" \"6\"\n}}\n")
+    });
+    let props: Vec<String> = props.collect();
+    println!("{} models", props.len());
+    assert!(props.len() > 50);
+    let extra = LIGHT.to_string() + &props.concat();
+    let out = compile(&gmod, &c, "still", &room(None, &extra, WALL), false);
+    let wrong = |p: &&build::check::Problem| p.title.contains("Wrong kind");
+    assert_eq!(out.problems.iter().filter(wrong).count(), 0);
+    fs::remove_file(out.map.unwrap()).unwrap();
+}

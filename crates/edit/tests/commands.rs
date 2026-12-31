@@ -694,3 +694,53 @@ fn stairs_and_ramps_climb_the_right_way() {
     };
     assert!(apply(&new_map(), &steep).is_err());
 }
+
+#[test]
+fn makes_a_shape_around_points() {
+    let material = String::from("a/b");
+    // A slice of cake: three corners below, three above, and one in the middle that does not count.
+    let points = [0.0, 32.0].into_iter().flat_map(|z| {
+        let round = |a: f64| {
+            [
+                100.0 * a.to_radians().cos(),
+                100.0 * a.to_radians().sin(),
+                z,
+            ]
+        };
+        [[0.0, 0.0, z], round(10.0), round(35.0)]
+    });
+    let points: Vec<Vec3> = points.chain([[40.0, 15.0, 16.0]]).collect();
+    let shape = |points| Command::AddShape {
+        points,
+        material: material.clone(),
+    };
+    let (map, keys) = run(&new_map(), shape(points.clone()));
+    assert_eq!(brush::sides(map.find(keys[0]).unwrap()).len(), 5);
+    close(
+        volume(&map),
+        0.5 * 100.0 * 100.0 * 25f64.to_radians().sin() * 32.0,
+    );
+    let flat = points[..3].to_vec();
+    assert!(apply(&new_map(), &shape(flat)).is_err());
+    assert!(apply(&new_map(), &shape(vec![[f64::NAN; 3]; 4])).is_err());
+    // A round pillar with many corners.
+    let round = (0..48).map(|i| {
+        let a = (i / 2) as f64 * 15f64.to_radians();
+        [64.0 * a.cos(), 64.0 * a.sin(), (i % 2) as f64 * 200.0]
+    });
+    let (map, keys) = run(&new_map(), shape(round.collect()));
+    assert_eq!(brush::sides(map.find(keys[0]).unwrap()).len(), 26);
+}
+
+#[test]
+fn swaps_one_material_for_another() {
+    let (map, key) = cube();
+    let swap = |from: &str| Command::SwapMaterial {
+        keys: vec![key],
+        from: from.into(),
+        to: "new/one".into(),
+    };
+    let done = apply(&map, &swap("DEV/dev_measuregeneric01B")).unwrap();
+    assert_eq!(build(&done.map).materials, ["new/one"]);
+    assert!(apply(&map, &swap("other")).unwrap().changed.is_empty());
+}

@@ -5,14 +5,17 @@ export interface PanelSizes {
   shelf: number;
   /** Height of the outliner inside the right column. */
   outliner: number;
+  /** Width of the right column while a script is open. */
+  code: number;
 }
 
-export const DEFAULT_SIZES: PanelSizes = { right: 320, shelf: 148, outliner: 300 };
+export const DEFAULT_SIZES: PanelSizes = { right: 320, shelf: 148, outliner: 300, code: 560 };
 
 const LIMITS: Record<keyof PanelSizes, [number, number]> = {
   right: [220, 560],
   shelf: [72, 420],
   outliner: [90, 640],
+  code: [380, 900],
 };
 
 export function clampSize(key: keyof PanelSizes, value: number): number {

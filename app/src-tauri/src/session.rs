@@ -21,8 +21,8 @@ pub struct Session {
     pub path: Option<PathBuf>,
     now: Version,
     /// The version before each change, with the name of the change.
-    undo: Vec<(&'static str, Version)>,
-    redo: Vec<(&'static str, Version)>,
+    undo: Vec<(String, Version)>,
+    redo: Vec<(String, Version)>,
     last_number: u64,
     saved: Option<u64>,
     /// What the file held when we last read or wrote it.
@@ -84,33 +84,38 @@ impl Session {
         self.saved != Some(self.now.number)
     }
 
-    pub fn undo_name(&self) -> Option<&'static str> {
-        self.undo.last().map(|u| u.0)
+    pub fn undo_name(&self) -> Option<&str> {
+        self.undo.last().map(|u| u.0.as_str())
     }
 
     /// Names of everything done so far, oldest first. The guide for a first map reads these.
-    pub fn done(&self) -> Vec<&'static str> {
-        self.undo.iter().map(|u| u.0).collect()
+    pub fn done(&self) -> Vec<&str> {
+        self.undo.iter().map(|u| u.0.as_str()).collect()
     }
 
-    pub fn redo_name(&self) -> Option<&'static str> {
-        self.redo.last().map(|r| r.0)
+    pub fn redo_name(&self) -> Option<&str> {
+        self.redo.last().map(|r| r.0.as_str())
     }
 
     pub fn edit(&mut self, command: &Command) -> Result<Applied, String> {
         let done = edit::apply(&self.now.map, command)?;
+        self.put(command.name(), &done);
+        Ok(done)
+    }
+
+    /// Makes a finished change the map as it is now.
+    pub fn put(&mut self, name: &str, done: &Applied) {
         self.last_number += 1;
         let next = Version {
             map: done.map.clone(),
             number: self.last_number,
         };
         self.undo
-            .push((command.name(), std::mem::replace(&mut self.now, next)));
+            .push((name.into(), std::mem::replace(&mut self.now, next)));
         if self.undo.len() > MOST_STEPS {
             self.undo.remove(0);
         }
         self.redo.clear();
-        Ok(done)
     }
 
     pub fn undo(&mut self) -> bool {
@@ -294,5 +299,26 @@ pub mod tests {
             assert!(Session::open(&f.join(name)).is_err(), "{name}");
         }
         fs::remove_dir_all(f).unwrap();
+    }
+
+    #[test]
+    fn one_undo_removes_everything_a_script_made() {
+        let mut m = Session::new_map();
+        let before = m.map().to_bytes();
+        let call = script::Call {
+            at: vec![[0.0; 3]],
+            ..Default::default()
+        };
+        let (_, code) = script::BUILT_IN[0];
+        let done = script::run(code, m.map(), &call, std::rc::Rc::new(|_| None));
+        let done = done.unwrap_or_else(|p| panic!("{p}"));
+        assert_eq!(done.brushes, 21);
+        m.put("Spiral stairs", &done.applied);
+        assert_eq!(m.done(), ["Spiral stairs"]);
+        let after = m.map().to_bytes();
+        assert!(m.undo() && !m.undo());
+        assert_eq!(m.map().to_bytes(), before);
+        assert!(m.redo());
+        assert_eq!(m.map().to_bytes(), after);
     }
 }

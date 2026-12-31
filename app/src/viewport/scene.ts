@@ -2,6 +2,7 @@
 // Source's axes are used as they are: X right, Y forward, Z up, in map units.
 import * as THREE from "three";
 import { previewMap, type Command } from "../commands";
+import type { Report } from "../scripts";
 import type { MapData, Vec3 } from "../map";
 import { Assets } from "./assets";
 import { gridStep, paneAt, panesFor, type Pane, type PaneId, type ViewLayout } from "./layout";
@@ -40,6 +41,9 @@ export class Viewport implements Views {
   onSelect: (selection: Selection) => void = () => {};
   /** Carry out a command. `shown` is the last one that worked in the preview. */
   onCommand: (command: Command, shown: Command | null) => void = () => {};
+  onPin: (pinned: boolean) => void = () => {};
+  /** What a script would do, or why it cannot. */
+  onReport: (report: Report | string | null) => void = () => {};
   /** More of the map has loaded. */
   onLoad: (missing: ReturnType<World["missing"]>) => void = () => {};
   world: World | null = null;
@@ -146,7 +150,10 @@ export class Viewport implements Views {
       this.world.dispose();
     }
     this.world = null;
-    if (fresh) this.tools.cancel();
+    if (fresh) {
+      this.tools.cancel();
+      this.tools.unpin();
+    }
     if (!map) return this.redraw();
     this.world = new World(map, this.assets);
     if (this.inside) this.world.lookInside(true);
@@ -183,7 +190,7 @@ export class Viewport implements Views {
 
   setTools(settings: ToolSettings) {
     this.tools.set(settings);
-    this.canvas.style.cursor = ["select", "move", "rotate", "scale", "extrude"].includes(settings.tool) ? "default" : "crosshair";
+    this.canvas.style.cursor = ["select", "move", "rotate", "scale", "extrude"].includes(settings.tool) || (settings.tool === "script" && settings.script?.place === "selection") ? "default" : "crosshair";
   }
 
   showTools(show: boolean) {
@@ -219,6 +226,11 @@ export class Viewport implements Views {
     return this.drag === null && this.tools.act(name);
   }
 
+  /** Puts what a script shows in the map. */
+  place() {
+    this.tools.place();
+  }
+
   // What the tools need
 
   preview(command: Command | null) {
@@ -238,8 +250,12 @@ export class Viewport implements Views {
   dropPreview() {
     this.wanted = null;
     this.round++;
-    this.shown = null;
     this.problem = "";
+    this.clearGhost();
+  }
+
+  private clearGhost() {
+    this.shown = null;
     if (!this.ghost) return;
     this.scene.remove(this.ghost.solid);
     this.flatScene.remove(this.ghost.flat);
@@ -258,8 +274,9 @@ export class Viewport implements Views {
       const { round } = this;
       this.wanted = null;
       try {
-        const { map, hide } = await previewMap(command);
+        const { map, hide, report } = await previewMap(command);
         if (round !== this.round) continue;
+        if (command.do === "script") this.onReport(report);
         const old = this.ghost;
         if (old) {
           this.scene.remove(old.solid);
@@ -277,7 +294,11 @@ export class Viewport implements Views {
         this.shown = command;
         this.problem = "";
       } catch (e) {
-        if (round === this.round) this.problem = String(e);
+        if (round === this.round && command.do === "script") {
+          // Its panel says what is wrong. An old result would only confuse.
+          this.clearGhost();
+          this.onReport(String(e));
+        } else if (round === this.round) this.problem = String(e);
       }
       this.redraw();
     }

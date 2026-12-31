@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Vec3 } from "./map";
+import type { Report, Values } from "./scripts";
 import { readMap, unpack, type About, type MapData } from "./map";
 
 /** One side of one brush. */
@@ -29,7 +30,8 @@ export type Command =
   | { do: "alignTexture"; faces: FaceId[] }
   | { do: "setValues"; keys: number[]; values: [string, string][] }
   | { do: "tie"; keys: number[]; class: string }
-  | { do: "untie"; keys: number[] };
+  | { do: "untie"; keys: number[] }
+  | { do: "script"; script: string; at: Vec3[]; keys: number[]; values: Values; material: string };
 
 export interface Opened {
   map: MapData;
@@ -41,11 +43,11 @@ const whole = (reply: ArrayBuffer): Opened => ({ map: readMap(reply), about: (un
 export const openMap = async (path: string) => whole(await invoke<ArrayBuffer>("open_map", { path }));
 export const newMap = async () => whole(await invoke<ArrayBuffer>("new_map"));
 export const restoreWork = async (folder: string) => whole(await invoke<ArrayBuffer>("restore_work", { folder }));
-export const editMap = async (command: Command) => whole(await invoke<ArrayBuffer>("edit_map", { command }));
+export const editMap = async (command: Command) => whole(await invoke<ArrayBuffer>("edit_map", { change: command }));
 export const undoMap = async (redo: boolean) => whole(await invoke<ArrayBuffer>("undo", { redo }));
 
 /** What a command would change, without changing it. */
-export async function previewMap(command: Command): Promise<{ map: MapData; hide: number[] }> {
-  const reply = await invoke<ArrayBuffer>("preview", { command });
-  return { map: readMap(reply), hide: (unpack(reply).head as { about: { hide: number[] } }).about.hide };
+export async function previewMap(command: Command): Promise<{ map: MapData; hide: number[]; report: Report | null }> {
+  const reply = await invoke<ArrayBuffer>("preview", { change: command });
+  return { map: readMap(reply), ...(unpack(reply).head as { about: { hide: number[]; report: Report | null } }).about };
 }

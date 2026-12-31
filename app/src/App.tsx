@@ -14,6 +14,8 @@ import { fileName, loadModel, type About, type EntityClass, type GameStatus, typ
 import { Outliner } from "./Outliner";
 import { clampSize, DEFAULT_SIZES, readSizes, type PanelSizes } from "./panels";
 import { Properties } from "./Properties";
+import { CodePanel, ScriptPanel } from "./ScriptPanels";
+import { listScripts, newScript, readScript, saveScript, valuesFor, type Report, type Script, type Setting, type Values } from "./scripts";
 import { Shelf } from "./Shelf";
 import type { ViewLayout } from "./viewport/layout";
 import type { Viewport } from "./viewport/scene";
@@ -73,6 +75,7 @@ export function App() {
     textureLock: true,
     material: NEW_BLOCK,
     entity: { class: "info_player_start", values: [["angles", "0 0 0"]] },
+    script: null,
   });
   const [mode, setMode] = useState<Mode>(() => (localStorage.getItem("mode") === "advanced" ? "advanced" : "beginner"));
   const easy = mode === "beginner";
@@ -99,6 +102,19 @@ export function App() {
   const [missing, setMissing] = useState<ReturnType<World["missing"]> | null>(null);
   const [left, setLeft] = useState<{ folder: string; path: string | null; time: number }[]>([]);
   const [quality, setQuality] = useState<Quality>(readQuality);
+  const [scripts, setScripts] = useState<Script[]>([]);
+  /** What you changed in each script, kept while the editor is open. */
+  const [changed, setChanged] = useState<Record<string, Values>>({});
+  const [pinned, setPinned] = useState(false);
+  const [report, setReport] = useState<Report | string | null>(null);
+  const onPin = useCallback((on: boolean) => {
+    setPinned(on);
+    if (!on) setReport(null);
+  }, []);
+  /** The setting that gets the next thing you click on the shelf. */
+  const [picking, setPicking] = useState<Setting | null>(null);
+  /** Whether the code of the script is open. */
+  const [coding, setCoding] = useState(false);
   const view = useRef<Viewport | null>(null);
   const map = shown?.map ?? null;
   const building = useBuild(setQuestion);
@@ -143,13 +159,15 @@ export function App() {
           show(await editMap(c), false);
         } catch (e) {
           // The last thing you saw did work, so do that.
-          if (fallback && JSON.stringify(fallback) !== JSON.stringify(c)) return show(await editMap(fallback), false);
+          if (fallback && c.do !== "script" && JSON.stringify(fallback) !== JSON.stringify(c)) return show(await editMap(fallback), false);
           view.current?.dropPreview();
           throw e;
         }
         setMessage((m) => (m?.bad ? null : m));
+        // Done with what was selected. Going on would do it all again.
+        if (c.do === "script" && !c.at.length) change({ tool: "select" });
       }),
-    [run, show],
+    [run, show, change],
   );
   const undo = useCallback((redo: boolean) => void run("", async () => show(await undoMap(redo), false)), [run, show]);
 
@@ -262,6 +280,59 @@ export function App() {
     return () => void later.then((stop) => stop());
   }, []);
 
+  // Scripts
+
+  const reload = useCallback(async () => {
+    const list = await listScripts();
+    setScripts(list);
+    // Its code may be different now. A script with a mistake keeps its last settings until it is fixed.
+    setSettings((s) => {
+      if (!s.script) return s;
+      const tool = list.find((x) => x.id === s.script!.id)?.tool;
+      return { ...s, script: { ...s.script, place: tool?.place ?? s.script.place, version: s.script.version + 1 } };
+    });
+    return list;
+  }, []);
+  useEffect(() => {
+    const again = () => void reload().catch((e) => setMessage({ text: String(e), bad: true }));
+    again();
+    // They may have been changed in another program.
+    window.addEventListener("focus", again);
+    return () => window.removeEventListener("focus", again);
+  }, [reload]);
+  const useScript = useCallback(
+    (s: Script) => {
+      setReport(s.problem ? `${s.problem.line ? `Line ${s.problem.line}: ` : ""}${s.problem.text}` : null);
+      setPicking(null);
+      if (s.tool?.place !== "selection") setSelection(NOTHING);
+      setSettings((old) => ({ ...old, tool: "script", faces: false, script: { id: s.id, place: s.tool?.place ?? "point", values: s.tool ? valuesFor(s.tool, changed[s.id] ?? {}) : {}, version: 0 } }));
+    },
+    [changed],
+  );
+  const setValue = (name: string, value: Values[string]) => {
+    const { script } = settings;
+    if (!script) return;
+    const values = { ...script.values, [name]: value };
+    setChanged((c) => ({ ...c, [script.id]: values }));
+    change({ script: { ...script, values } });
+  };
+  /** Opens the code of a script that was just made. */
+  const openNew = (make: () => Promise<string>) =>
+    void run("", async () => {
+      const id = await make();
+      const made = (await reload()).find((s) => s.id === id);
+      if (!made) throw "The new script is gone.";
+      useScript(made);
+      setCoding(true);
+    });
+  const script = settings.tool === "script" ? (scripts.find((s) => s.id === settings.script?.id) ?? null) : null;
+  useEffect(() => {
+    if (settings.tool === "script") return;
+    setCoding(false);
+    setPicking(null);
+    setReport(null);
+  }, [settings.tool]);
+
   const play = useCallback(() => void startBuild(easy ? "quick" : quality, false), [startBuild, easy, quality]);
   /** Everything a key can be set to. */
   const act = (action: ActionId) => {
@@ -314,7 +385,7 @@ export function App() {
     const onKey = (e: KeyboardEvent) => {
       if (document.querySelector("dialog[open]")) return;
       const on = e.target instanceof HTMLElement ? e.target : null;
-      const letters = on?.closest("input, textarea, select");
+      const letters = on?.closest("input:not([type=range], [type=checkbox]), textarea, select");
       const { code } = e;
       const used = (what: void | boolean) => {
         if (what === false) return;
@@ -329,13 +400,15 @@ export function App() {
       const action = find(keymap, e);
       if (action === "play") return used(e.repeat || !map ? undefined : play());
       if (letters || e.altKey) return;
-      if (map && view.current?.key(e)) return e.preventDefault();
+      // Enter on a button presses it.
+      const button = on?.closest("button, [role=separator], input") && ["Space", "Enter", "Tab"].includes(code);
+      if (!(button && settings.tool === "script") && map && view.current?.key(e)) return e.preventDefault();
       if (code === "Escape" && !e.repeat) {
         if (selection.keys.length || selection.faces.length) setSelection(NOTHING);
         else change({ tool: "select" });
         return;
       }
-      if (on?.closest("button, [role=separator]") && ["Space", "Enter", "Tab"].includes(code)) return;
+      if (button) return;
       if (code === "Tab" && on && on !== document.body) return;
       if (!action || (easy && !EASY_KEYS.includes(action))) return;
       e.preventDefault();
@@ -356,11 +429,13 @@ export function App() {
 
   const prop = settings.entity.values.find(([k]) => k === "model")?.[1] ?? "";
   const useMaterial = (material: string, apply: boolean) => {
+    if (picking?.kind === "texture") return setValue(picking.name, material), setPicking(null);
     if (easy) return change({ material, tool: "paint", faces: false });
     change({ material });
     if (apply && (selection.keys.length || selection.faces.length)) command({ do: "paint", faces: selection.faces, keys: selection.keys, material });
   };
   const useProp = async (path: string) => {
+    if (picking?.kind === "model") return setValue(picking.name, path), setPicking(null);
     const model = await loadModel(path, 0).catch(() => null);
     const values: [string, string][] = [["model", path], ["angles", "0 0 0"], ["skin", "0"], ...(model?.still ? ([["solid", "6"]] as [string, string][]) : [])];
     let low = 0;
@@ -400,7 +475,8 @@ export function App() {
     setMode(next);
     setShowKeys(false);
     // Both modes show the same map. Only a tool the other one does not have is put away.
-    const known = next === "beginner" ? !!easyTool(settings.tool) : TOOLS.some((t) => t.tool === settings.tool);
+    const known = settings.tool === "script" ? next === "advanced" || !script?.own : next === "beginner" ? !!easyTool(settings.tool) : TOOLS.some((t) => t.tool === settings.tool);
+    setCoding(false);
     change({ faces: false, tool: known && settings.tool !== "entity" ? settings.tool : "select" });
     if (selection.faces.length) setSelection(NOTHING);
   };
@@ -423,7 +499,7 @@ export function App() {
   const { tool } = settings;
   const walls = useMemo(() => map?.items.filter((i) => i.kind === "brush" && i.parent === null).length ?? 0, [map]);
   const keyFor = (id: ActionId) => (label(keymap, id) ? ` (${label(keymap, id)})` : "");
-  const shelf = !easy ? "all" : !map ? null : tool === "paint" ? ("Materials" as const) : tool === "entity" ? ("Props" as const) : null;
+  const shelf = picking ? (picking.kind === "model" ? ("Props" as const) : ("Materials" as const)) : !easy ? "all" : !map ? null : tool === "paint" ? ("Materials" as const) : tool === "entity" ? ("Props" as const) : null;
   const viewButtons = (
     <div className="group" role="group" aria-label="View layout">
       <button aria-pressed={layout === "one"} onClick={() => setLayout("one")} title={`One 3D view${keyFor("views")}`}>
@@ -449,8 +525,25 @@ export function App() {
       <Icon name="fit" /> Fit map
     </button>
   );
+  const code = coding && script && !easy;
+  const scriptTip = script?.tool ? (pinned && script.tool.place !== "selection" ? "Change the settings, then put it in the map" : script.tool.tip) : "";
+  const wide = code ? sizes.code : sizes.right;
+  const scriptPanel = script && (
+    <ScriptPanel
+      script={script}
+      values={settings.script?.values ?? {}}
+      picking={picking?.name ?? ""}
+      ready={pinned && typeof report !== "string"}
+      report={report}
+      short={!!code}
+      onChange={setValue}
+      onPick={setPicking}
+      onPlace={() => view.current?.place()}
+      onCode={easy ? undefined : () => setCoding(true)}
+    />
+  );
   return (
-    <div className={`app ${mode}`} style={{ gridTemplateColumns: easy ? "172px minmax(0, 1fr) 300px" : `minmax(0, 1fr) 4px ${sizes.right}px` }}>
+    <div className={`app ${mode}`} style={{ gridTemplateColumns: easy ? "172px minmax(0, 1fr) 300px" : `minmax(0, 1fr) 4px ${wide}px` }}>
       <header className="top">
         <Icon name="box" size={18} />
         <strong>Brushwork</strong>
@@ -507,7 +600,7 @@ export function App() {
         </div>
       </header>
 
-      {easy && <Rail tool={tool} disabled={!map} pulse={pulse} onPick={pickTool} />}
+      {easy && <Rail tool={tool} disabled={!map} pulse={pulse} onPick={pickTool} scripts={scripts.filter((s) => !s.own && s.tool)} script={settings.script?.id ?? ""} onScript={useScript} />}
       <main className="left">
         <section className="panel view" aria-label="Map view">
           {/* A mouse click must not leave focus on a button, or Space would press it again. */}
@@ -570,8 +663,11 @@ export function App() {
               onSelect={setSelection}
               onCommand={command}
               onLoad={setMissing}
+              onPin={onPin}
+              onReport={setReport}
             />
-            {easy && map && <p className="say">{tool === "entity" && prop ? `Click where the ${fileName(prop).replace(/\.mdl$/, "").replaceAll("_", " ")} should go` : easyTool(tool)?.tip}</p>}
+            {map && tool === "script" && scriptTip && <p className="say">{scriptTip}</p>}
+            {easy && map && tool !== "script" && <p className="say">{tool === "entity" && prop ? `Click where the ${fileName(prop).replace(/\.mdl$/, "").replaceAll("_", " ")} should go` : easyTool(tool)?.tip}</p>}
             {easy && (
               <div className="corner" onMouseDown={(e) => e.preventDefault()}>
                 {viewButtons}
@@ -672,6 +768,13 @@ export function App() {
               <Shelf
                 version={assets}
                 only={shelf === "all" ? undefined : shelf}
+                scripts={scripts}
+                script={script?.id ?? ""}
+                onScript={(s) => map && useScript(s)}
+                onNewScript={() => map && openNew(newScript)}
+                onScriptFolder={() => void run("", () => invoke("open_scripts"))}
+                picking={picking?.name ?? ""}
+                onStopPicking={() => setPicking(null)}
                 classes={classes}
                 used={used}
                 material={settings.material}
@@ -689,38 +792,62 @@ export function App() {
       {easy ? (
         <aside className="right">
           {guide && <Guide steps={steps(map, about?.done ?? [], begun, played)} onShow={showMe} onHide={() => (localStorage.setItem("guide", "off"), setGuide(false))} />}
-          {map && <EasyPanel map={map} selection={selection} classes={classes} material={settings.material} onCommand={command} onTexture={() => pickTool("paint")} />}
+          {map && scriptPanel}
+          {map && !scriptPanel && <EasyPanel map={map} selection={selection} classes={classes} material={settings.material} onCommand={command} onTexture={() => pickTool("paint")} />}
         </aside>
       ) : (
         <>
-          <Splitter name="side panels" axis="x" value={sizes.right} dir={-1} reset={DEFAULT_SIZES.right} onChange={(v) => resize("right", v)} />
+          <Splitter name="side panels" axis="x" value={wide} dir={-1} reset={DEFAULT_SIZES[code ? "code" : "right"]} onChange={(v) => resize(code ? "code" : "right", v)} />
 
-          <aside className="right">
-            <section className="panel" style={{ height: sizes.outliner, flex: "0 1 auto" }} aria-label="Outliner">
-              <div className="bar title">
-                <Icon name="list" /> Outliner
-              </div>
-              {map ? <Outliner map={map} selected={selection.keys} onSelect={pickOne} onFrame={frame} /> : <p className="empty">Everything in the map will be listed here.</p>}
-            </section>
-            <Splitter name="outliner" axis="y" value={sizes.outliner} dir={1} reset={DEFAULT_SIZES.outliner} onChange={(v) => resize("outliner", v)} />
-            <section className="panel grow" aria-label="Properties">
-              <div className="bar title">
-                <Icon name="box" /> Properties
-              </div>
-              {map ? (
-                <Properties map={map} selection={selection} classes={classes} material={settings.material} textureLock={settings.textureLock} onCommand={command} />
-              ) : (
-                <p className="empty">Nothing selected.</p>
+          {code ? (
+            <aside className="right">
+              <CodePanel
+                key={script.id}
+                script={script}
+                error={typeof report === "string" ? report : ""}
+                onSaved={() => void reload()}
+                onCopy={() => openNew(async () => saveScript(script.id, await readScript(script.id)))}
+                onRun={() => view.current?.place()}
+                onClose={() => setCoding(false)}
+              />
+              {scriptPanel}
+            </aside>
+          ) : (
+            <aside className="right">
+              <section className="panel" style={{ height: sizes.outliner, flex: "0 1 auto" }} aria-label="Outliner">
+                <div className="bar title">
+                  <Icon name="list" /> Outliner
+                </div>
+                {map ? <Outliner map={map} selected={selection.keys} onSelect={pickOne} onFrame={frame} /> : <p className="empty">Everything in the map will be listed here.</p>}
+              </section>
+              <Splitter name="outliner" axis="y" value={sizes.outliner} dir={1} reset={DEFAULT_SIZES.outliner} onChange={(v) => resize("outliner", v)} />
+              {scriptPanel ?? (
+                <section className="panel grow" aria-label="Properties">
+                  <div className="bar title">
+                    <Icon name="box" /> Properties
+                  </div>
+                  {map ? (
+                    <Properties map={map} selection={selection} classes={classes} material={settings.material} textureLock={settings.textureLock} onCommand={command} />
+                  ) : (
+                    <p className="empty">Nothing selected.</p>
+                  )}
+                </section>
               )}
-            </section>
-          </aside>
+            </aside>
+          )}
         </>
       )}
 
       <footer className="status">
         <span><b>Hold right mouse + WASD</b> Fly</span>
         <span><b>Middle mouse</b> Turn</span>
-        {easy ? (
+        {tool === "script" && map ? (
+          <>
+            <span><b>Enter</b> Put it in the map</span>
+            <span><b>Esc</b> {pinned && settings.script?.place !== "selection" ? "Pick another spot" : "Stop"}</span>
+            <span><b>{label(keymap, "undo")}</b> Undo all of it</span>
+          </>
+        ) : easy ? (
           <>
             <span><b>Wheel</b> Zoom</span>
             <span><b>{label(keymap, "undo")}</b> Undo</span>

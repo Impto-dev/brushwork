@@ -23,6 +23,7 @@ const world = {
 let done: Command[];
 let shown: (Command | null)[];
 let picked: Selection[];
+let pinned: boolean[];
 let tools: Tools;
 const views: Views = {
   world,
@@ -34,6 +35,7 @@ const views: Views = {
   redraw: () => {},
   preview: (c) => void shown.push(c),
   commit: (c) => void done.push(c),
+  onPin: (p) => void pinned.push(p),
   onSelect: (s) => void picked.push(s),
 };
 const at = (x: number, y: number) => ({ pane, x, y });
@@ -48,7 +50,7 @@ const use = (some: Partial<ToolSettings>) => tools.set({ ...tools.settings, ...s
 const moved = (c: Command) => (c.do === "transform" ? [c.matrix[3], c.matrix[7], c.matrix[11]] : null);
 
 beforeEach(() => {
-  [done, shown, picked] = [[], [], []];
+  [done, shown, picked, pinned] = [[], [], [], []];
   tools = new Tools(views);
 });
 
@@ -167,4 +169,52 @@ it("shows a player start while you point, and places it on a click", () => {
   expect(shown.at(-1)).toBeNull();
   drag(303, 303, 303, 303);
   expect(done).toHaveLength(1);
+});
+
+const script = (place: "point" | "line" | "area" | "selection") => use({ tool: "script", material: "m", script: { id: "a", place, values: {}, version: 0 } });
+const call = (at: number[][], values = {}) => ({ do: "script", script: "a", at, keys: [], values, material: "m" });
+
+it("keeps a script's spot while you change its settings, then puts it in the map", () => {
+  script("point");
+  tools.move(at(33, 30), false);
+  expect(shown.at(-1)).toEqual(call([[32, 32, 0]]));
+  drag(33, 30, 33, 30);
+  expect([pinned, done]).toEqual([[true], []]);
+  // Moving away does not move it.
+  tools.move(at(300, 300), false);
+  use({ script: { id: "a", place: "point", values: { Steps: 9 }, version: 0 } });
+  expect(shown.at(-1)).toEqual(call([[32, 32, 0]], { Steps: 9 }));
+  expect(press("Enter")).toBe(true);
+  expect(done).toEqual([call([[32, 32, 0]], { Steps: 9 })]);
+  expect(pinned).toEqual([true, false]);
+  // Escape only lets go of the spot.
+  drag(64, 64, 64, 64);
+  expect(press("Escape")).toBe(true);
+  expect(shown.at(-1)).toBeNull();
+  expect(press("Escape")).toBe(false);
+});
+
+it("draws a line or an area for a script", () => {
+  script("line");
+  drag(200, 200, 263, 200);
+  tools.place();
+  script("area");
+  drag(200, 200, 263, 230);
+  tools.place();
+  expect(done).toEqual([call([[208, 208, 0], [256, 208, 0]]), call([[208, 208, 0], [256, 224, 0]])]);
+  // A drag that goes nowhere shows nothing.
+  drag(200, 200, 201, 201);
+  expect(shown.at(-1)).toBeNull();
+});
+
+it("shows right away what a script does to what is selected", () => {
+  script("selection");
+  expect(shown.at(-1)).toEqual(call([]));
+  drag(120, 120, 120, 120);
+  expect(picked).toEqual([{ keys: [7], faces: [] }]);
+  tools.select(picked[0]);
+  expect(shown.at(-1)).toEqual({ ...call([]), keys: [7] });
+  use({ tool: "select" });
+  expect(shown.at(-1)).toBeNull();
+  expect(pinned).toEqual([true, false]);
 });
