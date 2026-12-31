@@ -550,3 +550,19 @@ dialog .bring-needs p:not(.muted) { color: var(--text); }
 .room .user :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
 .settings-menu { z-index: 2; }
 .settings-menu .setting { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.settings-menu h3 { margin-top: 2px; }
+
+/* Holes in the map */
+.holes .primary { min-height: 34px; }
+.holes .big { font-size: 15px; }
+.holes .good { display: flex; gap: 8px; align-items: center; color: #7ddb95; }
+.holes .with-fix { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; }
+.holes .with-fix > button { min-height: 44px; }
+.holes .hole { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 10px; background: #383838; text-align: left; }
+.holes .hole:hover:enabled { background: #434343; }
+.holes .hole[aria-pressed="true"] { background: #3e5a8a; }
+.holes .hole small { display: block; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.holes .hole[aria-pressed="true"] small { color: #d5deec; }
+.follow { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 7px 12px; border-radius: 6px; background: #2b2b2bf7; border: 1px solid #4a4a4a; color: var(--muted); white-space: nowrap; }
+.follow button { color: var(--text); }
+.follow input { width: 200px; accent-color: #ff3b30; padding: 0; border: 0; background: none; }

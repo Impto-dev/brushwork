@@ -43,6 +43,8 @@ struct Editor {
     sharing: Mutex<Option<sharing::Ready>>,
     /// Goes up when newer light is asked for, and then older light stops.
     light: AtomicUsize,
+    /// The same for looking for holes.
+    leaks: AtomicUsize,
     /// Models from Blender and the like.
     own: models::Models,
     /// Maps that are being taken apart.
@@ -68,6 +70,7 @@ impl Editor {
             falling: AtomicUsize::default(),
             sharing: Mutex::default(),
             light: AtomicUsize::default(),
+            leaks: AtomicUsize::default(),
             own: Default::default(),
             finished: Default::default(),
         }
@@ -424,6 +427,18 @@ fn map_room(editor: State<Editor>) -> Result<build::room::Room, String> {
         })
     });
     Ok(room)
+}
+
+/// Holes in the outer walls, before the map is built. Nothing when a newer look was asked for.
+#[tauri::command(async)]
+fn map_leaks(editor: State<Editor>) -> Result<Option<build::leak::Leaks>, String> {
+    let ticket = editor.leaks.fetch_add(1, Ordering::Relaxed) + 1;
+    let map = lock(&editor.desk.map).as_ref().ok_or(NO_MAP)?.map().clone();
+    let content = content_of(&editor);
+    let is_old = || editor.leaks.load(Ordering::Relaxed) != ticket;
+    let clear = |m: &str| build::leak::is_clear(&content, m);
+    let found = build::leak::find(&map, &clear, &is_old);
+    Ok((!is_old()).then_some(found))
 }
 
 /// Small brushes become detail, so they no longer cut up what is visible from where. Each group
@@ -878,6 +893,7 @@ fn main() {
             forget_work,
             restore_work,
             map_room,
+            map_leaks,
             make_detail,
             make_still,
             face_texture,

@@ -4,6 +4,7 @@ pub mod check;
 mod extra;
 pub mod game;
 pub mod install;
+pub mod leak;
 pub mod log;
 pub mod room;
 

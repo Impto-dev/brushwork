@@ -85,6 +85,8 @@ export class Viewport implements Views {
   private overlay: CanvasRenderingContext2D;
   /** The way out of a map with a hole, from outside to the thing that can be reached. */
   private leak: THREE.Vector3[] = [];
+  /** The gap it goes through, and a point on the way. */
+  private gap: { sides: THREE.Vector3[][]; at: THREE.Vector3 | null } = { sides: [], at: null };
   /** Props that are falling, and the boxes they started in. Nothing else can be done meanwhile. */
   private falling: { fall: Fall; starts: THREE.Vector3[][] } | null = null;
   /** Where things were before they came to rest, for a moment. */
@@ -599,6 +601,19 @@ export class Viewport implements Views {
     this.redraw();
   }
 
+  /** Shows the block that would close a gap, and a point on the way out. */
+  showGap(fill: { low: Vec3; high: Vec3 } | null, at: Vec3 | null) {
+    const corner = (n: number) => new THREE.Vector3(...([0, 1, 2].map((i) => (n & (1 << i) ? fill!.high : fill!.low)[i]) as Vec3));
+    const sides = fill ? [[0, 1, 3, 2], [4, 5, 7, 6], [0, 1, 5, 4], [2, 3, 7, 6], [0, 2, 6, 4], [1, 3, 7, 5]].map((s) => s.map(corner)) : [];
+    this.gap = { sides, at: at && new THREE.Vector3(...at) };
+    this.redraw();
+  }
+
+  /** Looks at one place from close by. */
+  lookAt(low: Vec3, high: Vec3) {
+    this.frame(null, new THREE.Box3(new THREE.Vector3(...low), new THREE.Vector3(...high)));
+  }
+
   frameLeak() {
     if (this.leak.length) this.frame(null, new THREE.Box3().setFromPoints(this.leak).expandByScalar(64));
   }
@@ -689,7 +704,8 @@ export class Viewport implements Views {
       c.rect(pane.x, pane.y, pane.w, pane.h);
       c.clip();
       const marks = this.photo ? [] : [...(this.falling ? [] : this.tools.marks(pane)), ...this.before()];
-      if (this.leak.length && !this.photo) marks.push({ kind: "line", points: this.leak, color: "leak", wide: true }, { kind: "dot", point: this.leak[0], color: "leak" });
+      if (this.leak.length && !this.photo) marks.push({ kind: "line", points: this.leak, color: "leak", wide: true }, { kind: "dot", point: this.gap.at ?? this.leak[0], color: "leak" });
+      if (!this.photo) for (const points of this.gap.sides) marks.push({ kind: "line", points, color: "leak", closed: true, fill: true, wide: true });
       // Words go last, so nothing covers them.
       for (const m of [...marks.filter((m) => m.kind !== "text"), ...marks.filter((m) => m.kind === "text")]) this.drawMark(c, pane, m);
       c.restore();

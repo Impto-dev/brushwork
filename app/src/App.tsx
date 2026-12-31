@@ -21,7 +21,10 @@ import { askModel, cardOf, counted, followFile, followModels, inParts, isModelFi
 import { FromFilePanel, ImportWindow, MyModelPanel, useBring } from "./OwnPanels";
 import { forgetPictures, picture } from "./pictures";
 import { DONE, makeRoom, readShown, warningIn, type Fix } from "./room";
-import { FullPanel, RoomChip, RoomPanel, SettingsMenu, useRoom } from "./RoomPanels";
+import { FullPanel, RoomChip, RoomPanel, useRoom } from "./RoomPanels";
+import { FollowBar, HoleChip, HolePanel, HolesPanel, OpenedNote, SettingsMenu, useHoles } from "./LeakPanels";
+import { commandFor, type Hole } from "./leaks";
+import { isShort, readPrefs, type Prefs } from "./prefs";
 import { nextProp, readBrush, readMixes } from "./mixes";
 import { Outliner } from "./Outliner";
 import { clampSize, DEFAULT_SIZES, readSizes, type PanelSizes } from "./panels";
@@ -312,7 +315,7 @@ export function App() {
       share.close();
       setShowHelper(false);
       setShowFix(false);
-      setShowRoom(false);
+      closeMeters();
       setSelection(NOTHING);
       if (easy) {
         setMine(true);
@@ -556,15 +559,18 @@ export function App() {
       clearTimeout(timer);
     };
   }, [lostKey, openPath]);
-  const fix = () => (share.close(), setShowHelper(false), setShowRoom(false), setShowFix(true));
+  const fix = () => (share.close(), setShowHelper(false), closeMeters(), setShowFix(true));
   const fixPanel = showFix && !!lost?.length && (
     <FixPanel missing={lost} offer={offer} searching={searching} onDone={() => setMessage({ text: "Added. The map shows them now.", bad: false })} onClose={() => setShowFix(false)} />
   );
 
   // How full the map is
 
+  const [prefs, setPrefs] = useState(() => readPrefs(localStorage.getItem("prefs")));
+  const changePrefs = (p: Prefs) => (localStorage.setItem("prefs", JSON.stringify(p)), setPrefs(p));
+  const short = isShort(prefs, easy);
   const mapRoom = useRoom(shown, building);
-  const full = mapRoom && warningIn(mapRoom.now);
+  const full = mapRoom && prefs.warn && warningIn(mapRoom.now);
   const [showRoom, setShowRoom] = useState(false);
   const [roomAs, setRoomAs] = useState(readShown);
   const [showSettings, setShowSettings] = useState(false);
@@ -572,7 +578,8 @@ export function App() {
   const [making, setMaking] = useState(false);
   /** The fix you are looking at, and the version of the map it made. */
   const [roomFix, setRoomFix] = useState<{ fix: Fix["do"]; version: number } | null>(null);
-  const openRoom = () => (share.close(), setShowHelper(false), setShowFix(false), setRoomFix(null), setShowRoom(!showRoom));
+  const openRoom = () => (share.close(), setShowHelper(false), setShowFix(false), setRoomFix(null), setShowHoles(false), setShowRoom(!showRoom));
+  const closeMeters = () => (setShowRoom(false), setShowHoles(false));
   /** Where to look once the view has the changed map. */
   const flyTo = useRef<number[] | null>(null);
   useEffect(() => {
@@ -589,7 +596,7 @@ export function App() {
         setAssets((n) => n + 1);
         void readOwn().catch(() => {});
       }
-      if (easy) setRoomFix({ fix: fix.do, version: opened.about.versions.at(-1)?.[0] ?? 0 });
+      if (short) setRoomFix({ fix: fix.do, version: opened.about.versions.at(-1)?.[0] ?? 0 });
       else setMessage({ text: DONE[fix.do], bad: false, undo: () => undo(false) });
     }).finally(() => setMaking(false));
   };
@@ -605,7 +612,7 @@ export function App() {
     showRoom &&
     map &&
     roomParts &&
-    (easy ? (
+    (short ? (
       <FullPanel
         {...roomParts}
         // After another change one undo would take back that instead.
@@ -616,6 +623,50 @@ export function App() {
     ) : (
       <RoomPanel {...roomParts} />
     ));
+
+  // Holes, before a build finds them
+
+  const mapVersion = about?.versions.at(-1)?.[0] ?? 0;
+  const [showHoles, setShowHoles] = useState(false);
+  const holes = useHoles(shown, mapVersion, prefs.look || showHoles);
+  const [holeAt, setHoleAt] = useState(0);
+  const allHoles = holes.leaks?.holes ?? [];
+  const holeNow = Math.min(holeAt, Math.max(0, allHoles.length - 1));
+  const hole: Hole | undefined = allHoles[holeNow];
+  /** Only when one undo closes the map again. */
+  const undoOpens = holes.opened?.version === mapVersion && (about?.versions.at(-2)?.[0] ?? 0) === holes.opened.closed;
+  /** A map somebody just started is always open, so that says nothing in Beginner. */
+  const tellHoles = !easy || showHoles || !prefs.look || holes.wasClosed || allHoles.some((h) => h.kind === "gap" || h.kind === "soft");
+  const goToHole = (h: Hole) => {
+    if (h.kind !== "gap") setSelection({ keys: h.keys, faces: [] });
+    if (h.fill) {
+      const { low, high } = h.fill;
+      view.current?.lookAt([low[0] - 64, low[1] - 64, low[2] - 64], [high[0] + 64, high[1] + 64, high[2] + 64]);
+    } else if (h.kind === "gap") view.current?.frameLeak();
+    else view.current?.frame(h.keys);
+  };
+  const openHoles = (n = 0) => {
+    share.close();
+    setShowHelper(false);
+    setShowFix(false);
+    setShowRoom(false);
+    setHoleAt(n);
+    setShowHoles(true);
+  };
+  const fixHole = (h: Hole) => {
+    const c = commandFor(h);
+    holes.forget();
+    if (c) command(c);
+  };
+  const holeParts = {
+    holes,
+    on: prefs.look,
+    picked: holeNow,
+    onPick: (n: number) => (setHoleAt(n), allHoles[n] && goToHole(allHoles[n])),
+    onFix: fixHole,
+    onClose: () => setShowHoles(false),
+  };
+  const holesPanel = showHoles && map && (short ? <HolePanel {...holeParts} /> : <HolesPanel {...holeParts} />);
 
   // An AI helper
 
@@ -667,7 +718,7 @@ export function App() {
   const helperPanel = showHelper ? (
     <HelperPanel {...helperParts} onSwitch={(on) => void run("", () => invoke("helper_on", { on }))} onClose={() => setShowHelper(false)} />
   ) : (
-    fixPanel || roomPanel
+    fixPanel || roomPanel || holesPanel
   );
 
   // Scripts
@@ -956,7 +1007,12 @@ export function App() {
   };
 
   const showLeak = building.result?.leak;
-  useEffect(() => view.current?.showLeak(showLeak ?? []), [showLeak]);
+  // A hole you are looking at goes before what the last build said.
+  const seenHole = showHoles ? hole : undefined;
+  useEffect(() => {
+    view.current?.showLeak(seenHole ? [...seenHole.way].reverse() : showHoles ? [] : (showLeak ?? []));
+    view.current?.showGap(seenHole?.fill ?? null, null);
+  }, [showLeak, seenHole, showHoles]);
   // Results belong to the map they are about.
   const forget = building.forget;
   useEffect(() => {
@@ -972,7 +1028,7 @@ export function App() {
     if (share.open) return share.close();
     setShowHelper(false);
     setShowFix(false);
-    setShowRoom(false);
+    closeMeters();
     setCoding(false);
     if (about?.path) return share.start();
     setQuestion({
@@ -1161,7 +1217,7 @@ export function App() {
         </span>
         {about?.changed && <span className="dirty">Not saved</span>}
         <span className="space" />
-        <button aria-pressed={showHelper} onClick={() => (share.close(), setShowRoom(false), setShowHelper(!showHelper))} title="Let an AI build in this map while you watch">
+        <button aria-pressed={showHelper} onClick={() => (share.close(), closeMeters(), setShowHelper(!showHelper))} title="Let an AI build in this map while you watch">
           {helper.on ? <i className={`live ${helper.stopped ? "stopped" : ""}`} /> : <Icon name="ai" size={14} />}
           {!helper.on ? "AI" : helper.stopped ? "AI is stopped" : atWork ? "AI is building" : "AI is on"}
         </button>
@@ -1344,7 +1400,16 @@ export function App() {
             )}
             {fitting && <FittingCard fitting={fitting} />}
             {placing && <PlaceCard placing={placing} onAim={(to) => view.current?.aimPlace(to)} onPlace={() => view.current?.endPlace()} onStop={() => view.current?.cancel()} />}
-            {showSettings && <SettingsMenu as={roomAs} onAs={(as) => (localStorage.setItem("room as", as), setRoomAs(as))} onClose={closeSettings} />}
+            {seenHole && !short && seenHole.way.length > 1 && (
+              <FollowBar
+                hole={seenHole}
+                onAt={(p) => {
+                  view.current?.showGap(seenHole.fill, p);
+                  view.current?.lookAt([p[0] - 90, p[1] - 90, p[2] - 90], [p[0] + 90, p[1] + 90, p[2] + 90]);
+                }}
+              />
+            )}
+            {showSettings && <SettingsMenu prefs={prefs} onPrefs={changePrefs} as={roomAs} onAs={(as) => (localStorage.setItem("room as", as), setRoomAs(as))} onClose={closeSettings} />}
             {showKeys && !easy && <KeysPanel settings={keySettings} onChange={setKeySettings} onClose={() => setShowKeys(false)} />}
             {!easy && !share.photo && (
               <div className="tools" role="toolbar" aria-label="Tools" aria-orientation="vertical" onMouseDown={(e) => e.preventDefault()}>
@@ -1375,6 +1440,9 @@ export function App() {
                     <Icon name="close" size={11} />
                   </button>
                 </p>
+              )}
+              {prefs.tell && prefs.look && hole && holes.opened && !showHoles && (
+                <OpenedNote hole={hole} onFix={() => fixHole(hole)} onShow={() => (openHoles(), goToHole(hole))} onUndo={undoOpens ? () => (holes.forget(), undo(false)) : null} onClose={holes.forget} />
               )}
               {game && !game.gmod && (
                 <p className="note bad" role="alert">
@@ -1422,7 +1490,7 @@ export function App() {
               ))}
             </div>
             <div className="stack">
-              {!showHelper && <HelperCard {...helperParts} busy={atWork} onOpen={() => (setShowRoom(false), setShowHelper(true))} />}
+              {!showHelper && <HelperCard {...helperParts} busy={atWork} onOpen={() => (closeMeters(), setShowHelper(true))} />}
               <BuildCard build={building} onGoTo={goTo} onAdd={addFor} onPlayAnyway={() => void building.start(easy ? "quick" : quality, true)} showLog={!easy} />
             </div>
             {!map && !busy && (
@@ -1623,8 +1691,9 @@ export function App() {
         <span className="pointer">{pointer}</span>
         {map && <Needs needs={needs} onShow={(keys) => (setSelection({ keys, faces: [] }), view.current?.frame(keys))} />}
         {map && <Loading game={game} loaded={missing} onFix={fix} />}
+        {map && tellHoles && (!easy || !prefs.look || showHoles || allHoles.length > 0) && <HoleChip leaks={holes.leaks} on={prefs.look || showHoles} open={showHoles} onOpen={() => (showHoles ? setShowHoles(false) : openHoles())} />}
         {full && <RoomChip count={full} as={roomAs} open={showRoom} onOpen={openRoom} />}
-        {map && <Counts map={map} open={showRoom} onOpen={easy ? undefined : openRoom} />}
+        {map && <Counts map={map} open={showRoom} onOpen={short ? undefined : openRoom} />}
         <span>{version && `Version ${version}`}</span>
       </footer>
       {!easy && bring.file && <ImportWindow bring={bring} used={bringUsed} onAsk={() => importFile()} />}

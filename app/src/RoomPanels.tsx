@@ -5,7 +5,6 @@ import { Icon } from "./Icon";
 import type { MapData } from "./map";
 import { amount, brushesText, DONE, fixAll, fixGroup, fullestFirst, fullness, KINDS, level, levelOf, mapRoom, roomNow, shortName, usersOf, warning, type Built, type By, type Count, type Fix, type Group, type Room, type Shown, type What } from "./room";
 import { Picture } from "./Shelf";
-import { useAway } from "./useAway";
 
 export interface MapRoom {
   room: Room;
@@ -236,29 +235,6 @@ export function RoomPanel({ room, built, now, as, busy, onShow, onFix, onClose }
           </button>
         )}
       </div>
-    </section>
-  );
-}
-
-/** Settings that both modes share. */
-export function SettingsMenu({ as, onAs, onClose }: { as: Shown; onAs: (as: Shown) => void; onClose: () => void }) {
-  const box = useRef<HTMLElement>(null);
-  useAway(box, ".settings", onClose);
-  return (
-    <section className="look-menu settings-menu" aria-label="Settings" ref={box}>
-      <b>Settings</b>
-      <div className="setting">
-        <span>Show room left as</span>
-        <div className="group" role="group" aria-label="Show room left as">
-          <button aria-pressed={as === "percent"} onClick={() => onAs("percent")}>
-            Percent
-          </button>
-          <button aria-pressed={as === "number"} onClick={() => onAs("number")}>
-            Numbers
-          </button>
-        </div>
-      </div>
-      <p>{as === "percent" ? "Like “Corners 86% full”." : "Like “Corners 56,400 of 65,536”."}</p>
     </section>
   );
 }
