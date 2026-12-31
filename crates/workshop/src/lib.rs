@@ -212,6 +212,9 @@ pub fn take_apart(
         "-m",
         "info.ata4.bspsrc.app/info.ata4.bspsrc.app.src.BspSourceLauncher",
     ]);
+    // A solid wall can have a see-through texture on a side nobody sees. The compiler then takes the
+    // whole wall for see-through, and the map has a hole.
+    c.arg("--nodraw_invis-sides");
     c.arg("-o").arg(&vmf).arg(&bsp);
     let done = wait(
         c,

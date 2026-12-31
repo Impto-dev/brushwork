@@ -55,7 +55,8 @@ Finished maps often carry their own textures and models. Brushwork keeps those i
 If something in a map shows purple, click **missing** in the bar at the bottom. Brushwork looks for a finished map on your computer that has it, or takes a link.
 
 - The first time, it asks to download two free programs: Valve's [SteamCMD](https://developer.valvesoftware.com/wiki/SteamCMD) and [BSPSource](https://github.com/ata4/bspsrc) (public domain, with its own Java). It uses them only when their SHA-256 is the one written in `crates/workshop/src/tools.rs`. SteamCMD then updates itself from Valve.
-- A map that was turned back is never quite the original. Expect to repair some things before it compiles.
+- A map that was turned back is never quite the original. Many compile right away, others need repairs. A very big map can be over the compiler's limits, even when the original just fitted.
+- Sides nobody could see come back without their texture. Paint them when you take a wall away.
 - Soundscapes and particles of the map don't come along yet.
 - Somebody else made it. Ask them before you share a changed one.
 
