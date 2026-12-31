@@ -2,6 +2,10 @@ name: Check
 on: [push, pull_request]
 permissions:
   contents: read
+# A newer push makes the older run pointless.
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   check:
     runs-on: windows-latest
@@ -10,5 +14,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      # Libraries take most of the time and rarely change, so keep them built.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: rust-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}
+          restore-keys: rust-
       - run: npx --yes pnpm@10.34.8 install --frozen-lockfile
       - run: node scripts/check.mjs
