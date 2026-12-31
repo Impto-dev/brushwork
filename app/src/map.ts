@@ -22,6 +22,8 @@ export interface Item {
   low: Vec3;
   high: Vec3;
   sides: number;
+  /** Sides of a brush that are terrain. */
+  land: number[];
   materials: number[];
   values: [string, string][];
   outputs: [string, string][];
@@ -200,12 +202,15 @@ export interface Picture {
   shown: [number, number, number, number] | null;
 }
 
-export async function loadPicture(name: string, large = false): Promise<Picture | null> {
-  const reply = await invoke<ArrayBuffer>("load_picture", { name, large });
+export async function loadPicture(name: string, large = false, second = false): Promise<Picture | null> {
+  const reply = await invoke<ArrayBuffer>("load_picture", { name, large, second });
   const { head, at } = unpack(reply);
   const p = head as Omit<Picture, "data"> | null;
   return p && { ...p, data: new Uint8ClampedArray(reply, at, p.width * p.height * 4) };
 }
+
+/** Materials that blend two textures. */
+export const terrainMaterials = () => invoke<string[]>("terrain_materials");
 
 export async function listAssets(models: boolean): Promise<string[]> {
   const text = new TextDecoder().decode(await invoke<ArrayBuffer>("list_assets", { models }));

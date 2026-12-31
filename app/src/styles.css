@@ -361,3 +361,23 @@ dialog.update h2 { display: flex; align-items: center; gap: 8px; padding: 0 12px
 .photo { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); height: 100%; max-width: 100%; aspect-ratio: 1; box-shadow: 0 0 0 4000px #0009; outline: 3px solid #fff; outline-offset: -3px; pointer-events: none; }
 .photo-buttons { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; gap: 8px; z-index: 2; }
 .photo-buttons button { min-height: 34px; padding: 0 16px; box-shadow: 0 2px 12px #0008; }
+
+/* Terrain */
+.land > .group button { flex: 1; padding: 0 4px; justify-content: center; }
+.kinds { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+.kinds button { display: grid; justify-items: center; gap: 4px; height: auto; padding: 8px 0; font-size: 12px; }
+.kinds svg { fill: none; stroke: currentColor; stroke-width: 1.8; max-width: 100%; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.two button, .land button.primary, .all button, .textures > button { justify-content: center; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.pair button { display: grid; justify-items: center; gap: 5px; height: auto; padding: 0 0 6px; overflow: hidden; background: none; border: 2px solid #4a4a4a; border-radius: 5px; }
+.pair button[aria-pressed="true"] { border-color: var(--active); color: #fff; }
+.pair .pic, .pair .pic canvas { width: 100%; border-radius: 0; }
+.all { display: grid; gap: 8px; border-top: 1px solid #444; padding-top: 12px; }
+.textures { display: grid; gap: 6px; }
+.textures .list { display: grid; grid-auto-rows: max-content; grid-template-columns: 1fr 1fr; gap: 6px; max-height: 260px; overflow: auto; }
+.textures .list button { display: grid; gap: 3px; height: auto; padding: 0 0 4px; overflow: hidden; background: none; border: 2px solid #4a4a4a; min-width: 0; }
+.textures .list button[aria-pressed="true"] { border-color: var(--active); }
+.textures .list button > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; padding: 0 4px; }
+.both { display: grid; grid-template-columns: 1fr 1fr; height: 56px; }
+.both .pic, .both .pic canvas { width: 100%; height: 56px; border-radius: 0; font-size: 11px; }

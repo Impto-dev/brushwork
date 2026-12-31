@@ -4,10 +4,12 @@ import { loadModel, loadPicture } from "./map";
 import { Assets } from "./viewport/assets";
 import { Queue } from "./viewport/materials";
 
-export type PictureKind = "material" | "prop";
+/** `second` is the other texture of a material that blends two. */
+export type PictureKind = "material" | "second" | "prop";
 
 const kept = new Map<string, Promise<ImageBitmap | null>>();
-const queues = { material: new Queue(6), prop: new Queue(1) };
+const pictures = new Queue(6);
+const queues = { material: pictures, second: pictures, prop: new Queue(1) };
 
 /** The picture, or nothing when the game does not have it. `wanted` lets it skip what scrolled away. */
 export function picture(kind: PictureKind, name: string, wanted: () => boolean): Promise<ImageBitmap | null> {
@@ -20,7 +22,7 @@ export function picture(kind: PictureKind, name: string, wanted: () => boolean):
         kept.delete(key);
         return resolve(null);
       }
-      resolve(await (kind === "material" ? ofMaterial(name) : ofProp(name)).catch(() => null));
+      resolve(await (kind === "prop" ? ofProp(name) : ofMaterial(name, kind === "second")).catch(() => null));
     }),
   );
   kept.set(key, made);
@@ -32,8 +34,8 @@ export async function forgetMissing() {
   for (const [key, p] of [...kept]) if (!(await p)) kept.delete(key);
 }
 
-async function ofMaterial(name: string) {
-  const p = await loadPicture(name);
+async function ofMaterial(name: string, second: boolean) {
+  const p = await loadPicture(name, false, second);
   if (!p) return null;
   // Many textures keep something else than transparency in their alpha.
   for (let i = 3; i < p.data.length; i += 4) p.data[i] = 255;

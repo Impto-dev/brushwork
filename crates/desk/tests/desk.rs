@@ -229,7 +229,7 @@ fn the_guide_is_true() {
         .skip(1)
         .map(|e| e.split("```").next().unwrap())
         .collect();
-    assert_eq!(examples.len(), 5);
+    assert_eq!(examples.len(), 6);
     for code in examples {
         t.text("run_script", json!({ "code": code }));
     }

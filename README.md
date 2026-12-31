@@ -14,6 +14,10 @@ npx pnpm@10.34.8 dev
 
 `node scripts/check.mjs` runs every check. To run it before each commit: `git config core.hooksPath .githooks`
 
+## Make land
+
+**Terrain** makes hills, peaks, a valley, an island or a crater in one go, or takes the shape of a picture: light is high, dark is low. On an empty map it adds sky, sun and a player start, so you can play it right away. After that you shape it with a brush, paint it with two textures, and lay footpaths, roads and riverbeds over it. In Advanced, **Make terrain** turns any flat side with four corners into land.
+
 ## Share a map
 **Share** builds the map with the best light, lists what goes along, takes the picture and uploads it with Garry's Mod's own tools. A new upload is hidden until you make it public on Steam. Things from someone else's Workshop addon stay out unless you choose to pack them. An AI can't upload.
 

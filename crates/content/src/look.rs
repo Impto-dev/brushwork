@@ -29,6 +29,34 @@ pub fn picture(content: &Content, name: &str, largest: usize) -> Option<Texture>
     keys.iter().find_map(|k| texture(content, &m, k, largest))
 }
 
+/// The second texture of a material that blends two.
+pub fn second(content: &Content, name: &str, largest: usize) -> Option<Texture> {
+    let m = Material::load(content, name).filter(blends)?;
+    texture(content, &m, "$basetexture2", largest)
+}
+
+fn blends(m: &Material) -> bool {
+    m.shader.contains("worldvertextransition")
+}
+
+/// Materials with two textures to paint terrain with. Goes by their names first, because opening
+/// every material of the game takes long.
+pub fn for_terrain(content: &Content) -> Vec<String> {
+    let mut all = content.list("materials", ".vmt");
+    let likely = |n: &String| n.contains("blend") || n.starts_with("nature/");
+    let shows = |m: &Material| {
+        ["$basetexture", "$basetexture2"].iter().all(|k| {
+            let name = m.get(k).map(|n| n.strip_suffix(".vtf").unwrap_or(n));
+            name.is_some_and(|n| content.has(&format!("materials/{n}.vtf")))
+        })
+    };
+    let fits = |n: &String| Material::load(content, n).is_some_and(|m| blends(&m) && shows(&m));
+    all.retain(|n| likely(n) && fits(n));
+    // Grass, sand and rock from the game come before leftovers of single maps.
+    all.sort_by_key(|n| (!n.starts_with("nature/"), n.clone()));
+    all
+}
+
 /// Whether light goes through it: glass, water, fences and leaves.
 pub fn see_through(content: &Content, name: &str) -> bool {
     Material::load(content, name).is_some_and(|m| {
@@ -96,10 +124,9 @@ impl Look {
         let alpha = m.number("$alpha").unwrap_or(1.0).clamp(0.0, 1.0);
         let color = m.color("$color2").or(m.color("$color"));
         let (color, alpha) = plain.unwrap_or((color.unwrap_or([1.0; 3]), alpha));
-        let blends = m.shader.contains("worldvertextransition");
         Some(Look {
             main,
-            second: texture("$basetexture2").filter(|_| blends),
+            second: texture("$basetexture2").filter(|_| blends(&m)),
             plain: plain.is_some(),
             color,
             alpha,

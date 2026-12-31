@@ -9,7 +9,7 @@ import { SIZES, type Brush, type PropPlacing } from "./viewport/props";
 
 const plain = (path: string) => fileName(path).replace(/\.mdl$/, "").replaceAll("_", " ");
 
-function Check({ name, on, onChange }: { name: string; on: boolean; onChange: (on: boolean) => void }) {
+export function Check({ name, on, onChange }: { name: string; on: boolean; onChange: (on: boolean) => void }) {
   return (
     <label className="check">
       <input type="checkbox" checked={on} onChange={(e) => onChange(e.target.checked)} /> {name}
@@ -17,7 +17,7 @@ function Check({ name, on, onChange }: { name: string; on: boolean; onChange: (o
   );
 }
 
-function Range(p: { name: string; now: number; low: number; high: number; step?: number; text: string; onChange: (n: number) => void }) {
+export function Range(p: { name: string; now: number; low: number; high: number; step?: number; text: string; onChange: (n: number) => void }) {
   return (
     <label>
       <span>

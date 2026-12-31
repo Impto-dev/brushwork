@@ -16,6 +16,30 @@ export interface Step {
   class?: string | null;
 }
 
+export type How = "raise" | "lower" | "smooth" | "flatten" | "rough" | "first" | "second";
+export type Form = "hills" | "peaks" | "valley" | "island" | "crater" | "picture";
+
+/** New land, as the Rust side makes it. */
+export interface Land {
+  middle: Vec3;
+  form: Form;
+  width: number;
+  height: number;
+  /** From 0 to 1. */
+  rough: number;
+  /** Another number gives another shape of the same kind. */
+  seed: number;
+  /** Flat along the edges. */
+  edges: boolean;
+  /** The second texture where it is steep. */
+  steep: boolean;
+  material: string;
+  /** Brightness from 0 to 1, row by row from the top. */
+  picture: { width: number; values: number[] } | null;
+  /** Sky, sun and a player start too. */
+  ready: boolean;
+}
+
 /** Every change to a map. The Rust side checks each one before it touches the map. */
 export type Command =
   | { do: "addBlock"; low: Vec3; high: Vec3; material: string }
@@ -40,6 +64,11 @@ export type Command =
   | { do: "setValues"; keys: number[]; values: [string, string][] }
   | { do: "tie"; keys: number[]; class: string }
   | { do: "untie"; keys: number[] }
+  | ({ do: "addLand" } & Land)
+  | { do: "sculpt"; how: How; dabs: Vec3[]; normal: Vec3; size: number; strength: number; edges: boolean }
+  | { do: "paintLand"; keys: number[]; steep: boolean; low: boolean }
+  | { do: "path"; points: Vec3[]; lifts: number[]; normal: Vec3; width: number; soft: number; dig: number; level: boolean; paint: boolean }
+  | { do: "bend"; faces: FaceId[] }
   | { do: "script"; script: string; at: Vec3[]; keys: number[]; values: Values; material: string };
 
 export interface Opened {

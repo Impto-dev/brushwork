@@ -29,6 +29,7 @@ export const EASY: { title?: string; tools: { tool: ToolName; icon: IconName; na
       { tool: "window", icon: "window", name: "Window", tip: "Click a wall where the window should go" },
       { tool: "stairs", icon: "stairs", name: "Stairs", tip: "Drag from the bottom step to the top step" },
       { tool: "ramp", icon: "ramp", name: "Ramp", tip: "Drag from the low end to the high end" },
+      { tool: "terrain", icon: "terrain", name: "Terrain", tip: "Hills, valleys and paths" },
     ],
   },
   {

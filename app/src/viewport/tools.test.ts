@@ -35,6 +35,7 @@ let picked: Selection[];
 let pinned: boolean[];
 let placed: (Placing | null)[];
 let nexts: number[];
+let lines: number[];
 let tools: Tools;
 const views: Views = {
   world,
@@ -53,6 +54,12 @@ const views: Views = {
   onNext: (by) => void nexts.push(by),
   onBrush: (b) => use({ brush: { ...tools.settings.brush, ...b } }),
   onSelect: (s) => void picked.push(s),
+  onLand: (l) => use({ land: { ...tools.settings.land, ...l } }),
+  onLandKey: () => {},
+  onLine: (n) => void lines.push(n),
+  ground: () => null,
+  ahead: () => new THREE.Vector3(),
+  fill: () => {},
 };
 const at = (x: number, y: number) => ({ pane, x, y });
 const press = (code: string, key = "", shiftKey = false) => tools.key({ code, key, shiftKey, ctrlKey: false });
@@ -66,7 +73,7 @@ const use = (some: Partial<ToolSettings>) => tools.set({ ...tools.settings, ...s
 const moved = (c: Command) => (c.do === "transform" ? [c.matrix[3], c.matrix[7], c.matrix[11]] : null);
 
 beforeEach(() => {
-  [done, shown, picked, pinned, placed, nexts] = [[], [], [], [], [], []];
+  [done, shown, picked, pinned, placed, nexts, lines] = [[], [], [], [], [], [], []];
   tools = new Tools(views);
 });
 

@@ -484,3 +484,36 @@ fn props_come_to_rest() {
     );
     assert!(bad.contains("no speed"), "{bad}");
 }
+
+#[test]
+fn land_from_a_script() {
+    let code = r#"
+        local land = map.land { at = vec(0, 0, 64), shape = "flat", width = 1024 }
+        assert(#land == 16)
+        map.sculpt { how = "raise", at = vec(0, 0, 64), size = 400, by = 100 }
+        local top = map.ground(vec(0, 0, 900)).z
+        assert(math.abs(top - 164) < 1, top)
+        map.sculpt { how = "lower", at = { vec(300, 300, 64), vec(-300, 300, 64) }, size = 200, by = 40 }
+        assert(math.abs(map.ground(vec(-296, 296, 900)).z - 24) < 4)
+        map.path { points = { vec(-500, -300, 64), vec(0, -350, 64), vec(500, -300, 64) }, width = 128, dig = 32 }
+        assert(math.abs(map.ground(vec(0, -352, 900)).z - 32) < 3)
+        map.paint_land { land = land, low = true }
+        local b = map.block { from = vec(2000, 0, 0), to = vec(2256, 256, 64) }
+        map.terrain(b)
+    "#;
+    let done = go(&build(code), &edit::new_map(), &call(&HERE));
+    let s = scene::build(&done.applied.map);
+    assert_eq!(s.items.iter().filter(|i| !i.land.is_empty()).count(), 17);
+    for bad in [
+        "map.land { shape = \"moon\" }",
+        "map.land { width = 99999 }",
+        "map.sculpt { how = \"raise\", at = vec(0, 0, 0), size = 100 }",
+        "map.sculpt { how = \"smooth\", at = vec(0, 0, 0), size = 100 }",
+        "map.path { points = vec(0, 0, 0) }",
+    ] {
+        assert!(
+            run(bad, &edit::new_map(), &call(&[]), game()).is_err(),
+            "{bad}"
+        );
+    }
+}

@@ -195,6 +195,10 @@ export class World {
     return [...this.walls()];
   }
 
+  isLand({ item, side }: Hit): boolean {
+    return this.map.items[item].land.includes(side);
+  }
+
   /** The first brush in some direction. */
   cast(from: THREE.Vector3, way: THREE.Vector3): (Hit & { distance: number }) | null {
     const ray = new THREE.Ray(from, way.clone().normalize());

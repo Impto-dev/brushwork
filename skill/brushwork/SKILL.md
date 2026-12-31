@@ -98,6 +98,14 @@ A map must be closed like a box: no gap may lead from inside to the empty space 
 - For piles, rubble and knocked over things, place props in the air with a gap between them and use `map.drop(props)`. Look at the picture: another `again` gives another fall.
 - Make small blocks into detail with `map.detail()`. Never do that to outer walls.
 
+## Land
+
+- Hills, valleys and grounds outside: `map.land`. Never build them from blocks. With `ready = true` it also gets sky, sun and a player start, so it is a whole map at once.
+- Make the land first, then `map.path` for roads and rivers, then `map.sculpt` with `how = "flatten"` where a building goes. Put things on it with `map.ground(vec(x, y, 4000))`: that gives the height there.
+- Land does not close a map. It needs sky or walls around it and something below it. `ready = true` does that.
+- Players walk up slopes of about 45 degrees and slide down steeper ones. 2048 units take about 10 seconds to walk.
+- Buildings on land: let the walls go 32 or more into the ground, so no gap shows on a slope.
+
 ## Things players use
 
 - At least one `info_player_start` on the floor, facing into the room (`turn`), with 16 free around it. For servers, 8 or more `info_player_deathmatch` or `info_player_start`.

@@ -8,6 +8,7 @@ import { choices, fitTo, shapeOf, type Sheet } from "../parts";
 import type { Place, Values } from "../scripts";
 import { hang, joinRooms, openingAt, WALL } from "./building";
 import { about, alongLine, AXIS, mainAxis, onPlane, rectangle, rows, snapOn, snapTo, tidy, vec } from "./geometry";
+import { bend, between, HOW_NAMES, howOf, LAND, LAND_SIZES, MOST_DABS, type LandSettings } from "./land";
 import type { Pane } from "./layout";
 import { BRUSH, MOST_PAINTED, PLACING, SIZES, roomFor, spread, stand, type Box, type Brush, type PropPlacing, type Spread } from "./props";
 import { lineUp, meeting, SNAP, type SnapTo, type Spot } from "./snap";
@@ -22,6 +23,8 @@ export type ToolName =
   | "part"
   // Paints with many props.
   | "brush"
+  // Makes, shapes and paints land.
+  | "terrain"
   // One of the scripts. Which one is in the settings.
   | "script";
 
@@ -52,6 +55,7 @@ export interface ToolSettings {
   entity: { class: string; values: [string, string][]; box?: Box };
   placing: PropPlacing;
   brush: Brush;
+  land: LandSettings;
   /** `version` goes up when its code changed. */
   script: { id: string; place: Place; values: Values; version: number } | null;
 }
@@ -102,6 +106,17 @@ export interface Views {
   /** Scrolling asks for another prop like this one. */
   onNext(by: number): void;
   onBrush(some: Partial<Brush>): void;
+  onLand(some: Partial<LandSettings>): void;
+  /** The terrain you worked on last. */
+  onLandKey(key: number): void;
+  /** How many points the path you are drawing has. */
+  onLine(points: number): void;
+  /** The terrain as it looks now, with the change you are making. */
+  ground(from: THREE.Vector3, way: THREE.Vector3): Hit | null;
+  /** What the middle of the 3D view shows. */
+  ahead(): THREE.Vector3;
+  /** Moves the view so this fills it. */
+  fill(box: THREE.Box3): void;
   onFitting(fitting: Fitting | null): void;
 }
 
@@ -132,6 +147,12 @@ interface Action {
   problem?: string;
   marks: Mark[];
   command(at: At, shift: boolean): Command | null;
+  /** It also goes on while the mouse stands still. */
+  steady?: boolean;
+  /** Finishing it does not change the map yet. */
+  keep?: boolean;
+  /** Called when it is stopped halfway. */
+  stop?(): void;
   /** Called when it is finished. It can start a next step instead. */
   done?(at: At): Action | null;
 }
@@ -142,9 +163,14 @@ type Held = Spot & { x: number; y: number };
 const COLORS = ["x", "y", "z"] as const;
 const REACH = 9;
 const NONE = new Set<number>();
+/** Milliseconds between two dabs of a brush that is held still. */
+const HOLD = 120;
+/** The edge of the map, with room for a wall. */
+const FAR = 16352;
+const NO_LINE = { points: [] as Vec3[], lifts: [] as number[], normal: [0, 0, 1] as Vec3 };
 
 export class Tools {
-  settings: ToolSettings = { tool: "select", grid: 16, snap: true, snapTo: SNAP, faces: false, textureLock: true, material: "", entity: { class: "", values: [] }, placing: PLACING, brush: BRUSH, script: null };
+  settings: ToolSettings = { tool: "select", grid: 16, snap: true, snapTo: SNAP, faces: false, textureLock: true, material: "", entity: { class: "", values: [] }, placing: PLACING, brush: BRUSH, land: LAND, script: null };
   selection: Selection = NOTHING;
   private action: Action | null = null;
   private press: { at: At; shift: boolean; moved: boolean } | null = null;
@@ -172,6 +198,12 @@ export class Tools {
   private against = false;
   /** Makes each prop a bit different. */
   private chance = 0;
+  /** The path you are drawing, and how far each point is above the ground. */
+  private line: { points: Vec3[]; lifts: number[]; normal: Vec3 } = NO_LINE;
+  /** Where that line runs. */
+  private track: THREE.Vector3[] = [];
+  /** Where new land will be. */
+  private middle: Vec3 | null = null;
 
   constructor(private views: Views) {}
 
@@ -189,8 +221,10 @@ export class Tools {
 
   /** New settings from the buttons. Changing tool stops what you were doing. */
   set(settings: ToolSettings) {
-    const other = settings.tool !== this.settings.tool || settings.script?.id !== this.settings.script?.id || settings.script?.place !== this.settings.script?.place;
+    const other = settings.tool !== this.settings.tool || settings.script?.id !== this.settings.script?.id || settings.script?.place !== this.settings.script?.place || (settings.tool === "terrain" && settings.land.part !== this.settings.land.part);
+    const changed = settings.land !== this.settings.land;
     if (other) {
+      this.dropLand();
       this.cancel();
       this.unpin();
       this.turned = { free: 0, wall: 0 };
@@ -201,6 +235,8 @@ export class Tools {
     // These need no spot, so they show what they would do right away.
     if (other && settings.tool === "script" && settings.script?.place === "selection") this.hold([]);
     else if (this.pin && !this.action) this.hold(this.pin);
+    if (other && settings.tool === "terrain" && settings.land.part === "new") this.startLand();
+    else if (changed) this.showLand();
     this.views.redraw();
   }
 
@@ -230,11 +266,17 @@ export class Tools {
   /** After something ended without a change. A script that works on what is selected goes on. */
   private settle() {
     if (this.pin && this.settings.script?.place === "selection") this.hold(this.pin);
+    else if (this.landCommand()) this.showLand();
     else if (!this.unpin()) this.views.preview(null);
   }
 
-  /** Puts what the script shows in the map. */
+  /** Puts what the script shows in the map, or the land or path you are making. */
   place() {
+    const land = this.action ? null : this.landCommand();
+    if (land) {
+      this.forgetLand();
+      return this.views.commit(land);
+    }
     if (!this.pin || this.action) return;
     const command = this.scriptAt(this.pin);
     this.pin = null;
@@ -264,6 +306,8 @@ export class Tools {
       }
     // The map or the selection is different now, so what the script does may be too.
     if (this.pin && !this.action) this.hold(this.pin);
+    if (this.settings.tool === "terrain" && this.settings.land.part === "new" && !this.middle) this.startLand();
+    else if (!this.action) this.showLand();
   }
 
   // Mouse
@@ -294,7 +338,7 @@ export class Tools {
       return;
     }
     if (this.pin) return;
-    if (this.settings.tool === "brush") return this.views.redraw();
+    if (this.settings.tool === "brush" || this.settings.tool === "terrain") return this.views.redraw();
     if (this.aims) {
       const old = this.aimed?.command ?? null;
       this.aimed = this.aim(at, shift);
@@ -334,6 +378,7 @@ export class Tools {
   cancel(): boolean {
     this.press = null;
     if (!this.action) return false;
+    this.action.stop?.();
     this.action = null;
     this.lastCommand = null;
     this.stopPlacing();
@@ -349,6 +394,7 @@ export class Tools {
     const a = this.action;
     if (!a) {
       if (["ArrowLeft", "ArrowRight"].includes(e.code) && this.scroll(e.code === "ArrowLeft" ? -1 : 1, e.shiftKey)) return true;
+      if (this.settings.tool === "terrain" && !e.ctrlKey && this.landKey(e.code)) return true;
       if (!this.pin || e.ctrlKey) return false;
       if (e.code === "Escape") return this.settings.script?.place !== "selection" && this.unpin();
       if (e.code !== "Enter" && e.code !== "NumpadEnter") return false;
@@ -369,10 +415,15 @@ export class Tools {
 
   /** The next part of a texture, another turn, or a bigger brush. Says whether the wheel did something. */
   scroll(by: number, shift = false): boolean {
-    const { tool, entity, brush } = this.settings;
+    const { tool, entity, brush, land } = this.settings;
     if (tool === "brush" && this.last?.pane.id === "3d") {
       const size = Math.round(brush.size * (by < 0 ? 1.15 : 1 / 1.15));
       this.views.onBrush({ size: Math.min(SIZES[1], Math.max(SIZES[0], size)) });
+      return true;
+    }
+    if (tool === "terrain" && this.last?.pane.id === "3d" && (land.part === "shape" || land.part === "paint")) {
+      const size = Math.round(land.size * (by < 0 ? 1.15 : 1 / 1.15));
+      this.views.onLand({ size: Math.min(LAND_SIZES[1], Math.max(LAND_SIZES[0], size)) });
       return true;
     }
     if (tool === "entity" && entity.box && this.aimed && this.last && !this.action) {
@@ -426,6 +477,8 @@ export class Tools {
     this.lastCommand = null;
     this.hover = null;
     this.run(at, shift);
+    if (!action.steady) return;
+    const timer = setInterval(() => (this.action === action ? this.run(this.last ?? at, shift) : clearInterval(timer)), HOLD);
   }
 
   private run(at: At, shift: boolean) {
@@ -447,7 +500,8 @@ export class Tools {
     this.action = null;
     this.lastCommand = null;
     this.stopPlacing();
-    if (command?.do === "script") this.hold(command.at);
+    if (a.keep) this.showLand();
+    else if (command?.do === "script") this.hold(command.at);
     else if (command) this.views.commit(command);
     else this.settle();
     this.views.redraw();
@@ -476,6 +530,7 @@ export class Tools {
     if (tool === "stairs" || tool === "ramp") return this.drawClimb(at, tool);
     if (tool === "cut") return this.drawCut(at);
     if (tool === "brush") return shift ? this.rubOut(at) : this.paintProps(at);
+    if (tool === "terrain") return this.settings.land.part === "new" ? this.moveLand(at) : this.settings.land.part === "path" ? this.drawPath(at, shift) : this.sculpt(at, shift);
     if (tool === "script" && (this.settings.script?.place === "line" || this.settings.script?.place === "area")) return this.drawSpan(at, this.settings.script.place);
     if (tool === "extrude") {
       const hit = at.pane.id === "3d" ? this.views.world?.pick(this.views.ray(at)) : null;
@@ -650,9 +705,9 @@ export class Tools {
     return this.views.world?.cast(ray.origin, ray.direction) ?? null;
   }
 
-  private circle({ point, normal }: Hit): Mark {
+  private circle({ point, normal }: Hit, size = this.settings.brush.size): Extract<Mark, { kind: "line" }> {
     const turn = new THREE.Quaternion().setFromUnitVectors(AXIS[2], normal);
-    const radius = this.settings.brush.size / 2;
+    const radius = size / 2;
     const points = Array.from({ length: 48 }, (_, i) => {
       const t = (i / 48) * Math.PI * 2;
       return new THREE.Vector3(Math.cos(t) * radius, Math.sin(t) * radius, 1).applyQuaternion(turn).add(point);
@@ -703,6 +758,230 @@ export class Tools {
       a.label = gone.size ? `${gone.size} gone` : "Rubs out props from your list";
       return gone.size ? { do: "delete", keys: [...gone] } : null;
     });
+  }
+
+  // Terrain
+
+  /** Ground is shaped straight up and down, so its brush lies level too. */
+  private upOf(normal: THREE.Vector3) {
+    return Math.abs(normal.z) > 0.3 ? new THREE.Vector3(0, 0, Math.sign(normal.z)) : normal;
+  }
+
+  /** The brush on the ground, going up and down with it. */
+  private ring(hit: Hit): Mark {
+    const { size } = this.settings.land;
+    const up = this.upOf(hit.normal);
+    const mark = this.circle({ ...hit, normal: up }, size);
+    const down = up.clone().negate();
+    const points = mark.points.map((p) => {
+      const found = this.views.ground(p.clone().addScaledVector(up, size * 2), down);
+      return found && found.point.distanceTo(p) < size * 2 ? found.point.addScaledVector(up, 1) : p;
+    });
+    return { ...mark, points };
+  }
+
+  private sculpt(start: At, shift: boolean): Action | null {
+    const { land } = this.settings;
+    const world = this.views.world;
+    const first = this.ground3d(start);
+    if (!world || !first) return start.pane.id === "3d" ? null : this.notHere("Do this in the 3D view");
+    if (!world.isLand(first)) return this.notHere("This is not terrain. Make new land first");
+    this.views.onLandKey(world.map.items[first.item].key);
+    const how = howOf(land, shift, !!start.other);
+    const dabs: Vec3[] = [];
+    let last = first.point;
+    let when = -Infinity;
+    const action = this.make(HOW_NAMES[how], (at, a) => {
+      const hit = this.ground3d(at);
+      if (hit) {
+        a.marks.push(this.ring(hit));
+        const now = performance.now();
+        const more = between(last, hit.point, land.size / 10);
+        // Holding still goes on too, but slower.
+        if (!more.length && now - when >= HOLD * 0.9) more.push(hit.point);
+        if (more.length && dabs.length < MOST_DABS) {
+          when = now;
+          last = more[more.length - 1];
+          dabs.push(...more.map(vec));
+        }
+      }
+      a.label = dabs.length < MOST_DABS ? HOW_NAMES[how] : "Let go to keep this";
+      // A copy, because this list grows while the last one is still being worked on.
+      return dabs.length ? { do: "sculpt", how, dabs: [...dabs], normal: vec(first.normal), size: land.size, strength: land.strength, edges: land.edges && land.part === "shape" } : null;
+    });
+    action.steady = true;
+    return action;
+  }
+
+  private landCommand(): Command | null {
+    const { tool, land } = this.settings;
+    if (tool !== "terrain") return null;
+    const { fresh, path } = land;
+    if (land.part === "new") return this.middle && (fresh.form !== "picture" || fresh.picture) ? { do: "addLand", middle: this.middle, ...fresh } : null;
+    if (land.part !== "path" || this.line.points.length < 2) return null;
+    const { width, soft, level, paint } = path;
+    return { do: "path", ...this.line, width, soft, level, paint, dig: path.kind === "riverbed" ? path.dig : 0 };
+  }
+
+  /** Shows the land or path you are making. */
+  private showLand() {
+    const command = this.landCommand();
+    if (command) this.views.preview(command);
+  }
+
+  private forgetLand() {
+    this.middle = null;
+    if (this.line.points.length) this.views.onLine(0);
+    this.line = NO_LINE;
+    this.track = [];
+  }
+
+  /** Drops it without making it. */
+  dropLand() {
+    const had = this.landCommand() || this.line.points.length;
+    this.forgetLand();
+    if (had) this.views.preview(null);
+    this.views.redraw();
+  }
+
+  /** New land starts beside everything that is there. */
+  private startLand() {
+    const world = this.views.world;
+    if (!world) return;
+    const { width, height } = this.settings.land.fresh;
+    const all = world.bounds(null);
+    const z = Number.isFinite(this.ground) ? this.ground : 0;
+    const away = width / 2 + 64;
+    const [x, y] = [0, 1].map((i) => (all.min.getComponent(i) + all.max.getComponent(i)) / 2);
+    const beside = [[all.max.x + away, y], [all.min.x - away, y], [x, all.max.y + away], [x, all.min.y - away]].map((p) => p.map((n) => snapTo(n, 64)));
+    const free = all.isEmpty() ? [0, 0] : beside.find((p) => p.every((n) => Math.abs(n) + width / 2 <= FAR));
+    if (!free) {
+      // The map is as large as it gets, so it starts where you are looking.
+      const { x, y, z } = this.views.ahead();
+      const keep = (n: number) => THREE.MathUtils.clamp(snapTo(n, 64), width / 2 - FAR, FAR - width / 2);
+      this.middle = [keep(x), keep(y), snapTo(z, 1)];
+      return this.showLand();
+    }
+    this.middle = [free[0], free[1], z];
+    const [half, middle] = [width / 2, new THREE.Vector3(...this.middle)];
+    this.views.fill(new THREE.Box3(middle.clone().addScalar(-half).setZ(z), middle.clone().addScalar(half).setZ(z + height)));
+    this.showLand();
+  }
+
+  /** Puts new land where the mouse is. */
+  private moveLand(start: At): Action | null {
+    const axes = this.views.axes(start.pane);
+    if (axes && axes.depth !== 2) return this.notHere("Do this in the 3D or top view");
+    const before = this.middle;
+    if (!before) return null;
+    const plane = new THREE.Vector3(...before);
+    const from = onPlane(this.views.ray(start), plane, AXIS[2]);
+    if (!from) return null;
+    const action = this.make("Land", (at, a) => {
+      const p = onPlane(this.views.ray(at), plane, AXIS[2]);
+      const room = FAR - this.settings.land.fresh.width / 2;
+      const step = Math.max(64, this.grid);
+      const place = (n: number, i: 0 | 1) => Math.min(room, Math.max(-room, snapTo(before[i] + n - from.getComponent(i), step)));
+      if (p) this.middle = [place(p.x, 0), place(p.y, 1), before[2]];
+      a.label = "Drag it where you want it";
+      a.marks.push(...this.landMarks(at.pane));
+      return this.landCommand();
+    });
+    action.keep = true;
+    action.stop = () => (this.middle = before);
+    return action;
+  }
+
+  private landMarks(pane: Pane): Mark[] {
+    if (!this.middle || this.settings.land.part !== "new") return [];
+    const { width } = this.settings.land.fresh;
+    const middle = new THREE.Vector3(...this.middle);
+    const [low, high] = [-1, 1].map((n) => middle.clone().add(new THREE.Vector3((n * width) / 2, (n * width) / 2, 0)));
+    const points = rectangle(low, high, AXIS[2]);
+    // At whichever side is lowest on the screen.
+    const sides = points.map((p, i) => this.views.project(pane, p.clone().add(points[(i + 1) % 4]).multiplyScalar(0.5)));
+    const at = sides.filter((s) => s !== null).sort((a, b) => b[1] - a[1])[0];
+    // A player walks 200 units each second.
+    const text = `${width} wide, about ${Math.round(width / 200)} seconds to walk across`;
+    return [{ kind: "line", points, color: "main", closed: true, wide: true }, ...(at ? [{ kind: "text", text, at: { pane, x: at[0], y: at[1] } } as const] : [])];
+  }
+
+  /** Keys for land that is not made yet. Says whether the key did something. */
+  private landKey(code: string): boolean {
+    const { points, lifts, normal } = this.line;
+    if (code === "Enter" || code === "NumpadEnter") {
+      const ready = !!this.landCommand();
+      this.place();
+      return ready;
+    }
+    if (!points.length) return false;
+    if (code === "Escape") this.dropLand();
+    else if (code === "Backspace") this.setLine({ points: points.slice(0, -1), lifts: lifts.slice(0, -1), normal });
+    else return false;
+    return true;
+  }
+
+  private setLine(line: Tools["line"]) {
+    if (line.points.length !== this.line.points.length) this.views.onLine(line.points.length);
+    this.line = line;
+    const up = this.upOf(new THREE.Vector3(...line.normal));
+    this.track = bend(line.points).map((p) => {
+      const found = this.views.world?.cast(p.clone().addScaledVector(up, 1024), up.clone().negate());
+      return found && this.views.world!.isLand(found) ? found.point : p;
+    });
+    if (line.points.length > 1) this.showLand();
+    else this.views.preview(null);
+    this.views.redraw();
+  }
+
+  /** A click adds a point to the path. Dragging a point moves it, and with Shift lifts it. */
+  private drawPath(start: At, shift: boolean): Action | null {
+    const world = this.views.world;
+    if (!world) return null;
+    const old = this.line;
+    const up = this.upOf(new THREE.Vector3(...old.normal));
+    const spots = old.points.map((p, i) => this.views.project(start.pane, new THREE.Vector3(...p).addScaledVector(up, old.lifts[i])));
+    let near = spots.findIndex((s) => s && Math.hypot(s[0] - start.x, s[1] - start.y) < REACH);
+    const hit = this.ground3d(start);
+    if (near < 0) {
+      if (!hit) return start.pane.id === "3d" ? null : this.notHere("Do this in the 3D view");
+      if (!world.isLand(hit)) return this.notHere("This is not terrain. Make new land first");
+      this.views.onLandKey(world.map.items[hit.item].key);
+      near = old.points.length;
+      this.setLine({ points: [...old.points, vec(hit.point)], lifts: [...old.lifts, 0], normal: near ? old.normal : vec(hit.normal) });
+    }
+    const from = this.line;
+    const base = new THREE.Vector3(...from.points[near]);
+    const way = this.upOf(new THREE.Vector3(...from.normal));
+    const grip = alongLine(this.views.ray(start), base, way) ?? 0;
+    const lifts = shift && near < old.points.length;
+    const action = this.make("Path", (at, a) => {
+      if (lifts) {
+        const t = alongLine(this.views.ray(at), base, way);
+        const lift = tidy(from.lifts[near] + snapTo(t === null ? 0 : t - grip, 4));
+        if (lift !== this.line.lifts[near]) this.setLine({ ...from, lifts: from.lifts.map((l, i) => (i === near ? lift : l)) });
+        a.label = `${Math.abs(lift)} ${lift < 0 ? "lower" : "higher"}`;
+      } else {
+        // A click must not move the point a little.
+        const moved = Math.hypot(at.x - start.x, at.y - start.y) >= 4;
+        const p = moved ? this.ground3d(at) : null;
+        if (p && world.isLand(p)) this.setLine({ ...from, points: from.points.map((o, i) => (i === near ? vec(p.point) : o)) });
+        a.label = near < old.points.length ? "Drag to bend the path" : "";
+      }
+      a.marks.push(...this.lineMarks());
+      return this.landCommand();
+    });
+    action.keep = true;
+    action.stop = () => this.setLine(old);
+    return action;
+  }
+
+  private lineMarks(): Mark[] {
+    const { points, lifts, normal } = this.line;
+    if (!points.length) return [];
+    const up = this.upOf(new THREE.Vector3(...normal));
+    const dots = points.map((p, i): Mark => ({ kind: "dot", point: new THREE.Vector3(...p).addScaledVector(up, lifts[i]), color: "main", square: true }));
+    return [...(points.length > 1 ? [{ kind: "line", points: this.track, color: "main", wide: true } as const] : []), ...dots];
   }
 
   // Finding places
@@ -1459,6 +1738,14 @@ export class Tools {
     if (settings.tool === "brush" && this.last && this.last.pane.id === pane.id) {
       const hit = this.over ? this.ground3d(this.last) : null;
       if (hit) out.push(this.circle(hit), { kind: "text", text: settings.brush.mix.length ? "Paint here" : "Pick a prop below first", at: this.last });
+    }
+    if (settings.tool === "terrain") {
+      const { land } = settings;
+      if (land.part === "new") return [...out, ...this.landMarks(pane)];
+      if (land.part === "path") out.push(...this.lineMarks());
+      const hit = this.over && this.last?.pane.id === pane.id ? this.ground3d(this.last) : null;
+      if (hit && !this.views.world!.isLand(hit)) out.push({ kind: "text", text: "This is not terrain", at: this.last! });
+      else if (hit && land.part !== "path") out.push(this.ring(hit));
     }
     if (pin?.length) {
       const points = pin.map((p) => new THREE.Vector3(...p));

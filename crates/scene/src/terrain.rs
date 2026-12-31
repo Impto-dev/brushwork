@@ -87,19 +87,23 @@ impl Terrain {
 
     /// Anticlockwise seen from outside. Diagonals swap from square to square, as in the game.
     pub fn triangles(&self) -> Vec<[usize; 3]> {
-        let w = self.width;
-        let mut out = Vec::with_capacity((w - 1) * (w - 1) * 2);
-        for r in 0..w - 1 {
-            for c in 0..w - 1 {
-                let i = r * w + c;
-                let (a, b, d, e) = (i, i + 1, i + w, i + w + 1);
-                if i % 2 == 1 {
-                    out.extend([[a, b, d], [b, e, d]]);
-                } else {
-                    out.extend([[a, e, d], [a, b, e]]);
-                }
+        triangles(self.width)
+    }
+}
+
+/// See [`Terrain::triangles`]. Each square gives two, row by row.
+pub fn triangles(w: usize) -> Vec<[usize; 3]> {
+    let mut out = Vec::with_capacity((w - 1) * (w - 1) * 2);
+    for r in 0..w - 1 {
+        for c in 0..w - 1 {
+            let i = r * w + c;
+            let (a, b, d, e) = (i, i + 1, i + w, i + w + 1);
+            if i % 2 == 1 {
+                out.extend([[a, b, d], [b, e, d]]);
+            } else {
+                out.extend([[a, e, d], [a, b, e]]);
             }
         }
-        out
     }
+    out
 }

@@ -9,10 +9,11 @@ import type { Report } from "../scripts";
 import { loadLight, type MapData, type Vec3 } from "../map";
 import { Assets } from "./assets";
 import { gridStep, paneAt, panesFor, type Pane, type PaneId, type ViewLayout } from "./layout";
+import type { LandSettings } from "./land";
 import { LOOK, type Look } from "./light";
 import { Tools, type Act, type At, type Mark, type Placing, type Selection, type ToolSettings, type Views } from "./tools";
 import type { Brush } from "./props";
-import { World } from "./world";
+import { World, type Hit } from "./world";
 
 /** Source maps end 16384 units from the centre. */
 const WORLD = 16384;
@@ -53,6 +54,9 @@ export class Viewport implements Views {
   onFitting: (fitting: Fitting | null) => void = () => {};
   onNext: (by: number) => void = () => {};
   onBrush: (some: Partial<Brush>) => void = () => {};
+  onLand: (some: Partial<LandSettings>) => void = () => {};
+  onLandKey: (key: number) => void = () => {};
+  onLine: (points: number) => void = () => {};
   /** What a script would do, or why it cannot. */
   onReport: (report: Report | string | null) => void = () => {};
   /** How many lamps there are, when that is known, and whether better light is on its way. */
@@ -467,6 +471,29 @@ export class Viewport implements Views {
     this.onCommand(command, shown);
   }
 
+  ground(from: THREE.Vector3, way: THREE.Vector3): Hit | null {
+    for (const world of [this.ghost, this.world]) {
+      const hit = world?.cast(from, way);
+      if (hit && world!.isLand(hit)) return hit;
+    }
+    return null;
+  }
+
+  ahead(): THREE.Vector3 {
+    const caster = new THREE.Raycaster();
+    caster.setFromCamera(new THREE.Vector2(), this.camera);
+    return this.world?.cast(caster.ray.origin, caster.ray.direction)?.point ?? this.target.clone();
+  }
+
+  fill(box: THREE.Box3) {
+    this.frame(null, box);
+  }
+
+  /** Forgets the land or path that is not made yet. */
+  dropLand() {
+    this.tools.dropLand();
+  }
+
   /** Puts everything back as it is in the map. */
   dropPreview() {
     this.wanted = null;
@@ -508,8 +535,8 @@ export class Viewport implements Views {
         old?.dispose();
         this.scene.add(this.ghost.solid);
         this.flatScene.add(this.ghost.flat);
-        // A hole already shows where it is.
-        this.ghost.select(command.do === "opening" ? [] : map.items.filter((i) => i.parent === null).map((i) => i.key), []);
+        // A hole already shows where it is, and on land you want to see the ground itself.
+        this.ghost.select(["opening", "addLand", "sculpt", "path"].includes(command.do) ? [] : map.items.filter((i) => i.parent === null).map((i) => i.key), []);
         this.world?.select([], []);
         this.world?.hide(hide);
         if (this.inside) this.ghost.lookInside(true, this.world);

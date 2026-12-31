@@ -47,7 +47,17 @@ map.prop { model = "models/props_c17/furnituretable001a.mdl", at = vec(200, 100,
 map.prop { model = "models/props_c17/furniturechair001a.mdl", at = vec(200, 60, 16), turn = 85 }
 ```
 
-Outdoor ground with sky around it:
+Hills to walk on, with sky, sun and a player start, a road, a level spot for a building and a tree beside the road:
+
+```lua
+map.land { shape = "hills", width = 4096, height = 512, seed = 3, ready = true }
+map.path { points = { vec(-1800, -900, 0), vec(-400, -200, 0), vec(500, 300, 0), vec(1800, 200, 0) }, width = 224, soft = 192 }
+local spot = map.ground(vec(600, 900, 4000))
+map.sculpt { how = "flatten", at = { spot, spot, spot }, size = 1100, strength = 1 }
+map.prop { model = "models/props_foliage/tree_deciduous_01a.mdl", at = map.ground(vec(-400, 100, 4000)) - up * 8 }
+```
+
+Flat outdoor ground with sky around it:
 
 ```lua
 local s = 1024

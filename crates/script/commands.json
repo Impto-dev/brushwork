@@ -70,7 +70,7 @@
       ],
       [
         "map.ground(at)",
-        "The floor below a place, or nil."
+        "The floor or land below a place, or nil. Knows land this script made, but not its blocks."
       ],
       [
         "math.random(1, 6)",
@@ -112,6 +112,31 @@
       [
         "map.entity { class = \"light\", at = at, values = { _light = \"255 255 255 300\" } }",
         "Anything else."
+      ]
+    ]
+  },
+  {
+    "title": "Land",
+    "rows": [
+      [
+        "map.land { at = at, shape = \"hills\", width = 2048, height = 384, seed = 1 }",
+        "New land with its middle at a place: \"hills\", \"peaks\", \"valley\", \"island\", \"crater\" or \"flat\". Also rough = 0 to 1, edges = false for no flat edge, steep = false for no second texture on slopes, ready = true for sky, sun and a player start around it, and texture, which must be one that blends two."
+      ],
+      [
+        "map.sculpt { how = \"raise\", at = at, size = 512, by = 96 }",
+        "Shapes land like a brush. \"raise\" and \"lower\" need by, for one place. \"smooth\", \"flatten\" (to the height of the first place), \"rough\", \"first\" and \"second\" (paint with that texture) take strength = 0 to 1. at can be a list of places. edges = true keeps the outer edge where it is."
+      ],
+      [
+        "map.path { points = { a, b, c }, width = 128, soft = 128, dig = 0 }",
+        "A path over land that bends through the points. dig = 64 makes a riverbed. level = false or paint = false leaves that out."
+      ],
+      [
+        "map.paint_land { steep = true, low = false }",
+        "Paints all land with its second texture where it is steep or low. land = things does only those."
+      ],
+      [
+        "map.terrain(block, \"top\")",
+        "Turns a flat side with four corners into land. Its other sides are gone in the game."
       ]
     ]
   },

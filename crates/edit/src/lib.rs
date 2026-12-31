@@ -4,6 +4,8 @@
 //! map it is given: it returns a changed copy, or a reason why not. Every brush it changed has been
 //! checked, so a brush the game cannot use never gets into the map.
 
+mod ground;
+mod land;
 mod shape;
 mod turn;
 
@@ -14,6 +16,8 @@ use shape::*;
 use std::collections::HashSet;
 use vmf::{Block, Document, Node};
 
+pub use ground::{Form, Land, Shades};
+pub use land::{How, Path, Stroke, DAB};
 pub use shape::check;
 
 /// One side of one brush.
@@ -187,6 +191,24 @@ pub enum Command {
     Untie {
         keys: Vec<u32>,
     },
+    /// New land, such as hills or an island.
+    AddLand(Land),
+    /// A stroke of the terrain brush.
+    Sculpt(Stroke),
+    /// Paints whole pieces of terrain with their second texture. Without keys all ground in the map.
+    PaintLand {
+        keys: Vec<u32>,
+        /// Where it is steep.
+        steep: bool,
+        /// Down in the low parts.
+        low: bool,
+    },
+    /// Lays a path over terrain.
+    Path(Path),
+    /// Turns flat sides into terrain.
+    Bend {
+        faces: Vec<FaceId>,
+    },
 }
 
 /// A direction along the ground.
@@ -227,6 +249,12 @@ impl Command {
             Command::SetValues { .. } => "Change settings",
             Command::Tie { .. } => "Make entity",
             Command::Untie { .. } => "Turn into brushes",
+            Command::AddLand(_) => "Make land",
+            Command::Sculpt(s) if matches!(s.how, How::First | How::Second) => "Paint terrain",
+            Command::Sculpt(_) => "Shape terrain",
+            Command::PaintLand { .. } => "Paint terrain",
+            Command::Path(_) => "Make a path",
+            Command::Bend { .. } => "Turn into terrain",
         }
     }
 }
@@ -345,6 +373,10 @@ impl Command {
                 | Command::Tie { .. }
                 | Command::Untie { .. }
                 | Command::Duplicate { .. }
+                | Command::Sculpt(_)
+                | Command::PaintLand { .. }
+                | Command::Path(_)
+                | Command::Bend { .. }
         )
     }
 }
@@ -558,7 +590,83 @@ impl Edit {
             }
             Command::Tie { keys, class } => self.tie(keys, class),
             Command::Untie { keys } => self.untie(keys),
+            Command::AddLand(land) => self.add_land(land),
+            Command::Sculpt(stroke) => {
+                let keys = land::sculpt(&mut self.out.map, stroke)?;
+                self.out.changed.extend(keys);
+                Ok(())
+            }
+            Command::PaintLand { keys, steep, low } => {
+                let keys = land::paint(&mut self.out.map, keys, *steep, *low)?;
+                self.out.changed.extend(keys);
+                Ok(())
+            }
+            Command::Path(path) => {
+                let keys = land::path(&mut self.out.map, path)?;
+                self.out.changed.extend(keys);
+                Ok(())
+            }
+            Command::Bend { faces } => {
+                if faces.is_empty() {
+                    return Err("Select the side that should become terrain.".into());
+                }
+                for f in faces {
+                    // The game does not allow it on doors and such.
+                    let owner = self.out.map.owner(f.key).and_then(|k| self.out.map.find(k));
+                    if owner.is_some_and(|b| b.name().eq_ignore_ascii_case("entity")) {
+                        return Err("Only plain brushes can become terrain, not entities.".into());
+                    }
+                    let solid = self.out.map.find_mut(f.key).ok_or(GONE)?;
+                    land::bend(solid, f.side, self.line)?;
+                    self.out.changed.insert(f.key);
+                }
+                self.out.select = Some(Vec::new());
+                Ok(())
+            }
         }
+    }
+
+    fn add_land(&mut self, land: &Land) -> Result<(), String> {
+        let made = land.make(&mut self.ids, self.line)?;
+        let mut keys = self.add_to_world(made.ground)?;
+        keys.extend(self.add_to_world(made.shell)?);
+        if land.ready {
+            let classes: HashSet<String> = self
+                .out
+                .map
+                .blocks("entity")
+                .filter_map(|e| e.get("classname"))
+                .collect();
+            let painted = self.out.map.blocks("world").next();
+            let painted = painted.and_then(|w| w.get("skyname"));
+            let painted = painted.is_some_and(|s| s.eq_ignore_ascii_case("painted"));
+            let [x, y, z] = made.start;
+            let sun: &[(&str, &str)] = &[
+                ("_light", "255 243 220 500"),
+                ("_ambient", "178 201 232 190"),
+                ("_lightHDR", "-1 -1 -1 1"),
+                ("_ambientHDR", "-1 -1 -1 1"),
+                ("angles", "0 215 0"),
+                ("pitch", "-48"),
+                ("SunSpreadAngle", "3"),
+            ];
+            let all = [
+                ("info_player_start", 0.0, &[("angles", "0 0 0")][..], true),
+                ("light_environment", 256.0, sun, true),
+                // The painted sky of Garry's Mod takes its colours from this.
+                ("env_skypaint", 288.0, &[], painted),
+            ];
+            for (class, above, values, wanted) in all {
+                if wanted && !classes.contains(class) {
+                    let own = |(k, v): &(&str, &str)| (k.to_string(), v.to_string());
+                    let values: Vec<_> = values.iter().map(own).collect();
+                    keys.push(self.entity(class, [x, y, z + above], &values));
+                }
+            }
+        }
+        self.out.changed.extend(&keys);
+        self.out.select = Some(keys);
+        Ok(())
     }
 
     fn entity(&mut self, class: &str, origin: Vec3, values: &[(String, String)]) -> u32 {

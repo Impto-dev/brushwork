@@ -60,9 +60,10 @@ pub fn light(b: Option<&Baked>) -> Vec<u8> {
     join(&head, &[ints(&b.sheet), ints(&b.faces), ints(&b.props)])
 }
 
-/// A small picture of a material for the asset shelf.
-pub fn picture(content: &Content, name: &str, large: bool) -> Vec<u8> {
-    let texture = look::picture(content, name, LARGEST_TEXTURE);
+/// A small picture of a material for the asset shelf. `second` is for the other texture of terrain.
+pub fn picture(content: &Content, name: &str, large: bool, second: bool) -> Vec<u8> {
+    let find = if second { look::second } else { look::picture };
+    let texture = find(content, name, LARGEST_TEXTURE);
     let Some(t) = texture else {
         return join(&(), &[]);
     };

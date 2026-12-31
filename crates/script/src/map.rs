@@ -1,7 +1,7 @@
 //! What a script can do to a map. Each function is one of the editor's own commands.
 
 use crate::{Call, Game, Model, Outcome, Settle, Shared, Toward};
-use edit::{Batch, Command, FaceId, Way};
+use edit::{Batch, Command, FaceId, Form, How, Land, Path, Stroke, Way};
 use mlua::{
     Error, FromLua, FromLuaMulti, Function, IntoLuaMulti, Lua, MultiValue, Result, Table, UserData,
     Value, Variadic, Vector,
@@ -107,6 +107,12 @@ impl Run {
         })
     }
 
+    /// Changes to the ground, so what comes next can stand on it.
+    fn shape(&mut self, command: Command) -> Result<Vec<u32>> {
+        self.ground = None;
+        self.run(command)
+    }
+
     /// Gives back how many had nothing to land on.
     fn settle(&mut self, keys: &[u32], how: Settle) -> Result<usize> {
         let keys = self.whole(keys)?;
@@ -151,7 +157,8 @@ impl Run {
             .or_insert_with(|| models(path))
     }
 
-    /// The highest surface below a point, in the map as it was before the script.
+    /// The highest surface below a point, in the map as it was before the script or after its last
+    /// change to terrain.
     fn below(&mut self, at: Vec3) -> Result<Option<Vec3>> {
         if self.ground.is_none() {
             let s = scene::build(self.map()?);
@@ -159,11 +166,13 @@ impl Run {
                 let v = &s.vertices[i as usize * 9..];
                 [v[0], v[1], v[2]].map(f64::from)
             };
-            let all = s
-                .indices
-                .as_chunks::<3>()
-                .0
-                .iter()
+            // The sky and other sides nobody sees are no floor.
+            let seen = s.batches.iter().filter(|b| {
+                let name = &s.materials[b.material];
+                !name.starts_with("tools/") || name.starts_with("tools/toolsblack")
+            });
+            let all = seen
+                .flat_map(|b| s.indices[b.start..b.start + b.count].as_chunks::<3>().0)
                 .map(|t| [point(t[0]), point(t[1]), point(t[2])]);
             // Only surfaces that face up can hold something.
             let up = all.filter(|[a, b, c]| cross(sub(*b, *a), sub(*c, *a))[2] > 0.0);
@@ -209,6 +218,9 @@ impl Run {
         Ok((low, high))
     }
 }
+
+/// How high one dab of the terrain brush goes, for a brush one unit wide at full strength.
+const STEP: f64 = edit::DAB;
 
 const GONE: &str = "That thing is not in the map any more.";
 
@@ -307,6 +319,42 @@ impl Given {
                 _ => fail(format!("{} needs {name} to be a number.", self.what)),
             },
         }
+    }
+
+    fn tick(&self, name: &str, or: bool) -> Result<bool> {
+        match self.table.get::<Value>(name)? {
+            Value::Nil => Ok(or),
+            Value::Boolean(b) => Ok(b),
+            _ => fail(format!("{} needs {name} to be true or false.", self.what)),
+        }
+    }
+
+    /// One place or a list of them.
+    fn places(&self, name: &str) -> Result<Vec<Vec3>> {
+        let v = self.table.get::<Value>(name)?;
+        if let Some(p) = place(&v) {
+            return Ok(vec![p]);
+        }
+        let Value::Table(list) = v else {
+            return fail(format!(
+                "{} needs {name}: a place or a list of places.",
+                self.what
+            ));
+        };
+        let mut out = Vec::new();
+        for (i, v) in list.sequence_values::<Value>().enumerate() {
+            match place(&v?) {
+                Some(p) => out.push(p),
+                None => {
+                    return fail(format!(
+                        "Place {} in {name} of {} is not a place.",
+                        i + 1,
+                        self.what
+                    ))
+                }
+            }
+        }
+        Ok(out)
     }
 
     fn text(&self, name: &str) -> Result<Option<String>> {
@@ -723,6 +771,121 @@ pub fn install(lua: &Lua, run: Option<Shared>) -> Result<()> {
             origin,
             values,
         })?)
+    });
+
+    // Terrain
+    give!("land", |lua, t: Value| {
+        const KNOWN: [&str; 10] = [
+            "at", "shape", "width", "height", "rough", "seed", "edges", "steep", "ready", "texture",
+        ];
+        let g = Given::read(t, "map.land", &KNOWN)?;
+        let form = match g.text("shape")?.as_deref() {
+            Some("flat") => Form::Flat,
+            None | Some("hills") => Form::Hills,
+            Some("peaks") => Form::Peaks,
+            Some("valley") => Form::Valley,
+            Some("island") => Form::Island,
+            Some("crater") => Form::Crater,
+            _ => return fail(
+                "The shape of map.land is \"flat\", \"hills\", \"peaks\", \"valley\", \"island\" or \"crater\".",
+            ),
+        };
+        let height = if form == Form::Flat { 0.0 } else { 384.0 };
+        let land = Land {
+            middle: g.maybe("at")?.unwrap_or_default(),
+            form,
+            width: g.number("width", Some(2048.0))?,
+            height: g.number("height", Some(height))?,
+            rough: g.number("rough", Some(if form == Form::Flat { 0.0 } else { 0.25 }))?,
+            seed: g.number("seed", Some(1.0))?.clamp(0.0, 1e9) as u32,
+            edges: g.tick("edges", true)?,
+            steep: g.tick("steep", true)?,
+            material: g
+                .text("texture")?
+                .unwrap_or("nature/blendgrassdirt01".into()),
+            picture: None,
+            ready: g.tick("ready", false)?,
+        };
+        let run = shared(lua)?;
+        let mut run = run.borrow_mut();
+        run.ground = None;
+        Ok(things(&run.make(Command::AddLand(land))?))
+    });
+    give!("sculpt", |lua, t: Value| {
+        const KNOWN: [&str; 6] = ["how", "at", "size", "by", "strength", "edges"];
+        let g = Given::read(t, "map.sculpt", &KNOWN)?;
+        let how = match g.text("how")?.as_deref() {
+            Some("raise") => How::Raise,
+            Some("lower") => How::Lower,
+            Some("smooth") => How::Smooth,
+            Some("flatten") => How::Flatten,
+            Some("rough") => How::Rough,
+            Some("first") => How::First,
+            Some("second") => How::Second,
+            _ => return fail("map.sculpt needs how: \"raise\", \"lower\", \"smooth\", \"flatten\", \"rough\", or \"first\" or \"second\" to paint with that texture."),
+        };
+        let places = g.places("at")?;
+        let size = g.number("size", None)?.clamp(8.0, 8192.0);
+        let up_down = matches!(how, How::Raise | How::Lower);
+        let (times, strength) = if up_down {
+            let by = g.number("by", None)?.abs();
+            let times = (by / (size * STEP)).ceil().clamp(1.0, 500.0);
+            (times, by / (times * size * STEP))
+        } else {
+            (12.0, g.number("strength", Some(0.7))?)
+        };
+        let edges = g.tick("edges", false)?;
+        let run = shared(lua)?;
+        let mut run = run.borrow_mut();
+        // Each place on its own, so `by` is right where two of them overlap less than fully.
+        let dabs = places.iter().flat_map(|p| vec![*p; times as usize]);
+        run.shape(Command::Sculpt(Stroke {
+            how,
+            dabs: dabs.collect(),
+            normal: [0.0, 0.0, 1.0],
+            size,
+            strength,
+            edges,
+        }))?;
+        Ok(())
+    });
+    give!("path", |lua, t: Value| {
+        const KNOWN: [&str; 6] = ["points", "width", "soft", "dig", "level", "paint"];
+        let g = Given::read(t, "map.path", &KNOWN)?;
+        let width = g.number("width", Some(96.0))?;
+        let path = Path {
+            points: g.places("points")?,
+            lifts: Vec::new(),
+            normal: [0.0, 0.0, 1.0],
+            width,
+            soft: g.number("soft", Some(128.0))?,
+            dig: g.number("dig", Some(0.0))?,
+            level: g.tick("level", true)?,
+            paint: g.tick("paint", true)?,
+        };
+        shared(lua)?.borrow_mut().shape(Command::Path(path))?;
+        Ok(())
+    });
+    give!("paint_land", |lua, t: Option<Value>| {
+        let t = t.unwrap_or(Value::Table(lua.create_table()?));
+        let g = Given::read(t, "map.paint_land", &["land", "steep", "low"])?;
+        let keys = match g.table.get::<Value>("land")? {
+            Value::Nil => Vec::new(),
+            v => keys(&v)?,
+        };
+        let (steep, low) = (g.tick("steep", true)?, g.tick("low", false)?);
+        shared(lua)?
+            .borrow_mut()
+            .shape(Command::PaintLand { keys, steep, low })?;
+        Ok(())
+    });
+    give!("terrain", |lua, (what, side): (Value, Option<String>)| {
+        let keys = keys(&what)?;
+        let run = shared(lua)?;
+        let mut run = run.borrow_mut();
+        let faces = facing(run.map()?, &keys, Some(side.as_deref().unwrap_or("top")))?;
+        run.shape(Command::Bend { faces })?;
+        Ok(())
     });
 
     // Changing things

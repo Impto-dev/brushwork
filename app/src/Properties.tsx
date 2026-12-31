@@ -278,6 +278,11 @@ function FaceProperties({ map, selection: { faces }, material, onCommand, onPart
         <button onClick={() => onCommand({ do: "alignTexture", faces })}>Straighten</button>
         <button onClick={() => turn(-15)}>Turn left</button>
         <button onClick={() => turn(15)}>Turn right</button>
+        {!map.items.some((i) => i.key === face.key && i.land.includes(face.side)) && (
+          <button onClick={() => onCommand({ do: "bend", faces })} title="Then you can shape it and paint it with the terrain tool">
+            Make terrain
+          </button>
+        )}
       </div>
       <h3>Parts of this texture</h3>
       <PartsPanel material={now.material} map={map} faces={faces} onCommand={onCommand} />

@@ -20,6 +20,7 @@ import { Outliner } from "./Outliner";
 import { clampSize, DEFAULT_SIZES, readSizes, type PanelSizes } from "./panels";
 import { FittingCard, type Fitting } from "./PartsPanel";
 import { forgetSheets } from "./parts";
+import { LandPanel } from "./LandPanels";
 import { Properties } from "./Properties";
 import { BrushPanel, DropCard, DropPanel, PlacingPanel, RestMenu } from "./PropPanels";
 import { PlaceCard, SnapMenu } from "./Snapping";
@@ -28,6 +29,7 @@ import { listScripts, newScript, readScript, saveScript, valuesFor, type Report,
 import { PhotoFrame, ShareGuide, SharePanel, UpdateWindow, useShare } from "./SharePanels";
 import { Shelf } from "./Shelf";
 import type { ViewLayout } from "./viewport/layout";
+import { hasLand, landWith, readLand, type LandPart, type LandSettings } from "./viewport/land";
 import { LOOK, type Look } from "./viewport/light";
 import { PLACING, type Box, type Brush } from "./viewport/props";
 import type { Viewport } from "./viewport/scene";
@@ -48,7 +50,7 @@ const TOOLS: { icon: IconName; name: string; tool?: ToolName; key?: ActionId; ga
   { icon: "bevel", name: "Bevel" },
   { icon: "loop", name: "Loop cut" },
   { icon: "cut", name: "Cut", tool: "cut", key: "cut", gap: true },
-  { icon: "terrain", name: "Terrain" },
+  { icon: "terrain", name: "Terrain", tool: "terrain", key: "terrain" },
   { icon: "entity", name: "Entity", tool: "entity", key: "entity" },
   { icon: "scatter", name: "Prop brush", tool: "brush", key: "brush" },
 ];
@@ -63,7 +65,15 @@ const TIPS: Partial<Record<ToolName, string>> = {
   cut: "Drag a line across a block to cut it in two.",
   entity: "Click where it should go.",
   brush: "Drag to paint with props. Shift rubs them out, scroll changes the size.",
+  terrain: "Shape, paint and lay paths over land.",
   part: "Point at a side, scroll to the part you want, then click. Hold Shift to mirror it.",
+};
+
+const LAND_TIPS: Record<LandPart, string> = {
+  new: "Pick a kind of land, drag it where you want it, then press Make it",
+  shape: "Drag over the ground to shape it",
+  paint: "Drag over the ground to paint it",
+  path: "Click along the ground where the path should go",
 };
 
 const GRIDS = [1 / 16, 1 / 8, 1 / 4, 1 / 2, 1, 2, 4, 8, 16, 32, 64, 128, 256];
@@ -71,7 +81,7 @@ const NEW_BLOCK = "dev/dev_measuregeneric01b";
 /** Working out what is behind each wall takes too long above this. */
 const MOST_WALLS = 1500;
 /** Beginner mode has no buttons for the rest, so their keys would only confuse. */
-const EASY_KEYS: ActionId[] = ["move", "rotate", "scale", "copy", "place", "delete", "select", "part", "frame", "fit", "views", "inside", "look", "undo", "redo", "play", "fall"];
+const EASY_KEYS: ActionId[] = ["move", "rotate", "scale", "copy", "place", "delete", "select", "part", "frame", "fit", "views", "inside", "look", "undo", "redo", "play", "fall", "terrain"];
 /** What still works while props fall. */
 const LOOKING: ActionId[] = ["frame", "fit", "views", "inside", "look"];
 
@@ -96,6 +106,7 @@ export function App() {
     entity: { class: "info_player_start", values: [["angles", "0 0 0"]] },
     placing: PLACING,
     brush: readBrush(localStorage.getItem("brush")),
+    land: readLand(localStorage.getItem("land")),
     script: null,
   });
   const [mode, setMode] = useState<Mode>(() => (localStorage.getItem("mode") === "advanced" ? "advanced" : "beginner"));
@@ -221,6 +232,13 @@ export function App() {
           throw e;
         }
         setMessage((m) => (m?.bad ? null : m));
+        // Next you shape what you just made.
+        if (c.do === "addLand") {
+          setSettings((s) => ({ ...s, land: { ...s.land, part: "shape" } }));
+          // Selected it would be all orange, and the lines of the floor would run through the grass.
+          setSelection(NOTHING);
+          setFloor(false);
+        }
         // Done with what was selected. Going on would do it all again.
         if (c.do === "script" && !c.at.length) change({ tool: "select" });
       }),
@@ -295,6 +313,10 @@ export function App() {
   useEffect(() => change(easy ? { snap: true, snapTo: EASY_SNAP } : { snapTo }), [easy, snapTo, change]);
   useEffect(() => localStorage.setItem("mode", mode), [mode]);
   useEffect(() => localStorage.setItem("brush", JSON.stringify(settings.brush)), [settings.brush]);
+  useEffect(() => {
+    const { fresh, ...rest } = settings.land;
+    localStorage.setItem("land", JSON.stringify({ ...rest, fresh: { ...fresh, picture: null } }));
+  }, [settings.land]);
   useEffect(() => localStorage.setItem("mixes", JSON.stringify(mixes)), [mixes]);
   useEffect(() => localStorage.setItem("keys", JSON.stringify(keySettings)), [keySettings]);
   useEffect(() => {
@@ -458,6 +480,20 @@ export function App() {
 
   const play = useCallback(() => void startBuild(easy ? "quick" : quality, false), [startBuild, easy, quality]);
   const changeBrush = useCallback((some: Partial<Brush>) => setSettings((s) => ({ ...s, brush: { ...s.brush, ...some } })), []);
+  // The views keep this one, so it may never change.
+  const scrollLand = useCallback((some: Partial<LandSettings>) => setSettings((s) => ({ ...s, land: { ...s.land, ...some } })), []);
+  /** Only a map without anything needs a sky of its own. */
+  const bare = !map?.items.length;
+  const changeLand = useCallback(
+    (some: Partial<LandSettings>) =>
+      setSettings(({ land, ...s }) => ({ ...s, land: { ...land, ...(some.part === "new" && land.part !== "new" ? { fresh: { ...land.fresh, ready: bare } } : {}), ...some } })),
+    [bare],
+  );
+  /** The terrain you touched last, and how many points your path has. */
+  const [landKey, setLandKey] = useState<number | null>(null);
+  const [linePoints, setLinePoints] = useState(0);
+  const onTerrain = settings.tool === "terrain";
+  const group = useMemo(() => (map && onTerrain ? landWith(map, landKey) : null), [map, onTerrain, landKey]);
   const usePart = () => {
     setSelection(NOTHING);
     setFitted("");
@@ -557,6 +593,8 @@ export function App() {
         return startFall();
       case "brush":
         return change({ tool: "brush", faces: false });
+      case "terrain":
+        return pickTool("terrain");
       case "detail":
         return keys.length ? command({ do: "tie", keys, class: "func_detail" }) : undefined;
       case "untie":
@@ -602,7 +640,7 @@ export function App() {
       const button = on?.closest("button, [role=separator], input") && ["Space", "Enter", "Tab"].includes(code);
       if (!(button && settings.tool === "script") && map && !e.altKey && view.current?.key(e)) return e.preventDefault();
       if (code === "Escape" && !e.repeat) {
-        if (tool === "entity" || tool === "brush") change({ tool: "select" });
+        if (tool === "entity" || tool === "brush" || tool === "terrain") change({ tool: "select" });
         else if (selection.keys.length || selection.faces.length) setSelection(NOTHING);
         else change({ tool: "select" });
         return;
@@ -701,7 +739,10 @@ export function App() {
     // Until you pick a prop there is nothing to place.
     if (tool !== "room" && !["select", "move", "rotate", "scale"].includes(tool)) setSelection(NOTHING);
     if (tool === "entity" && !prop) return change({ tool, faces: false, entity: { class: "", values: [] } });
-    change({ tool, faces: false });
+    // Without land the only thing to do is to make some.
+    const { part } = settings.land;
+    const land = tool === "terrain" ? { land: { ...settings.land, part: !hasLand(map) ? ("new" as const) : part === "new" && settings.tool !== "terrain" ? ("shape" as const) : part, fresh: { ...settings.land.fresh, ready: settings.tool === tool ? settings.land.fresh.ready : bare } } } : {};
+    change({ tool, faces: false, ...land });
   };
   const switchMode = (next: Mode) => {
     if (next === mode) return;
@@ -780,6 +821,19 @@ export function App() {
   const code = coding && script && !easy;
   const scriptTip = script?.tool ? (pinned && script.tool.place !== "selection" ? "Change the settings, then put it in the map" : script.tool.tip) : "";
   const wide = code ? sizes.code : sizes.right;
+  const landPanel = map && tool === "terrain" && (
+    <LandPanel
+      map={map}
+      land={settings.land}
+      group={group}
+      line={linePoints}
+      version={assets}
+      onChange={changeLand}
+      onCommand={command}
+      onMake={() => view.current?.place()}
+      onDrop={() => view.current?.dropLand()}
+    />
+  );
   const scriptPanel = script && (
     <ScriptPanel
       script={script}
@@ -909,7 +963,7 @@ export function App() {
                   ))}
                 </select>
               )}
-              {map && <span className="tip" title={TIPS[tool]}>{tool === "entity" ? `${fileName(prop) || settings.entity.class}: ${TIPS.entity}` : TIPS[tool]}</span>}
+              {map && <span className="tip" title={TIPS[tool]}>{tool === "entity" ? `${fileName(prop) || settings.entity.class}: ${TIPS.entity}` : tool === "terrain" ? LAND_TIPS[settings.land.part] : TIPS[tool]}</span>}
               <span className="space" />
               <button aria-pressed={floor} onClick={() => setFloor(!floor)} title="Show the ground grid">
                 Ground
@@ -931,7 +985,7 @@ export function App() {
               selection={selection}
               settings={settings}
               toolSurfaces={toolSurfaces}
-              floor={floor}
+              floor={floor && !(tool === "terrain" && settings.land.part === "new")}
               inside={inside[mode]}
               look={share.photo && !look.lit ? { ...look, lit: true } : look}
               photo={share.photo}
@@ -948,10 +1002,13 @@ export function App() {
               onReport={setReport}
               onNext={onNext}
               onBrush={changeBrush}
+              onLand={scrollLand}
+              onLandKey={setLandKey}
+              onLine={setLinePoints}
             />
             {share.photo && <PhotoFrame share={share} />}
             {map && !share.photo && tool === "script" && scriptTip && <p className="say">{scriptTip}</p>}
-            {easy && map && !share.photo && tool !== "script" && <p className="say">{tool === "entity" && prop ? `Click where the ${fileName(prop).replace(/\.mdl$/, "").replaceAll("_", " ")} should go` : (easyTool(tool)?.tip ?? TIPS[tool])}</p>}
+            {easy && map && !share.photo && tool !== "script" && <p className="say">{tool === "entity" && prop ? `Click where the ${fileName(prop).replace(/\.mdl$/, "").replaceAll("_", " ")} should go` : tool === "terrain" ? LAND_TIPS[settings.land.part] : (easyTool(tool)?.tip ?? TIPS[tool])}</p>}
             {easy && !share.photo && (
               <div className="corner" onMouseDown={(e) => e.preventDefault()}>
                 {viewButtons}
@@ -1014,7 +1071,7 @@ export function App() {
                     className={t.gap ? "gap" : ""}
                     aria-label={t.name}
                     title={t.tool ? `${t.name}${t.key ? keyFor(t.key) : ""}` : `${t.name}: not built yet`}
-                    onClick={() => change({ tool: t.tool!, faces: t.tool === "select" && settings.faces })}
+                    onClick={() => (t.tool === "terrain" ? pickTool("terrain") : change({ tool: t.tool!, faces: t.tool === "select" && settings.faces }))}
                   >
                     <Icon name={t.icon} />
                   </button>
@@ -1123,12 +1180,12 @@ export function App() {
         <aside className="right">
           {helperPanel}
           {sharePanel}
-          {!helperPanel && !sharePanel && guide && <Guide steps={steps(map, about?.done ?? [], begun, played)} onShow={showMe} onHide={() => (localStorage.setItem("guide", "off"), setGuide(false))} />}
-          {map && !helperPanel && !sharePanel && scriptPanel}
+          {!helperPanel && !sharePanel && !landPanel && guide && <Guide steps={steps(map, about?.done ?? [], begun, played)} onShow={showMe} onHide={() => (localStorage.setItem("guide", "off"), setGuide(false))} />}
+          {map && !helperPanel && !sharePanel && (scriptPanel || landPanel)}
           {map && !helperPanel && !sharePanel && !scriptPanel && !fall && tool === "entity" && settings.entity.box && (
             <PlacingPanel prop={prop} placing={settings.placing} onChange={(some) => change({ placing: { ...settings.placing, ...some } })} />
           )}
-          {map && !helperPanel && !sharePanel && !scriptPanel && !(tool === "entity" && settings.entity.box) && <EasyPanel map={map} selection={selection} classes={classes} material={settings.material} onCommand={command} onTexture={() => pickTool("paint")} tool={tool} fitted={fitted} onPart={usePart} onFall={startFall} />}
+          {map && !helperPanel && !sharePanel && !scriptPanel && !landPanel && !(tool === "entity" && settings.entity.box) && <EasyPanel map={map} selection={selection} classes={classes} material={settings.material} onCommand={command} onTexture={() => pickTool("paint")} tool={tool} fitted={fitted} onPart={usePart} onFall={startFall} />}
         </aside>
       ) : (
         <>
@@ -1162,6 +1219,8 @@ export function App() {
               <Splitter name="outliner" axis="y" value={sizes.outliner} dir={1} reset={DEFAULT_SIZES.outliner} onChange={(v) => resize("outliner", v)} />
               {fall ? (
                 <DropPanel fall={fall} how={falling} onChange={(some) => setFalling({ ...falling, ...some })} />
+              ) : landPanel ? (
+                landPanel
               ) : map && tool === "brush" ? (
                 <BrushPanel brush={settings.brush} mixes={mixes} onChange={changeBrush} onMixes={setMixes} onAdd={() => document.querySelector<HTMLElement>(".shelf-search")?.focus()} />
               ) : map && tool === "entity" && settings.entity.box ? (
@@ -1193,6 +1252,30 @@ export function App() {
             <span><b>Enter</b> Keep</span>
             <span><b>Esc</b> Put back</span>
           </>
+        ) : tool === "terrain" && map ? (
+          settings.land.part === "new" ? (
+            <>
+              <span><b>Drag</b> Put the land somewhere else</span>
+              <span><b>Enter</b> Make it</span>
+              <span><b>Esc</b> Stop</span>
+            </>
+          ) : settings.land.part === "path" ? (
+            <>
+              <span><b>Click</b> Next point</span>
+              <span><b>Drag a point</b> Move it</span>
+              <span><b>Shift+Drag</b> Lift it</span>
+              <span><b>Enter</b> Done</span>
+              <span><b>Esc</b> {linePoints ? "Start over" : "Stop"}</span>
+            </>
+          ) : (
+            <>
+              <span><b>Drag</b> {settings.land.part === "paint" ? "Paint" : "Shape"}</span>
+              <span><b>Hold Shift</b> {settings.land.part === "paint" ? "The other texture" : "The opposite"}</span>
+              {settings.land.part === "shape" && <span><b>Hold Ctrl</b> Smooth</span>}
+              <span><b>Scroll</b> Brush size</span>
+              <span><b>Esc</b> Stop</span>
+            </>
+          )
         ) : tool === "brush" && map ? (
           <>
             <span><b>Drag</b> Paint props</span>

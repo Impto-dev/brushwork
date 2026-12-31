@@ -440,14 +440,26 @@ fn list_assets(models: bool, editor: State<Editor>) -> Response {
 }
 
 #[tauri::command(async)]
-fn load_picture(name: String, large: bool, editor: State<Editor>) -> Response {
+fn load_picture(name: String, large: bool, second: bool, editor: State<Editor>) -> Response {
     let content = editor
         .desk
         .content
         .read()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
-    Response::new(reply::picture(&content, &name, large))
+    Response::new(reply::picture(&content, &name, large, second))
+}
+
+/// Materials that blend two textures, for terrain.
+#[tauri::command(async)]
+fn terrain_materials(editor: State<Editor>) -> Vec<String> {
+    let content = editor
+        .desk
+        .content
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    content::look::for_terrain(&content)
 }
 
 /// The marked parts of a texture, such as each window of a wall.
@@ -763,6 +775,7 @@ fn main() {
             quit,
             list_assets,
             load_picture,
+            terrain_materials,
             texture_parts,
             save_texture_parts,
             entity_classes,

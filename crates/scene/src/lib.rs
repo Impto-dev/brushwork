@@ -3,7 +3,7 @@
 
 pub mod brush;
 pub mod math;
-mod terrain;
+pub mod terrain;
 
 use math::*;
 use serde::Serialize;
@@ -43,6 +43,8 @@ pub struct Item {
     pub low: Vec3,
     pub high: Vec3,
     pub sides: usize,
+    /// Sides of a brush that are terrain.
+    pub land: Vec<usize>,
     pub materials: Vec<usize>,
     pub values: Vec<(String, String)>,
     pub outputs: Vec<(String, String)>,
@@ -221,6 +223,9 @@ impl Builder<'_> {
                 });
             }
         }
+        let land = sides.iter().enumerate();
+        let land = land.filter(|(_, (b, _))| b.blocks("dispinfo").next().is_some());
+        let land = land.map(|(i, _)| i).collect();
         let broken = sides.len() < 4 || sides.iter().any(|(_, s)| s.corners.is_empty());
         if low[0] > high[0] {
             (low, high) = ([0.0; 3], [0.0; 3]);
@@ -243,6 +248,7 @@ impl Builder<'_> {
             low,
             high,
             sides: sides.len(),
+            land,
             materials,
             values: Vec::new(),
             outputs: Vec::new(),
@@ -295,6 +301,7 @@ impl Builder<'_> {
             low,
             high,
             sides: 0,
+            land: Vec::new(),
             materials: Vec::new(),
             values: e.pairs().collect(),
             outputs: e.blocks("connections").flat_map(|c| c.pairs()).collect(),
