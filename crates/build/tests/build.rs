@@ -376,6 +376,17 @@ fn models_that_stand_still_are_taken_by_the_game() {
 }
 
 #[test]
+fn only_too_many_joins_are_left_open() {
+    let limit = "FixTjuncs...\nToo many t-junctions to fix up! (3762 prims, max 32768 :: 65553 indices, max 65536)\n";
+    assert!(log::too_many_joins(limit));
+    assert!(log::too_many_joins(
+        "Edge with too many vertices due to t-junctions.  Max 256 verts along an edge!"
+    ));
+    assert!(!log::too_many_joins("FixTjuncs...\nPutBrushes...\n"));
+    assert_eq!(log::open_joins().level, Level::Warn);
+}
+
+#[test]
 fn forgotten_folders_do_not_spoil_a_finished_map() {
     let end = "\nOpen find handle: C:\\a\\*.*\nFound 1 unclosed file find handles at shutdown! Something is leaking! Check the debug log.\n\n";
     assert!(log::finished_anyway(&format!(

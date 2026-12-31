@@ -96,13 +96,23 @@ pub fn build(
 
     progress(Step::Shapes, 0);
     let embed = packed.to_string_lossy();
-    let with: &[&str] = &["-embed", &embed];
-    let ok = run(
-        "vbsp",
-        if out.packed > 0 { with } else { &[] },
-        &mut out,
-        Step::Shapes,
-    )?;
+    let mut args: Vec<&str> = Vec::new();
+    if out.packed > 0 {
+        args.extend(["-embed", &embed]);
+    }
+    let before = out.problems.clone();
+    let mut ok = run("vbsp", &args, &mut out, Step::Shapes)?;
+    // Closing the tiny gaps between faces can need more room than a map has. Then leave them open.
+    if !ok && log::too_many_joins(&out.log) {
+        out.problems = before;
+        out.log += "\nTrying again with -notjunc.\n\n";
+        progress(Step::Shapes, 0);
+        args.push("-notjunc");
+        ok = run("vbsp", &args, &mut out, Step::Shapes)?;
+        if ok {
+            out.problems.push(log::open_joins());
+        }
+    }
     out.leak = fs::read_to_string(file("lin"))
         .map(|t| log::line(&t))
         .unwrap_or_default();

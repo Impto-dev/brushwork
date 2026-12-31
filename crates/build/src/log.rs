@@ -155,6 +155,17 @@ pub fn finished_anyway(text: &str) -> bool {
             .is_some_and(|l| l.ends_with("seconds elapsed"))
 }
 
+/// Whether vbsp stopped because it could not close all the tiny gaps between faces.
+pub fn too_many_joins(text: &str) -> bool {
+    text.contains("Too many t-junctions to fix up")
+        || text.contains("Edge with too many vertices due to t-junctions")
+}
+
+pub fn open_joins() -> Problem {
+    let help = "The map has too many places where the corner of one face meets the edge of another, so the compiler left them as they are (-notjunc). You may see tiny flickering dots along some edges. Turning detailed brushes into props helps.";
+    Problem::new(Level::Warn, "Some edges may sparkle", help)
+}
+
 pub fn gave_up(tool: &str, text: &str) -> Problem {
     let last = text.lines().map(str::trim).rfind(|l| !l.is_empty());
     let what = match tool {
