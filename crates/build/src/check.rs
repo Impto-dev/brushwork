@@ -145,7 +145,60 @@ pub fn before(scene: &Scene, map: &Document, solid: &HashSet<String>, lit: bool)
             .at(group.iter().map(|g| g.1).collect()),
         );
     }
+    out.extend(lost_links(scene));
     out
+}
+
+/// Links to a name nothing in the map has, such as a typing mistake.
+fn lost_links(scene: &Scene) -> Option<Problem> {
+    let items = || scene.items.iter().filter(|i| i.kind == Kind::Entity);
+    // Copies of other maps bring names we don't know.
+    if items().any(|i| i.label.eq_ignore_ascii_case("func_instance")) {
+        return None;
+    }
+    // The game also takes a kind of thing for a name.
+    let names: HashSet<String> = items()
+        .flat_map(|i| [i.name.to_lowercase(), i.label.to_lowercase()])
+        .collect();
+    let mut keys = Vec::new();
+    let mut lost = Vec::new();
+    for i in items() {
+        for (_, text) in &i.outputs {
+            let to = text.split([',', '\x1b']).next().unwrap_or_default().trim();
+            let name = to.to_lowercase();
+            let known = match name.strip_suffix('*') {
+                Some(start) => names.iter().any(|n| n.starts_with(start)),
+                None => names.contains(&name),
+            };
+            if name.is_empty() || name.starts_with('!') || known {
+                continue;
+            }
+            if keys.last() != Some(&i.key) {
+                keys.push(i.key);
+            }
+            if !lost.contains(&to) {
+                lost.push(to);
+            }
+        }
+    }
+    if lost.is_empty() {
+        return None;
+    }
+    let list = lost.iter().take(5).copied().collect::<Vec<_>>().join(", ");
+    let more = lost.len().saturating_sub(5);
+    let list = if more > 0 {
+        format!("{list} and {more} more")
+    } else {
+        list
+    };
+    Some(
+        Problem::new(
+            Level::Warn,
+            format!("Nothing in the map is called {list}"),
+            "A button, door or something else wants to set it off, and then nothing happens. Check the name, or give the right thing that name.",
+        )
+        .at(keys),
+    )
 }
 
 pub fn count(n: usize, one: &str, more: &str) -> String {

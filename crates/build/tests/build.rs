@@ -155,6 +155,16 @@ fn the_games_compilers_work() {
     assert!(light(good.map.as_ref().unwrap()) > 1000);
     fs::remove_file(good.map.unwrap()).unwrap();
 
+    let auto = "entity\n{\n\"id\" \"600\"\n\"classname\" \"logic_auto\"\n\"origin\" \"0 0 0\"\nconnections\n{\n\"OnMapSpawn\" \"hall,TurnOff,,0.5,-1\"\n}\n}\n";
+    let lamp = LIGHT.replace("_light", "targetname\" \"hall\"\n\"_light");
+    let map = room(None, &(lamp + auto), WALL);
+    let linked = compile(&gmod, &c, "linked", &map, false);
+    assert!(linked.problems.is_empty());
+    let data = fs::read(linked.map.as_ref().unwrap()).unwrap();
+    let link = b"\"OnMapSpawn\" \"hall,TurnOff,,0.5,-1\"";
+    assert!(data.windows(link.len()).any(|w| w == link));
+    fs::remove_file(linked.map.unwrap()).unwrap();
+
     let best = compile_as(&gmod, &c, "best", &room(None, LIGHT, WALL), false, true);
     assert!(best.problems.is_empty() && light(best.map.as_ref().unwrap()) > 1000);
     fs::remove_file(best.map.unwrap()).unwrap();
@@ -239,6 +249,21 @@ fn problems_are_seen_before_compiling() {
     let none =
         Document::parse(text.replace("info_player_start", "info_target").as_bytes()).unwrap();
     assert_eq!(see(&none), ["There is no player start"]);
+
+    let button = |to: &str| {
+        let mut out = String::from(
+            "entity\n{\n\"id\" \"600\"\n\"classname\" \"logic_auto\"\nconnections\n{\n",
+        );
+        for to in to.split(' ') {
+            out += &format!("\"OnMapSpawn\" \"{to},TurnOn,,0,-1\"\n");
+        }
+        out += "}\n}\n";
+        let lamp = LIGHT.replace("_light", "targetname\" \"Hall_Lamp\"\n\"_light");
+        see(&room(None, &(lamp + &out), WALL))
+    };
+    assert!(button("hall_lamp hall_* light !self").is_empty());
+    let lost = button("hall_lmp hall_lamp hall_lmp yard_*");
+    assert_eq!(lost, ["Nothing in the map is called hall_lmp, yard_*"]);
 }
 
 #[test]

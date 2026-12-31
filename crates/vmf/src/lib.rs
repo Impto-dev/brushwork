@@ -149,6 +149,14 @@ impl Block {
         self.children.insert(at.map_or(0, |n| n + 1), pair);
     }
 
+    /// Adds a value at the end, even when there is one with that name. Links often have the same name.
+    pub fn add(&mut self, key: &str, value: &str) {
+        self.children.push(Node::Pair {
+            key: Token::new(self.indent(), key, true),
+            value: Token::new(" ".into(), value, true),
+        });
+    }
+
     pub fn remove(&mut self, key: &str) {
         self.children.retain(|n| match n {
             Node::Pair { key: k, .. } => !k.bytes().eq_ignore_ascii_case(key.as_bytes()),

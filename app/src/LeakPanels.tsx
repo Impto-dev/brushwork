@@ -3,10 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "./Icon";
 import type { MapData } from "./map";
 import { countText, justOpened, mapLeaks, pointOn, wordsFor, type Hole, type Leaks } from "./leaks";
-import type { Prefs } from "./prefs";
-import type { Shown } from "./room";
 import type { Vec3 } from "./map";
-import { useAway } from "./useAway";
 
 export interface Holes {
   leaks: Leaks | null;
@@ -247,52 +244,3 @@ export function FollowBar({ hole, onAt }: { hole: Hole; onAt: (p: Vec3, go: bool
     </div>
   );
 }
-
-/** What each person wants to see, in both modes. */
-export function SettingsMenu({ as, onAs, prefs, onPrefs, onClose }: { as: Shown; onAs: (as: Shown) => void; prefs: Prefs; onPrefs: (p: Prefs) => void; onClose: () => void }) {
-  const box = useRef<HTMLElement>(null);
-  useAway(box, ".settings", onClose);
-  const tick = (key: "look" | "tell" | "warn", text: string, off = false) => (
-    <label className="check">
-      <input type="checkbox" checked={prefs[key] && !off} disabled={off} onChange={(e) => onPrefs({ ...prefs, [key]: e.target.checked })} /> {text}
-    </label>
-  );
-  return (
-    <section className="look-menu settings-menu" aria-label="Settings" ref={box}>
-      <b>Settings</b>
-      <h3>Holes in the map</h3>
-      {tick("look", "Look for holes while I work")}
-      {tick("tell", "Tell me when a change opens the map", !prefs.look)}
-      <h3>Room left in the map</h3>
-      {tick("warn", "Warn me when it is nearly full")}
-      <div className="setting">
-        <span>Show it as</span>
-        <div className="group" role="group" aria-label="Show room left as">
-          <button aria-pressed={as === "percent"} onClick={() => onAs("percent")}>
-            Percent
-          </button>
-          <button aria-pressed={as === "number"} onClick={() => onAs("number")}>
-            Numbers
-          </button>
-        </div>
-      </div>
-      <h3>How much the panels show</h3>
-      <div className="setting">
-        <div className="group" role="group" aria-label="Panels">
-          {(
-            [
-              ["mode", "Fits the mode"],
-              ["short", "Short"],
-              ["full", "Everything"],
-            ] as const
-          ).map(([id, name]) => (
-            <button key={id} aria-pressed={prefs.panels === id} onClick={() => onPrefs({ ...prefs, panels: id })}>
-              {name}
-            </button>
-          ))}
-        </div>
-      </div>
-    </section>
-  );
-}
-

@@ -134,6 +134,21 @@ fn entities(all: &[Class], ask: &ask::Find) -> Result<Reply, String> {
             "placed with map.entity"
         };
         let _ = write!(out, "{}, {made}. {}", c.name, c.about);
+        for (what, list) in [
+            ("Notices (when in map.link)", &c.outputs),
+            ("Can be told to (does in map.link)", &c.inputs),
+        ] {
+            let names: Vec<String> = list
+                .iter()
+                .map(|s| match s.kind.as_str() {
+                    "" | "void" => s.name.clone(),
+                    kind => format!("{} ({kind})", s.name),
+                })
+                .collect();
+            if !names.is_empty() {
+                let _ = write!(out, "\n{what}: {}.", names.join(", "));
+            }
+        }
         for k in &c.keys {
             let _ = write!(out, "\n{} ({}): {}", k.name, k.kind, k.label);
             if !k.default.is_empty() {

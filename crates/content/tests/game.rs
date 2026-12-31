@@ -180,6 +180,19 @@ fn reads_the_installed_game() {
         movement.kind == "flags" && movement.choices.len() > 5,
         "{movement:?}"
     );
+    // What it can be told, and what it tells.
+    let named = |list: &[content::fgd::Signal], n: &str| list.iter().any(|s| s.name == n);
+    assert!(named(&door.inputs, "Open") && named(&door.outputs, "OnFullyOpen"));
+    assert!(named(&door.inputs, "Kill"), "from the class it is based on");
+    assert!(named(&find("func_button").outputs, "OnPressed"));
+    // It has a choice without a value, and everything after that counts too.
+    let auto = find("logic_auto");
+    assert!(named(&auto.outputs, "OnMapSpawn"));
+    let state = auto.keys.iter().find(|k| k.name == "globalstate").unwrap();
+    assert_eq!(state.choices[0], (String::new(), "--- None ---".into()));
+    assert!(state.choices.len() > 5);
+    assert!(named(&find("logic_relay").inputs, "Trigger"));
+    assert!(!door.keys.iter().any(|k| k.name == "open"));
     // Without this a lamp would shine just as strong at any distance.
     for lamp in ["light", "light_spot"] {
         let fade = find(lamp).keys.iter().find(|k| k.name == "_quadratic_attn");

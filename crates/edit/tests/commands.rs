@@ -834,3 +834,93 @@ fn many_things_are_made_and_moved_at_once() {
     assert_eq!(item(keys[1]).label, "prop_physics");
     assert_eq!(item(brush).low, [0.0, 0.0, 8.0]);
 }
+
+#[test]
+fn links_are_written_as_the_game_reads_them() {
+    let (map, block) = cube();
+    let (map, door) = run(
+        &map,
+        Command::Tie {
+            keys: vec![block],
+            class: "func_door".into(),
+        },
+    );
+    let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+    let link = |outputs: Vec<(String, String)>, name: Option<&str>| Command::Link {
+        list: vec![edit::Links {
+            key: door[0],
+            outputs: Some(outputs),
+            name: name.map(String::from),
+        }],
+    };
+    let two = vec![
+        pair("OnFullyOpen", "gate,Close,,5,-1"),
+        pair("OnFullyOpen", "lamp,TurnOn,,0,1"),
+    ];
+    let (map, _) = run(&map, link(two.clone(), Some("gate")));
+    // Read back from the file, not from memory.
+    let again = Document::parse(&map.to_bytes()).unwrap();
+    let e = again.blocks("entity").next().unwrap();
+    assert_eq!(e.get("targetname").as_deref(), Some("gate"));
+    let c: Vec<_> = e.blocks("connections").flat_map(|c| c.pairs()).collect();
+    assert_eq!(c, two);
+    assert_eq!(e.blocks("solid").count(), 1, "still a door");
+    let text = String::from_utf8(map.to_bytes()).unwrap();
+    assert!(
+        text.contains("\tconnections\r\n\t{\r\n\t\t\"OnFullyOpen\" \"gate,Close,,5,-1\"\r\n"),
+        "{text}"
+    );
+    // None left means no empty list either.
+    let (map, _) = run(&map, link(Vec::new(), None));
+    let e = map.find(door[0]).unwrap();
+    assert_eq!(e.blocks("connections").count(), 0);
+    assert_eq!(e.get("targetname").as_deref(), Some("gate"));
+    assert!(apply(&map, &link(vec![pair("OnOpen", "a\"b")], None)).is_err());
+    let brush = Command::Link {
+        list: vec![edit::Links {
+            key: block,
+            outputs: None,
+            name: Some("x".into()),
+        }],
+    };
+    assert!(apply(&map, &brush).is_err());
+}
+
+#[test]
+fn a_block_becomes_a_button_in_one_step() {
+    let (map, block) = cube();
+    let make = Command::Make {
+        keys: vec![block],
+        class: "trigger_multiple".into(),
+        values: vec![("wait".into(), "1".into())],
+        material: Some("tools/toolstrigger".into()),
+    };
+    let (map, made) = run(&map, make);
+    let e = map.find(made[0]).unwrap();
+    assert_eq!(e.get("wait").as_deref(), Some("1"));
+    let s = build(&map);
+    assert_eq!(s.items[0].label, "trigger_multiple");
+    assert!(s.materials.contains(&"tools/toolstrigger".to_string()));
+    // Something new, and the link to it.
+    let all = Command::All {
+        list: vec![
+            Command::AddEntity {
+                class: "ambient_generic".into(),
+                origin: [0.0; 3],
+                values: vec![("targetname".into(), "sound_1".into())],
+            },
+            Command::Link {
+                list: vec![edit::Links {
+                    key: made[0],
+                    outputs: Some(vec![("OnTrigger".into(), "sound_1,PlaySound,,0,-1".into())]),
+                    name: None,
+                }],
+            },
+        ],
+    };
+    assert_eq!(all.name(), "Change links");
+    let (map, _) = run(&map, all);
+    let s = build(&map);
+    assert_eq!(s.items.iter().filter(|i| i.name == "sound_1").count(), 1);
+    assert_eq!(s.items[0].outputs.len(), 1);
+}

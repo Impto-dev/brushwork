@@ -42,10 +42,13 @@ interface Props {
   onLand: (some: Partial<LandSettings>) => void;
   onLandKey: (key: number) => void;
   onLine: (points: number) => void;
+  onLink: (from: number, to: number, x: number, y: number) => void;
+  onWire: (id: string) => void;
+  onUse: (key: number) => void;
 }
 
 export function ViewportPanel(p: Props) {
-  const { layout, shown, selection, settings, toolSurfaces, floor, inside, look, photo, peek, view, onPointer, onSelect, onCommand, onLight, onLoad, onPin, onPlacing, onFitting, onReport, onNext, onBrush, onLand, onLandKey, onLine } = p;
+  const { layout, shown, selection, settings, toolSurfaces, floor, inside, look, photo, peek, view, onPointer, onSelect, onCommand, onLight, onLoad, onPin, onPlacing, onFitting, onReport, onNext, onBrush, onLand, onLandKey, onLine, onLink, onWire, onUse } = p;
   const canvas = useRef<HTMLCanvasElement>(null);
   const overlay = useRef<HTMLCanvasElement>(null);
   const [error, setError] = useState("");
@@ -53,7 +56,7 @@ export function ViewportPanel(p: Props) {
   useEffect(() => {
     try {
       const v = new Viewport(canvas.current!, overlay.current!);
-      Object.assign(v, { onPointer, onSelect, onCommand, onLight, onLoad, onPin, onPlacing, onFitting, onReport, onNext, onBrush, onLand, onLandKey, onLine });
+      Object.assign(v, { onPointer, onSelect, onCommand, onLight, onLoad, onPin, onPlacing, onFitting, onReport, onNext, onBrush, onLand, onLandKey, onLine, onLink, onWire, onUse });
       view.current = v;
       return () => {
         v.dispose();
@@ -62,7 +65,7 @@ export function ViewportPanel(p: Props) {
     } catch (e) {
       setError(String(e));
     }
-  }, [view, onPointer, onSelect, onCommand, onLight, onLoad, onPin, onPlacing, onFitting, onReport, onNext, onBrush, onLand, onLandKey, onLine]);
+  }, [view, onPointer, onSelect, onCommand, onLight, onLoad, onPin, onPlacing, onFitting, onReport, onNext, onBrush, onLand, onLandKey, onLine, onLink, onWire, onUse]);
 
   useEffect(() => view.current?.setLayout(layout), [view, layout]);
   useEffect(() => view.current?.showTools(toolSurfaces), [view, toolSurfaces]);

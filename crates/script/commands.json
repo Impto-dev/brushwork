@@ -152,6 +152,10 @@
         "Makes blocks into an entity. map.untie(things) turns them back."
       ],
       [
+        "map.link { from = button, when = \"OnPressed\", to = door, does = \"Open\" }",
+        "Lets one thing set off another. Can also have value, wait in seconds, and times = 1 for only once."
+      ],
+      [
         "map.move(things, vec(0, 0, 64))",
         "Moves them."
       ],

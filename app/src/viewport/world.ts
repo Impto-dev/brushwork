@@ -54,6 +54,8 @@ export class World {
   /** Props that are shown somewhere else than in the map, while they fall. */
   private posed = new Map<number, THREE.Matrix4>();
   private picked: { keys: number[]; faces: FaceId[] } = { keys: [], faces: [] };
+  /** Doors and other things that are not in their own place while you try the map, and how they were. */
+  private tried = new Map<number, { move: THREE.Matrix4; corners: Uint32Array; from: Float32Array; edges: Float32Array }>();
 
   constructor(
     readonly map: MapData,
@@ -278,6 +280,80 @@ export class World {
     if (other) this.fillLines(this.lines.geometry);
     if (!at) this.spotList = null;
     this.drawHighlight();
+  }
+
+  /**
+   * Shows doors, blocks and props somewhere else while you try the map. Everything not in the list goes back.
+   * Nothing for the place means it is gone.
+   */
+  tryOut(at: Map<number, THREE.Matrix4 | null>) {
+    const { items, vertices, edges, faces, indices } = this.map;
+    const want = new Map<number, THREE.Matrix4>();
+    const props = new Map<number, THREE.Matrix4>();
+    for (const [key, move] of at) {
+      const i = this.places.get(key);
+      if (i === undefined) continue;
+      want.set(i, move ?? HIDDEN);
+      if (items[i].model && items[i].origin) props.set(key, (move ?? HIDDEN).clone().multiply(placement(items[i])));
+    }
+    // The blocks a door is made of go along.
+    if (want.size) items.forEach((item, i) => item.parent !== null && want.has(item.parent) && want.set(i, want.get(item.parent)!));
+    const p = new THREE.Vector3();
+    const put = (i: number, back: boolean) => {
+      const t = this.tried.get(i)!;
+      const turn = new THREE.Matrix3().setFromMatrix4(t.move);
+      t.corners.forEach((v, n) => {
+        for (let k = 0; k < 6; k++) vertices[v * 9 + k] = t.from[n * 6 + k];
+        if (back) return;
+        p.fromArray(t.from, n * 6).applyMatrix4(t.move).toArray(vertices, v * 9);
+        if (t.move !== HIDDEN) p.fromArray(t.from, n * 6 + 3).applyMatrix3(turn).toArray(vertices, v * 9 + 3);
+      });
+      const start = items[i].edges[0] * 6;
+      for (let n = 0; n < t.edges.length; n += 3) (back ? p.fromArray(t.edges, n) : p.fromArray(t.edges, n).applyMatrix4(t.move)).toArray(edges, start + n);
+    };
+    let changed = false;
+    for (const i of [...this.tried.keys()]) {
+      if (want.has(i)) continue;
+      put(i, true);
+      this.tried.delete(i);
+      changed = true;
+    }
+    const fresh = [...want.keys()].filter((i) => !this.tried.has(i));
+    if (fresh.length) {
+      const corners = new Map(fresh.map((i) => [i, new Set<number>()]));
+      for (let f = 0; f < faces.length; f += 4) {
+        const own = corners.get(faces[f]);
+        if (own) for (let n = faces[f + 1]; n < faces[f + 1] + faces[f + 2]; n++) own.add(indices[n]);
+      }
+      for (const [i, own] of corners) {
+        const list = Uint32Array.from(own);
+        const from = new Float32Array(list.length * 6);
+        list.forEach((v, n) => from.set(vertices.subarray(v * 9, v * 9 + 6), n * 6));
+        this.tried.set(i, { move: HIDDEN, corners: list, from, edges: edges.slice(items[i].edges[0] * 6, (items[i].edges[0] + items[i].edges[1]) * 6) });
+      }
+    }
+    for (const [i, move] of want) {
+      const t = this.tried.get(i)!;
+      t.move = move;
+      put(i, false);
+      changed = true;
+    }
+    if (!changed) return;
+    (this.brushes.geometry.getAttribute("position") as THREE.InterleavedBufferAttribute).data.needsUpdate = true;
+    this.lines.geometry.getAttribute("position").needsUpdate = true;
+    this.blockList = null;
+    this.pose(props.size ? props : null);
+  }
+
+  /** The middle of a thing, where it is now. Nothing when it is not in the map. */
+  middle(key: number): THREE.Vector3 | null {
+    const i = this.places.get(key);
+    if (i === undefined) return null;
+    const { low, high, origin } = this.map.items[i];
+    // Doors that turn have a point they turn around, and that is not where you look for them.
+    const at = this.modelLines.has(i) && !this.posed.has(i) ? new THREE.Box3().setFromArray(this.modelLines.get(i)!).getCenter(new THREE.Vector3()) : low.every((n) => Number.isFinite(n)) ? new THREE.Vector3(...low).add(new THREE.Vector3(...high)).multiplyScalar(0.5) : origin ? new THREE.Vector3(...origin) : null;
+    const t = this.tried.get(i);
+    return at && t && t.move !== HIDDEN ? at.applyMatrix4(t.move) : at;
   }
 
   private placeOf(item: number): THREE.Matrix4 {

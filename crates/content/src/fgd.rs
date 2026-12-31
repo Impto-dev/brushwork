@@ -17,6 +17,15 @@ pub struct Key {
     pub choices: Vec<(String, String)>,
 }
 
+/// Something a class can be told to do, or something it tells others.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Signal {
+    pub name: String,
+    /// What goes along with it: `void` for nothing, or `float`, `string` and so on.
+    pub kind: String,
+    pub about: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Class {
     pub name: String,
@@ -24,6 +33,10 @@ pub struct Class {
     pub solid: bool,
     pub about: String,
     pub keys: Vec<Key>,
+    /// What it can be told to do.
+    pub inputs: Vec<Signal>,
+    /// What it tells others.
+    pub outputs: Vec<Signal>,
     #[serde(skip)]
     base: Vec<String>,
 }
@@ -43,9 +56,14 @@ pub fn load(gmod: &Path) -> Vec<Class> {
         .iter()
         .filter(|((shown, _), _)| *shown)
         .map(|(_, c)| {
-            let mut keys = Vec::new();
-            gather(&found, c, &mut keys, 0);
-            Class { keys, ..c.clone() }
+            let mut whole = Class {
+                name: c.name.clone(),
+                solid: c.solid,
+                about: c.about.clone(),
+                ..Default::default()
+            };
+            gather(&found, c, &mut whole, 0);
+            whole
         })
         .collect();
     out.sort_by(|a, b| a.name.cmp(&b.name));
@@ -57,19 +75,29 @@ pub fn load(gmod: &Path) -> Vec<Class> {
 type Found = HashMap<(bool, String), Class>;
 
 /// A class has its own settings and those of the classes it is based on. Its own win.
-fn gather(found: &Found, class: &Class, keys: &mut Vec<Key>, depth: usize) {
+fn gather(found: &Found, class: &Class, whole: &mut Class, depth: usize) {
     if depth > 32 {
         return;
     }
     for k in &class.keys {
-        if !keys.iter().any(|have| have.name == k.name) {
-            keys.push(k.clone());
+        if !whole.keys.iter().any(|have| have.name == k.name) {
+            whole.keys.push(k.clone());
+        }
+    }
+    for (from, to) in [
+        (&class.inputs, &mut whole.inputs),
+        (&class.outputs, &mut whole.outputs),
+    ] {
+        for s in from {
+            if !to.iter().any(|h| h.name.eq_ignore_ascii_case(&s.name)) {
+                to.push(s.clone());
+            }
         }
     }
     for base in &class.base {
         let named = |shown| found.get(&(shown, base.clone()));
         if let Some(base) = named(false).or_else(|| named(true)) {
-            gather(found, base, keys, depth + 1);
+            gather(found, base, whole, depth + 1);
         }
     }
 }
@@ -124,6 +152,29 @@ fn words(text: &str) -> Vec<Word> {
         }
     }
     out
+}
+
+/// Which list of a class something belongs in.
+enum List {
+    Keys,
+    Inputs,
+    Outputs,
+}
+
+impl Key {
+    /// Inputs and outputs have their text where a setting has its label.
+    fn signal(self) -> Signal {
+        let about = if self.label == self.name {
+            String::new()
+        } else {
+            self.label
+        };
+        Signal {
+            name: self.name,
+            kind: self.kind,
+            about,
+        }
+    }
 }
 
 struct Reader<'a> {
@@ -186,7 +237,11 @@ impl Reader<'_> {
         if self.skip('[') {
             while !self.skip(']') {
                 match self.key() {
-                    Some(k) if !k.name.is_empty() => c.keys.push(k),
+                    Some((k, list)) if !k.name.is_empty() => match list {
+                        List::Keys => c.keys.push(k),
+                        List::Inputs => c.inputs.push(k.signal()),
+                        List::Outputs => c.outputs.push(k.signal()),
+                    },
                     Some(_) => {}
                     None => self.at += 1,
                 }
@@ -199,19 +254,26 @@ impl Reader<'_> {
     }
 
     /// `speed(integer) : "Speed" : 100 : "How fast" = [ choices ]`.
-    /// Inputs and outputs look the same with a word in front, and come back without a name.
-    fn key(&mut self) -> Option<Key> {
+    /// Inputs and outputs look the same with a word in front.
+    fn key(&mut self) -> Option<(Key, List)> {
         let Word::Text(mut name) = self.words.get(self.at)?.clone() else {
             return None;
         };
         self.at += 1;
-        let signal = matches!(name.to_lowercase().as_str(), "input" | "output") && !self.is('(');
-        if signal {
-            self.next();
-            name.clear();
-        }
+        let list = match name.to_lowercase().as_str() {
+            "input" if !self.is('(') => List::Inputs,
+            "output" if !self.is('(') => List::Outputs,
+            _ => List::Keys,
+        };
+        name = match list {
+            List::Keys => name.to_lowercase(),
+            _ => match self.next()? {
+                Word::Text(t) => t,
+                _ => String::new(),
+            },
+        };
         let mut k = Key {
-            name: name.to_lowercase(),
+            name,
             ..Default::default()
         };
         if self.skip('(') {
@@ -233,6 +295,7 @@ impl Reader<'_> {
         if self.skip('=') && self.skip('[') {
             let mut on = 0u32;
             while !self.skip(']') {
+                let before = self.at;
                 let value = self.value();
                 let label = if self.skip(':') {
                     self.value()
@@ -242,10 +305,11 @@ impl Reader<'_> {
                 if self.skip(':') && self.value() == "1" {
                     on |= value.parse().unwrap_or(0);
                 }
-                if value.is_empty() {
+                if self.at == before {
                     self.next()?;
                     continue;
                 }
+                // `"" : "None"` is a choice too.
                 k.choices.push((value, label));
             }
             if k.kind == "flags" {
@@ -255,6 +319,6 @@ impl Reader<'_> {
         if k.label.is_empty() {
             k.label.clone_from(&k.name);
         }
-        Some(k)
+        Some((k, list))
     }
 }

@@ -16,6 +16,8 @@ interface Props {
   onCommand: (command: Command) => void;
   /** Starts the tool that shows the parts beside the mouse. */
   onPart?: () => void;
+  /** Goes to where you change what sets off what. */
+  onLinks?: () => void;
 }
 
 export function Properties(p: Props) {
@@ -29,7 +31,7 @@ export function Properties(p: Props) {
   return <ThingProperties {...p} items={items} />;
 }
 
-function ThingProperties({ map, items, classes, material, textureLock, onCommand }: Props & { items: Item[] }) {
+function ThingProperties({ map, items, classes, material, textureLock, onCommand, onLinks }: Props & { items: Item[] }) {
   const [first] = items;
   const keys = items.map((i) => i.key);
   const places = new Set(items.map((i) => map.items.indexOf(i)));
@@ -93,13 +95,18 @@ function ThingProperties({ map, items, classes, material, textureLock, onCommand
       ))}
       {items.length === 1 && first.outputs.length > 0 && (
         <>
-          <h3>Outputs</h3>
+          <h3>Sets off</h3>
           <dl>
             {first.outputs.map(([k, v], i) => (
               // Newer maps separate the parts with an invisible character.
               <Row key={i} name={k} value={v.split(/[,\x1b]/).filter(Boolean).join(", ")} />
             ))}
           </dl>
+          {onLinks && (
+            <div className="buttons">
+              <button onClick={onLinks}>Change these</button>
+            </div>
+          )}
         </>
       )}
     </div>
@@ -196,7 +203,7 @@ function Setting({ def, value, onChange }: { def: ClassKey; value: string | unde
 }
 
 /** A text box that only changes the map when you press Enter or leave it. */
-function Text({ value, hint, label, onDone }: { value: string; hint?: string; label: string; onDone: (value: string) => void }) {
+export function Text({ value, hint, label, onDone }: { value: string; hint?: string; label: string; onDone: (value: string) => void }) {
   const [text, setText] = useState(value);
   useEffect(() => setText(value), [value]);
   return (

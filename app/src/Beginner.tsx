@@ -40,6 +40,7 @@ export const EASY: { title?: string; tools: { tool: ToolName; mine?: boolean; ic
       { tool: "entity", mine: true, icon: "model", name: "My model", tip: "Something you made in Blender" },
       { tool: "light", icon: "light", name: "Light", tip: "Click the floor. The light hangs above it" },
       { tool: "player", icon: "player", name: "Player start", tip: "Click the floor where players should appear" },
+      { tool: "link", icon: "nodes", name: "Make it work", tip: "Click a button or a door, or drag from one thing to another" },
     ],
   },
 ];
@@ -48,6 +49,8 @@ export const easyTool = (tool: ToolName) => EASY.flatMap((g) => g.tools).find((t
 interface RailProps {
   tool: ToolName;
   disabled: boolean;
+  /** The one for making things work is there, unless you switched all of it off. */
+  links: boolean;
   /** The one the guide is pointing at. */
   pulse: string;
   /** The prop tool has one of your own models. */
@@ -59,14 +62,14 @@ interface RailProps {
   onScript: (s: Script) => void;
 }
 
-export function Rail({ tool, disabled, pulse, mine, onPick, scripts, script, onScript }: RailProps) {
+export function Rail({ tool, disabled, links, pulse, mine, onPick, scripts, script, onScript }: RailProps) {
   return (
     <section className="panel" aria-label="Tools">
       <div className="lab" onMouseDown={(e) => e.preventDefault()}>
         {EASY.map((g) => (
           <div key={g.title ?? ""} role="group" aria-label={g.title ?? "Change"}>
             {g.title && <h3>{g.title}</h3>}
-            {g.tools.map((t) => (
+            {g.tools.filter((t) => links || t.tool !== "link").map((t) => (
               <button key={t.name} disabled={disabled} aria-pressed={!disabled && t.tool === tool && (tool !== "entity" || !!t.mine === mine)} className={pulse === t.tool && !t.mine ? "pulse" : ""} title={t.tip} onClick={() => onPick(t.tool, !!t.mine)}>
                 <Icon name={t.icon} size={18} /> {t.name}
               </button>
@@ -133,6 +136,8 @@ interface EasyProps {
   onPart: () => void;
   /** Lets the selected props fall. */
   onFall: () => void;
+  /** Lets it set off something else, or be set off. */
+  onWork?: () => void;
 }
 
 const NO_FACES: FaceId[] = [];
@@ -144,7 +149,7 @@ const NAMES: [RegExp, string, IconName][] = [
 ];
 
 export function EasyPanel(p: EasyProps) {
-  const { map, selection, onCommand, onTexture, tool, fitted, material, onPart, onFall } = p;
+  const { map, selection, onCommand, onTexture, tool, fitted, material, onPart, onFall, onWork } = p;
   const [all, setAll] = useState(false);
   const { keys } = selection;
   const chosen = new Set(keys);
@@ -202,6 +207,11 @@ export function EasyPanel(p: EasyProps) {
           {items.some((i) => i.label.startsWith("prop_") && i.model) && (
             <button className="primary" onClick={onFall} title="Lets it fall until it lies still, like in the game">
               Drop
+            </button>
+          )}
+          {onWork && items.length === 1 && (
+            <button onClick={onWork} title="Let it open a door, turn on a lamp, and more">
+              <Icon name="nodes" /> Make it work
             </button>
           )}
           <button onClick={() => onCommand({ do: "duplicate", keys, by: [64, 0, 0] })}>Copy</button>

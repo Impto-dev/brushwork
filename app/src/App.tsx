@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { BuildCard, readQuality, useBuild, type Problem, type Quality } from "./Build";
 import { Ask, type Question } from "./Ask";
 import { EasyPanel, easyTool, Guide, Rail } from "./Beginner";
@@ -16,15 +16,21 @@ import { Icon, type IconName } from "./Icon";
 import { active, find, label, readKeys, type ActionId } from "./keymap";
 import { KeysPanel } from "./KeysPanel";
 import { LookButtons, LookMenu } from "./LookMenu";
-import { fileName, listAssets, loadModel, type About, type EntityClass, type GameStatus, type MapData } from "./map";
+import { fileName, listAssets, loadModel, type About, type EntityClass, type GameStatus, type Item, type MapData } from "./map";
 import { askModel, cardOf, counted, followFile, followModels, inParts, isModelFile, modelBack, needsBlender, openInBlender, ownModels, pathOf, placeModel, type Card, type Own } from "./models";
 import { FromFilePanel, ImportWindow, MyModelPanel, useBring } from "./OwnPanels";
 import { forgetPictures, picture } from "./pictures";
 import { DONE, makeRoom, readShown, warningIn, type Fix } from "./room";
 import { FullPanel, RoomChip, RoomPanel, useRoom } from "./RoomPanels";
-import { FollowBar, HoleChip, HolePanel, HolesPanel, OpenedNote, SettingsMenu, useHoles } from "./LeakPanels";
+import { FollowBar, HoleChip, HolePanel, HolesPanel, OpenedNote, useHoles } from "./LeakPanels";
 import { commandFor, type Hole } from "./leaks";
-import { isShort, readPrefs, type Prefs } from "./prefs";
+import { rename } from "./links";
+import { LinkMenu, LinksPanel, SayPanel } from "./LogicPanels";
+import { NodeBoard } from "./NodeBoard";
+import { Preferences } from "./Preferences";
+import { canLink, firstMode, isShort, readPrefs, type Mode } from "./prefs";
+import { TryBar, TryPanel } from "./TryPanels";
+import { useLogic } from "./useLogic";
 import { nextProp, readBrush, readMixes } from "./mixes";
 import { Outliner } from "./Outliner";
 import { clampSize, DEFAULT_SIZES, readSizes, type PanelSizes } from "./panels";
@@ -38,7 +44,7 @@ import { CodePanel, ScriptPanel } from "./ScriptPanels";
 import { listScripts, newScript, readScript, saveScript, valuesFor, type Report, type Script, type Setting, type Values } from "./scripts";
 import { PhotoFrame, ShareGuide, SharePanel, UpdateWindow, useShare } from "./SharePanels";
 import { Needs, useNeeds } from "./Games";
-import { Shelf } from "./Shelf";
+import { Shelf, type Tab } from "./Shelf";
 import type { ViewLayout } from "./viewport/layout";
 import { hasLand, landWith, readLand, type LandPart, type LandSettings } from "./viewport/land";
 import { LOOK, type Look } from "./viewport/light";
@@ -63,7 +69,8 @@ const TOOLS: { icon: IconName; name: string; tool?: ToolName; key?: ActionId; ga
   { icon: "cut", name: "Cut", tool: "cut", key: "cut", gap: true },
   { icon: "terrain", name: "Terrain", tool: "terrain", key: "terrain" },
   { icon: "entity", name: "Entity", tool: "entity", key: "entity" },
-  { icon: "scatter", name: "Prop brush", tool: "brush", key: "brush", gap: true },
+  { icon: "scatter", name: "Prop brush", tool: "brush", key: "brush" },
+  { icon: "nodes", name: "Make it work", tool: "link", key: "link", gap: true },
 ];
 
 const TIPS: Partial<Record<ToolName, string>> = {
@@ -75,6 +82,7 @@ const TIPS: Partial<Record<ToolName, string>> = {
   extrude: "Drag a face. Hold Shift for a new block.",
   cut: "Drag a line across a block to cut it in two.",
   entity: "Click where it should go.",
+  link: "Click something to see its links, or drag from one thing to another.",
   brush: "Drag to paint with props. Shift rubs them out, scroll changes the size.",
   terrain: "Shape, paint and lay paths over land.",
   part: "Point at a side, scroll to the part you want, then click. Hold Shift to mirror it.",
@@ -92,11 +100,9 @@ const NEW_BLOCK = "dev/dev_measuregeneric01b";
 /** Working out what is behind each wall takes too long above this. */
 const MOST_WALLS = 1500;
 /** Beginner mode has no buttons for the rest, so their keys would only confuse. */
-const EASY_KEYS: ActionId[] = ["move", "rotate", "scale", "copy", "place", "delete", "select", "part", "frame", "fit", "views", "inside", "look", "undo", "redo", "play", "fall", "terrain", "import"];
+const EASY_KEYS: ActionId[] = ["move", "rotate", "scale", "copy", "place", "delete", "select", "part", "frame", "fit", "views", "inside", "look", "undo", "redo", "play", "fall", "terrain", "import", "link", "links", "try"];
 /** What still works while props fall. */
 const LOOKING: ActionId[] = ["frame", "fit", "views", "inside", "look"];
-
-export type Mode = "beginner" | "advanced";
 
 export function App() {
   const [layout, setLayout] = useState<ViewLayout>(() => (localStorage.getItem("view") === "four" ? "four" : "one"));
@@ -120,7 +126,9 @@ export function App() {
     land: readLand(localStorage.getItem("land")),
     script: null,
   });
-  const [mode, setMode] = useState<Mode>(() => (localStorage.getItem("mode") === "advanced" ? "advanced" : "beginner"));
+  const [prefs, setPrefs] = useState(() => readPrefs(localStorage.getItem("prefs")));
+  useEffect(() => localStorage.setItem("prefs", JSON.stringify(prefs)), [prefs]);
+  const [mode, setMode] = useState<Mode>(() => firstMode(prefs, localStorage.getItem("mode")));
   const easy = mode === "beginner";
   const [inside, setInside] = useState<Record<Mode, boolean>>(() => ({
     beginner: localStorage.getItem("inside beginner") !== "no",
@@ -161,6 +169,13 @@ export function App() {
   const keymap = active(keySettings);
   const [showKeys, setShowKeys] = useState(false);
   const [guide, setGuide] = useState(true);
+  /** Whether a new map starts with it. */
+  const [wantsGuide, setWantsGuide] = useState(() => localStorage.getItem("guide") !== "off");
+  const showGuide = (on: boolean) => {
+    localStorage.setItem("guide", on ? "on" : "off");
+    setWantsGuide(on);
+    setGuide(on);
+  };
   const [pulse, setPulse] = useState("");
   const [played, setPlayed] = useState(false);
   /** How many brushes the map had when it was opened. */
@@ -259,6 +274,26 @@ export function App() {
       }),
     [run, show, change],
   );
+
+  // What sets off what
+
+  const parts = prefs[mode];
+  const logic = useLogic({ shown, classes, selection, parts, tool: settings.tool, view, onCommand: command, onSelection: setSelection, onMessage: useCallback((text: string) => setMessage({ text, bad: false }), []) });
+  const stopTrying = logic.stop;
+  const askLink = logic.onLink;
+  const onLink = useCallback(
+    (from: number, to: number, x: number, y: number) => {
+      const r = document.querySelector(".viewport")!.getBoundingClientRect();
+      askLink(from, to, r.left + x, r.top + y);
+    },
+    [askLink],
+  );
+  useEffect(() => stopTrying(), [settings.tool, mode, share.photo, stopTrying]);
+  /** Links go by name, so a new name has to go into them too. */
+  const edit = (c: Command) => {
+    const item = c.do === "setValues" && c.keys.length === 1 && c.values.length === 1 && c.values[0][0].toLowerCase() === "targetname" ? logic.wiring?.items.get(c.keys[0]) : null;
+    command(item && c.do === "setValues" ? rename(logic.wiring!, item, c.values[0][1].trim()) : c);
+  };
 
   // Your own models
 
@@ -566,8 +601,6 @@ export function App() {
 
   // How full the map is
 
-  const [prefs, setPrefs] = useState(() => readPrefs(localStorage.getItem("prefs")));
-  const changePrefs = (p: Prefs) => (localStorage.setItem("prefs", JSON.stringify(p)), setPrefs(p));
   const short = isShort(prefs, easy);
   const mapRoom = useRoom(shown, building);
   const full = mapRoom && prefs.warn && warningIn(mapRoom.now);
@@ -869,6 +902,7 @@ export function App() {
       case "pull":
         return view.current?.act("pull") ? undefined : change({ tool: "extrude" });
       case "delete":
+        if (logic.link) return logic.drop([logic.link]);
         return keys.length ? command({ do: "delete", keys }) : undefined;
       case "select":
       case "block":
@@ -891,6 +925,12 @@ export function App() {
         return change({ tool: "brush", faces: false });
       case "terrain":
         return pickTool("terrain");
+      case "link":
+        return canLink(parts) ? pickTool("link") : undefined;
+      case "links":
+        return logic.showLines(!logic.shownLines);
+      case "try":
+        return parts.test && !fall ? logic.start() : undefined;
       case "import":
         return easy && !(tool === "entity" && mine) ? useMine() : importFile();
       case "detail":
@@ -932,13 +972,19 @@ export function App() {
       if (action === "play") return used(e.repeat || !map ? undefined : play());
       if (letters) return;
       if (on?.matches("input[type=range]") && ["Home", "End"].includes(code)) return;
+      if (logic.play) {
+        if (code === "Escape" || action === "try") return used(logic.quit());
+        if (code === "Space" && !on?.closest("button")) return used(logic.setPaused(!logic.paused));
+        if (!action || action === "views" || !LOOKING.includes(action)) return;
+      }
       if (share.photo && code === "Escape") return used(share.setPhoto(false));
       if ((fall || share.photo) && (!action || !LOOKING.includes(action))) return;
       // Enter on a button presses it.
       const button = on?.closest("button, [role=separator], input") && ["Space", "Enter", "Tab"].includes(code);
       if (!(button && settings.tool === "script") && map && !e.altKey && view.current?.key(e)) return e.preventDefault();
       if (code === "Escape" && !e.repeat) {
-        if (tool === "entity" || tool === "brush" || tool === "terrain") change({ tool: "select" });
+        if (logic.back()) return;
+        if (tool === "entity" || tool === "brush" || tool === "terrain" || tool === "link") change({ tool: "select" });
         else if (selection.keys.length || selection.faces.length) setSelection(NOTHING);
         else change({ tool: "select" });
         return;
@@ -1051,7 +1097,8 @@ export function App() {
       return change({ tool, faces: false, entity: { class: "", values: [] } });
     }
     // Until you pick a prop there is nothing to place.
-    if (tool !== "room" && !["select", "move", "rotate", "scale"].includes(tool)) setSelection(NOTHING);
+    if (tool !== "room" && !["select", "move", "rotate", "scale", "link"].includes(tool)) setSelection(NOTHING);
+    logic.close();
     if (tool === "entity" && !prop) return change({ tool, faces: false, entity: { class: "", values: [] } });
     // Without land the only thing to do is to make some.
     const { part } = settings.land;
@@ -1070,7 +1117,8 @@ export function App() {
     // Both modes show the same map. Only a tool the other one does not have is put away.
     const known = settings.tool === "script" ? next === "advanced" || !script?.own : next === "beginner" ? !!easyTool(settings.tool) : TOOLS.some((t) => t.tool === settings.tool);
     setCoding(false);
-    change({ faces: false, tool: known && settings.tool !== "entity" ? settings.tool : "select" });
+    logic.close();
+    change({ faces: false, tool: known && (settings.tool !== "link" || canLink(prefs[next])) && settings.tool !== "entity" ? settings.tool : "select" });
     if (selection.faces.length) setSelection(NOTHING);
   };
   const showMe = (step: Step) => {
@@ -1092,7 +1140,25 @@ export function App() {
   const { tool } = settings;
   const walls = useMemo(() => map?.items.filter((i) => i.kind === "brush" && i.parent === null).length ?? 0, [map]);
   const keyFor = (id: ActionId) => (label(keymap, id) ? ` (${label(keymap, id)})` : "");
-  const shelf = picking ? (picking.kind === "model" ? ("Props" as const) : ("Materials" as const)) : tool === "brush" ? ("Props" as const) : !easy ? "all" : !map ? null : tool === "paint" || tool === "part" ? ("Materials" as const) : tool === "entity" && !mine ? ("Props" as const) : null;
+  const shelf = picking ? (picking.kind === "model" ? ("Props" as const) : ("Materials" as const)) : tool === "brush" ? ("Props" as const) : !easy ? "all" : !map ? null : tool === "link" && parts.board ? ("Logic" as const) : tool === "paint" || tool === "part" ? ("Materials" as const) : tool === "entity" && !mine ? ("Props" as const) : null;
+  const [tab, setTab] = useState<Tab>("Materials");
+  const low = tab === "Logic" ? ("board" as const) : ("shelf" as const);
+  const nodeBoard = (head: ReactNode) => logic.wiring && (
+    <NodeBoard
+      head={head}
+      logic={logic}
+      wiring={logic.wiring}
+      classes={classes}
+      selection={selection}
+      name={about?.path ?? ""}
+      onFrame={frame}
+      onAdd={(name, values) => {
+        const at = view.current?.ahead();
+        const item = { label: name } as Item;
+        if (at) command({ do: "addEntity", class: name, origin: [Math.round(at.x), Math.round(at.y), Math.round(at.z) + 32], values: [["targetname", logic.wiring!.freeName(item)], ...values] });
+      }}
+    />
+  );
   const viewButtons = (
     <div className="group" role="group" aria-label="View layout">
       <button aria-pressed={layout === "one"} onClick={() => setLayout("one")} title={`One 3D view${keyFor("views")}`}>
@@ -1184,6 +1250,18 @@ export function App() {
       onSettings={() => importFile(pickedCard.file)}
     />
   );
+  const linksPanel = map && (tool === "link" || logic.link) && (parts.say ? <SayPanel logic={logic} onTry={parts.test ? logic.start : undefined} onPickTool={() => tool !== "link" && change({ tool: "link", faces: false })} /> : <LinksPanel logic={logic} onTry={parts.test ? logic.start : undefined} />);
+  // These would cover what happens.
+  const trying = !!logic.play;
+  useEffect(() => {
+    if (!trying && tool !== "link") return;
+    setShowHelper(false);
+    setShowFix(false);
+    setShowRoom(false);
+    setShowHoles(false);
+  }, [trying, tool]);
+  const tryPanel = logic.play && <TryPanel logic={logic} play={logic.play} onPlay={game?.gmod && !building.step ? play : undefined} />;
+  const toLinks = canLink(parts) ? () => pickTool("link") : undefined;
   const bringUsed = ownUsed.get(own.cards.find((c) => c.file === bring.file)?.name ?? "") ?? 0;
   return (
     <div className={`app ${mode}`} style={{ gridTemplateColumns: easy ? "172px minmax(0, 1fr) 300px" : `minmax(0, 1fr) 4px ${wide}px` }}>
@@ -1226,7 +1304,7 @@ export function App() {
             <Icon name="keys" size={14} /> Keys
           </button>
         )}
-        <button className="settings" aria-pressed={showSettings} aria-label="Settings" title="Settings" onClick={() => (setShowKeys(false), setShowLooks(false), setShowSettings(!showSettings))}>
+        <button className="settings" aria-pressed={showSettings} aria-label="Preferences" title="Preferences" onClick={() => (setShowKeys(false), setShowLooks(false), setShowSettings(!showSettings))}>
           <Icon name="cog" />
         </button>
         <div className="group" role="group" aria-label="Mode">
@@ -1241,6 +1319,11 @@ export function App() {
           <Icon name="share" size={14} /> Share
         </button>
         <div className="group">
+          {parts.test && (logic.play || !!logic.wiring?.links.length) && (
+            <button aria-pressed={!!logic.play} disabled={!!fall || share.photo} onClick={() => (logic.play ? logic.quit() : logic.start())} title={`See what sets off what, without the game${keyFor("try")}`}>
+              Try it
+            </button>
+          )}
           <button className={`primary ${pulse === "play" ? "pulse" : ""}`} disabled={!map || !game?.gmod || !!building.step || !!share.doing} onClick={play} title={`Build the map and open it in Garry's Mod${keyFor("play")}`}>
             <Icon name="play" size={12} /> Play in GMod
           </button>
@@ -1253,7 +1336,7 @@ export function App() {
         </div>
       </header>
 
-      {easy && <Rail tool={tool} disabled={!map} pulse={pulse} mine={mine} onPick={pickTool} scripts={scripts.filter((s) => !s.own && s.tool)} script={settings.script?.id ?? ""} onScript={useScript} />}
+      {easy && <Rail tool={tool} disabled={!map} links={canLink(parts)} pulse={pulse} mine={mine} onPick={pickTool} scripts={scripts.filter((s) => !s.own && s.tool)} script={settings.script?.id ?? ""} onScript={useScript} />}
       <main className="left">
         <section className="panel view" aria-label="Map view">
           {/* A mouse click must not leave focus on a button, or Space would press it again. */}
@@ -1332,8 +1415,11 @@ export function App() {
               peek={showLooks}
               view={view}
               onPointer={setPointer}
-              onSelect={setSelection}
+              onSelect={logic.onSelect}
               onCommand={command}
+              onLink={onLink}
+              onWire={logic.onWire}
+              onUse={logic.onUse}
               onLight={onLight}
               onLoad={setMissing}
               onPin={onPin}
@@ -1348,14 +1434,14 @@ export function App() {
             />
             {share.photo && <PhotoFrame share={share} />}
             {map && !share.photo && tool === "script" && scriptTip && <p className="say">{scriptTip}</p>}
-            {easy && map && !share.photo && tool !== "script" && <p className="say">{tool === "entity" && prop ? `Click where the ${fileName(prop).replace(/\.mdl$/, "").replaceAll("_", " ")} should go` : tool === "terrain" ? LAND_TIPS[settings.land.part] : tool === "entity" && mine ? "Drop your model here, or choose it on the right" : (easyTool(tool)?.tip ?? TIPS[tool])}</p>}
+            {easy && map && !share.photo && !logic.play && tool !== "script" && <p className="say">{logic.aiming ? "Click what should happen" : tool === "entity" && prop ? `Click where the ${fileName(prop).replace(/\.mdl$/, "").replaceAll("_", " ")} should go` : tool === "terrain" ? LAND_TIPS[settings.land.part] : tool === "entity" && mine ? "Drop your model here, or choose it on the right" : (easyTool(tool)?.tip ?? TIPS[tool])}</p>}
             {easy && !share.photo && (
               <div className="corner" onMouseDown={(e) => e.preventDefault()}>
                 {viewButtons}
                 {lookButtons}
                 {insideButton}
                 {fitButton}
-                {!guide && <button onClick={() => (localStorage.setItem("guide", "on"), setGuide(true))}><Icon name="help" /> Guide</button>}
+                {!guide && <button onClick={() => showGuide(true)}><Icon name="help" /> Guide</button>}
               </div>
             )}
             {showLooks && !easy && map && (
@@ -1409,11 +1495,23 @@ export function App() {
                 }}
               />
             )}
-            {showSettings && <SettingsMenu prefs={prefs} onPrefs={changePrefs} as={roomAs} onAs={(as) => (localStorage.setItem("room as", as), setRoomAs(as))} onClose={closeSettings} />}
-            {showKeys && !easy && <KeysPanel settings={keySettings} onChange={setKeySettings} onClose={() => setShowKeys(false)} />}
+            {logic.play && <TryBar logic={logic} play={logic.play} />}
+            {showSettings && (
+              <Preferences
+                prefs={prefs}
+                guide={wantsGuide}
+                as={roomAs}
+                onPrefs={setPrefs}
+                onGuide={showGuide}
+                onAs={(as) => (localStorage.setItem("room as", as), setRoomAs(as))}
+                onKeys={() => (setShowSettings(false), setShowKeys(true))}
+                onClose={closeSettings}
+              />
+            )}
+            {showKeys && <KeysPanel settings={keySettings} onChange={setKeySettings} onClose={() => setShowKeys(false)} />}
             {!easy && !share.photo && (
               <div className="tools" role="toolbar" aria-label="Tools" aria-orientation="vertical" onMouseDown={(e) => e.preventDefault()}>
-                {TOOLS.map((t) => (
+                {TOOLS.filter((t) => t.tool !== "link" || canLink(parts)).map((t) => (
                   <button
                     key={t.name}
                     disabled={!t.tool || !map}
@@ -1421,7 +1519,7 @@ export function App() {
                     className={t.gap ? "gap" : ""}
                     aria-label={t.name}
                     title={t.tool ? `${t.name}${t.key ? keyFor(t.key) : ""}` : `${t.name}: not built yet`}
-                    onClick={() => (t.tool === "terrain" ? pickTool("terrain") : change({ tool: t.tool!, faces: t.tool === "select" && settings.faces }))}
+                    onClick={() => (t.tool === "terrain" || t.tool === "link" ? pickTool(t.tool) : change({ tool: t.tool!, faces: t.tool === "select" && settings.faces }))}
                   >
                     <Icon name={t.icon} />
                   </button>
@@ -1508,8 +1606,8 @@ export function App() {
         </section>
         {shelf && (
           <>
-            <Splitter name="asset shelf" axis="y" value={sizes.shelf} dir={-1} reset={DEFAULT_SIZES.shelf} onChange={(v) => resize("shelf", v)} />
-            <section className="panel" style={{ height: sizes.shelf, flex: "none" }} aria-label="Assets">
+            <Splitter name="asset shelf" axis="y" value={sizes[low]} dir={-1} reset={DEFAULT_SIZES[low]} onChange={(v) => resize(low, v)} />
+            <section className="panel" style={{ height: sizes[low], flex: "0 1 auto" }} aria-label="Assets">
               <Shelf
                 version={assets}
                 only={shelf === "all" ? undefined : shelf}
@@ -1521,6 +1619,9 @@ export function App() {
                 picking={picking?.name ?? ""}
                 onStopPicking={() => setPicking(null)}
                 classes={classes}
+                logic={parts.board && map ? nodeBoard : undefined}
+                onTab={setTab}
+                linking={tool === "link" && parts.board}
                 used={used}
                 usedProps={usedProps}
                 easy={easy}
@@ -1541,7 +1642,8 @@ export function App() {
         <aside className="right">
           {helperPanel}
           {sharePanel}
-          {!helperPanel && !sharePanel && !landPanel && !(tool === "entity" && mine) && !fromFile && guide && <Guide steps={steps(map, about?.done ?? [], begun, played)} onShow={showMe} onHide={() => (localStorage.setItem("guide", "off"), setGuide(false))} />}
+          {!helperPanel && !sharePanel && (tryPanel || linksPanel)}
+          {!helperPanel && !tryPanel && !linksPanel && !sharePanel && !landPanel && !(tool === "entity" && mine) && !fromFile && guide && <Guide steps={steps(map, about?.done ?? [], begun, played)} onShow={showMe} onHide={() => showGuide(false)} />}
           {map && !helperPanel && !sharePanel && (scriptPanel || landPanel)}
           {map && !helperPanel && !sharePanel && !fall && tool === "entity" && mine && (
             <MyModelPanel
@@ -1559,7 +1661,7 @@ export function App() {
           {map && !helperPanel && !sharePanel && !scriptPanel && !fall && tool === "entity" && !mine && settings.entity.box && (
             <PlacingPanel prop={prop} placing={settings.placing} onChange={(some) => change({ placing: { ...settings.placing, ...some } })} />
           )}
-          {map && !helperPanel && !sharePanel && !scriptPanel && !landPanel && !(tool === "entity" && (mine || settings.entity.box)) && <EasyPanel map={map} selection={selection} classes={classes} material={settings.material} onCommand={command} onTexture={() => pickTool("paint")} tool={tool} fitted={fitted} onPart={usePart} onFall={startFall} />}
+          {map && !helperPanel && !sharePanel && !tryPanel && !linksPanel && !scriptPanel && !landPanel && !(tool === "entity" && (mine || settings.entity.box)) && <EasyPanel map={map} selection={selection} classes={classes} material={settings.material} onCommand={edit} onTexture={() => pickTool("paint")} tool={tool} fitted={fitted} onPart={usePart} onFall={startFall} onWork={toLinks} />}
         </aside>
       ) : (
         <>
@@ -1569,6 +1671,8 @@ export function App() {
             <aside className="right">{helperPanel}</aside>
           ) : sharePanel ? (
             <aside className="right">{sharePanel}</aside>
+          ) : tryPanel ? (
+            <aside className="right">{tryPanel}</aside>
           ) : code ? (
             <aside className="right">
               <CodePanel
@@ -1599,6 +1703,8 @@ export function App() {
                 <BrushPanel brush={settings.brush} mixes={mixes} onChange={changeBrush} onMixes={setMixes} onAdd={() => document.querySelector<HTMLElement>(".shelf-search")?.focus()} />
               ) : map && tool === "entity" && settings.entity.box ? (
                 <PlacingPanel prop={prop} placing={settings.placing} onChange={(some) => change({ placing: { ...settings.placing, ...some } })} />
+              ) : linksPanel ? (
+                linksPanel
               ) : scriptPanel ?? (
                 <>
                 {fromFile}
@@ -1607,7 +1713,7 @@ export function App() {
                     <Icon name="box" /> Properties
                   </div>
                   {map ? (
-                    <Properties map={map} selection={selection} classes={classes} material={settings.material} textureLock={settings.textureLock} onCommand={command} onPart={usePart} />
+                    <Properties map={map} selection={selection} classes={classes} material={settings.material} textureLock={settings.textureLock} onCommand={edit} onPart={usePart} onLinks={toLinks} />
                   ) : (
                     <p className="empty">Nothing selected.</p>
                   )}
@@ -1628,6 +1734,19 @@ export function App() {
             <span><b>Drag the slider</b> Stop halfway</span>
             <span><b>Enter</b> Keep</span>
             <span><b>Esc</b> Put back</span>
+          </>
+        ) : logic.play ? (
+          <>
+            <span><b>Click</b> Press it or walk in</span>
+            <span><b>Space</b> Pause</span>
+            <span><b>Esc</b> Stop</span>
+          </>
+        ) : tool === "link" && map ? (
+          <>
+            <span><b>Click</b> Pick a thing or a line</span>
+            <span><b>Drag</b> From one thing to another</span>
+            {logic.link && <span><b>{label(keymap, "delete")}</b> Remove the link</span>}
+            <span><b>Esc</b> Stop</span>
           </>
         ) : tool === "terrain" && map ? (
           settings.land.part === "new" ? (
@@ -1698,6 +1817,7 @@ export function App() {
       </footer>
       {!easy && bring.file && <ImportWindow bring={bring} used={bringUsed} onAsk={() => importFile()} />}
       {opening && <OpenWindow key={opening.file ?? "link"} opening={opening} onFile={() => open()} onOpened={opened} onClose={() => setOpening(null)} />}
+      {map && logic.asking && <LinkMenu logic={logic} />}
       {question && <Ask question={question} onClose={() => setQuestion(null)} />}
     </div>
   );

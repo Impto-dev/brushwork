@@ -1077,6 +1077,95 @@ pub fn install(lua: &Lua, run: Option<Shared>) -> Result<()> {
             .run(Command::SetValues { keys, values })?;
         Ok(())
     });
+    give!("link", |lua, t: Value| {
+        const KNOWN: [&str; 7] = ["from", "when", "to", "does", "value", "wait", "times"];
+        let g = Given::read(t, "map.link", &KNOWN)?;
+        let need = |name: &str| match g.text(name)? {
+            Some(t) if !t.trim().is_empty() => Ok(t.trim().to_owned()),
+            _ => fail(format!("map.link needs {name}, such as {}.", example(name))),
+        };
+        let from = keys(&g.table.get("from")?)?;
+        let (when, does) = (need("when")?, need("does")?);
+        let value = g.text("value")?.unwrap_or_default();
+        let wait = g.number("wait", Some(0.0))?;
+        let times = g.number("times", Some(-1.0))?;
+        if wait < 0.0 || (times < 1.0 && times != -1.0) || times.fract() != 0.0 {
+            return fail("map.link: wait is 0 or more seconds, and times is 1 or more. Leave times out for every time.");
+        }
+        let run = shared(lua)?;
+        let mut run = run.borrow_mut();
+        let mut list = Vec::new();
+        // A link goes by name, so what has none gets one.
+        let to = match g.table.get::<Value>("to")? {
+            Value::String(name) => vec![name.to_str()?.trim().to_owned()],
+            v => {
+                let map = run.map()?;
+                let named = |b: &Block| b.get("targetname").filter(|n| !n.trim().is_empty());
+                let mut taken: HashSet<String> = map
+                    .blocks("entity")
+                    .filter_map(named)
+                    .map(|n| n.to_lowercase())
+                    .collect();
+                let mut to = Vec::new();
+                for key in keys(&v)? {
+                    let Some(b) = map.find(key) else {
+                        return fail(GONE);
+                    };
+                    let name = named(b).unwrap_or_else(|| {
+                        let class = b.get("classname").unwrap_or_default();
+                        let class = class.to_lowercase();
+                        // A func_door_rotating is a door.
+                        let class = class.strip_suffix("_rotating").unwrap_or(&class);
+                        let base = class.rsplit('_').next().unwrap_or("thing").to_owned();
+                        let free = (1..).map(|n| format!("{base}_{n}"));
+                        let name = free
+                            .into_iter()
+                            .find(|n| !taken.contains(n))
+                            .unwrap_or(base);
+                        list.push(edit::Links {
+                            key,
+                            outputs: None,
+                            name: Some(name.clone()),
+                        });
+                        name
+                    });
+                    taken.insert(name.to_lowercase());
+                    if !to.contains(&name) {
+                        to.push(name);
+                    }
+                }
+                to
+            }
+        };
+        if to.iter().any(String::is_empty) || to.is_empty() {
+            return fail("map.link needs to: what it sets off, or its name.");
+        }
+        if [&when, &does, &value]
+            .into_iter()
+            .chain(&to)
+            .any(|t| t.contains([',', '"', '\x1b', '\n']))
+        {
+            return fail("map.link: a name or value can't have commas or quotes in it.");
+        }
+        for key in from {
+            let Some(b) = run.map()?.find(key) else {
+                return fail(GONE);
+            };
+            let mut outputs: Vec<(String, String)> =
+                b.blocks("connections").flat_map(|c| c.pairs()).collect();
+            outputs.extend(
+                to.iter()
+                    .map(|to| (when.clone(), format!("{to},{does},{value},{wait},{times}"))),
+            );
+            list.push(edit::Links {
+                key,
+                outputs: Some(outputs),
+                name: None,
+            });
+        }
+        run.run(Command::Link { list })?;
+        Ok(())
+    });
     give!("tie", |lua, (class, what): (String, Option<Value>)| tie(
         lua, class, what
     ));
@@ -1179,6 +1268,13 @@ fn transform(lua: &Lua, keys: Vec<u32>, matrix: [f64; 12]) -> Result<MultiValue>
         })?;
     }
     Ok(MultiValue::new())
+}
+
+fn example(name: &str) -> &'static str {
+    match name {
+        "when" => "\"OnPressed\"",
+        _ => "\"Open\"",
+    }
 }
 
 /// Makes blocks into one entity. Without a list it takes every loose block made so far.

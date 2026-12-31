@@ -1,6 +1,23 @@
-// What each person wants to see. Kept on this computer.
+// What you like to see and how the editor starts. Kept on this computer.
+export type Mode = "beginner" | "advanced";
+
+/** The ways to let things in a map set each other off. Each mode shows the ones you want. */
+export interface Parts {
+  /** Sentences, such as "When this button is pressed: the door opens". */
+  say: boolean;
+  /** Boxes with lines between them. */
+  board: boolean;
+  /** Lines in the map itself. */
+  lines: boolean;
+  /** Trying it without the game. */
+  test: boolean;
+}
 
 export interface Prefs {
+  beginner: Parts;
+  advanced: Parts;
+  /** Which mode opens. */
+  start: "last" | Mode;
   /** Look for holes after every change. */
   look: boolean;
   /** Say so when a change opens the map. */
@@ -11,18 +28,40 @@ export interface Prefs {
   panels: "mode" | "short" | "full";
 }
 
-export const PREFS: Prefs = { look: true, tell: true, warn: true, panels: "mode" };
+export const PREFS: Prefs = {
+  beginner: { say: true, board: false, lines: true, test: true },
+  advanced: { say: false, board: true, lines: true, test: true },
+  start: "last",
+  look: true,
+  tell: true,
+  warn: true,
+  panels: "mode",
+};
 
-export function readPrefs(text: string | null): Prefs {
+/** Reads what was saved. Anything missing or broken is as it comes. */
+export function readPrefs(saved: string | null): Prefs {
+  let data: Partial<Record<keyof Prefs, unknown>> = {};
   try {
-    const kept = JSON.parse(text ?? "{}") as Partial<Prefs> | null;
-    const flag = (k: "look" | "tell" | "warn") => (typeof kept?.[k] === "boolean" ? kept[k] : PREFS[k]);
-    const panels = kept?.panels;
-    return { look: flag("look"), tell: flag("tell"), warn: flag("warn"), panels: panels === "short" || panels === "full" ? panels : "mode" };
+    data = (JSON.parse(saved ?? "") as typeof data) ?? {};
   } catch {
-    return PREFS;
+    // Not saved yet, or damaged.
   }
+  const parts = (mode: Mode): Parts => {
+    const own = (typeof data[mode] === "object" ? data[mode] : null) as Partial<Record<keyof Parts, unknown>> | null;
+    const out = { ...PREFS[mode] };
+    for (const key of Object.keys(out) as (keyof Parts)[]) if (typeof own?.[key] === "boolean") out[key] = own[key];
+    return out;
+  };
+  const start = data.start === "beginner" || data.start === "advanced" ? data.start : "last";
+  const flag = (key: "look" | "tell" | "warn") => (typeof data[key] === "boolean" ? data[key] : PREFS[key]);
+  const panels = data.panels === "short" || data.panels === "full" ? data.panels : "mode";
+  return { beginner: parts("beginner"), advanced: parts("advanced"), start, look: flag("look"), tell: flag("tell"), warn: flag("warn"), panels };
 }
+
+export const firstMode = (prefs: Prefs, last: string | null): Mode => (prefs.start !== "last" ? prefs.start : last === "advanced" ? "advanced" : "beginner");
+
+/** Whether there is any way left to link things. */
+export const canLink = (p: Parts) => p.say || p.board || p.lines;
 
 /** Whether the short panels are shown. */
 export const isShort = (p: Prefs, easy: boolean) => (p.panels === "mode" ? easy : p.panels === "short");

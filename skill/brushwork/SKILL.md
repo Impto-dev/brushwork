@@ -111,6 +111,8 @@ A map must be closed like a box: no gap may lead from inside to the empty space 
 
 - At least one `info_player_start` on the floor, facing into the room (`turn`), with 16 free around it. For servers, 8 or more `info_player_deathmatch` or `info_player_start`.
 - Door: a block that fills the doorway, made into `func_door_rotating` or `func_door`. See the examples.
+- One thing sets off another with `map.link`: a button opens a door, a lever turns on a lamp. It names what has no name yet. Look up both kinds with `find_assets` first: the exact name lists what each can notice (`when`) and do (`does`). `check_map` says when a link goes to a name that isn't there.
+- Things only a link should open need the right boxes: a door with `spawnflags = "0"` doesn't open by hand. Add a sound or a lamp so players see that something happened.
 - Look up other kinds with `find_assets`, kind `entity`, then the exact name for all settings.
 - For a build map such as gm_flatgrass, leave large open floors.
 

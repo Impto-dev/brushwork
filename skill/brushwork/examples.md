@@ -31,6 +31,24 @@ local e = map.tie("func_door_rotating", { door })
 map.set(e, { origin = "384 129 70", distance = "90", speed = "120", wait = "3", spawnflags = "256" })
 ```
 
+A door in that doorway that only opens with the button beside it, and a lamp that comes on:
+
+```lua
+local block = map.block { from = vec(380, 129, 17), to = vec(388, 191, 123), texture = "wood/wooddoor002a" }
+map.fit(block)
+local door = map.tie("func_door_rotating", { block })
+-- Without 256 players can't open it by hand.
+map.set(door, { origin = "384 129 70", distance = "90", speed = "120", wait = "3", spawnflags = "0" })
+local lamp = map.entity { class = "light", at = vec(384, 160, 150), values = { _light = "255 220 160 200", spawnflags = "1" } }
+local b = map.block { from = vec(364, 200, 56), to = vec(368, 212, 68), texture = "metal/metalwall001a" }
+local button = map.tie("func_button", { b })
+-- 1024: players press it with E. 1: it doesn't move when pressed.
+map.set(button, { spawnflags = "1025", wait = "3" })
+map.link { from = button, when = "OnPressed", to = door, does = "Open" }
+map.link { from = button, when = "OnPressed", to = lamp, does = "TurnOn" }
+map.link { from = door, when = "OnFullyClosed", to = lamp, does = "TurnOff" }
+```
+
 Trim along a wall, a pillar, and stairs of 8 high steps:
 
 ```lua

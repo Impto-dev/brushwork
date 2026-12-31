@@ -192,6 +192,17 @@ export interface EntityClass {
   solid: boolean;
   about: string;
   keys: ClassKey[];
+  /** What it can be told to do. */
+  inputs: Signal[];
+  /** What it tells others. */
+  outputs: Signal[];
+}
+
+export interface Signal {
+  name: string;
+  /** What goes along with it: `void` for nothing, or `float`, `string` and so on. */
+  kind: string;
+  about: string;
 }
 
 export interface Picture {

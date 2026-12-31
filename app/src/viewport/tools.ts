@@ -12,6 +12,7 @@ import { bend, between, HOW_NAMES, howOf, LAND, LAND_SIZES, MOST_DABS, type Land
 import type { Pane } from "./layout";
 import { BRUSH, MOST_PAINTED, PLACING, SIZES, roomFor, spread, stand, type Box, type Brush, type PropPlacing, type Spread } from "./props";
 import { lineUp, meeting, SNAP, type SnapTo, type Spot } from "./snap";
+import { bow } from "./wires";
 import type { Hit, World } from "./world";
 import { distanceToLine } from "./world";
 
@@ -25,6 +26,8 @@ export type ToolName =
   | "brush"
   // Makes, shapes and paints land.
   | "terrain"
+  // Lets one thing set off another.
+  | "link"
   // One of the scripts. Which one is in the settings.
   | "script";
 
@@ -118,13 +121,19 @@ export interface Views {
   /** Moves the view so this fills it. */
   fill(box: THREE.Box3): void;
   onFitting(fitting: Fitting | null): void;
+  /** You dragged from one thing to another. The numbers are where on screen you let go. */
+  onLink(from: number, to: number, x: number, y: number): void;
 }
 
-type Color = "x" | "y" | "z" | "main" | "face" | "leak" | "snap" | "before";
+type Color = "x" | "y" | "z" | "main" | "face" | "leak" | "snap" | "before" | Wired;
+/** Lines between things: one that works, one you picked, one with a problem and one that just went off. */
+type Wired = "plain" | "picked" | "bad" | "went" | "to";
 export type Mark =
   | { kind: "line"; points: THREE.Vector3[]; color: Color; closed?: boolean; fill?: boolean; wide?: boolean; dash?: boolean }
   | { kind: "dot"; point: THREE.Vector3; color: Color; square?: boolean }
   | { kind: "text"; text: string; at: At; problem?: string }
+  /** Words beside something in the map. */
+  | { kind: "label"; text: string; point: THREE.Vector3; color: Color }
   | { kind: "frame"; from: At; to: At };
 
 /** What a click does right now. */
@@ -293,7 +302,7 @@ export class Tools {
   /** Clicks pick things, as they do without a tool. */
   private get picks() {
     const { tool, script } = this.settings;
-    return ["select", "move", "rotate", "scale"].includes(tool) || (tool === "script" && script?.place === "selection");
+    return ["select", "move", "rotate", "scale", "link"].includes(tool) || (tool === "script" && script?.place === "selection");
   }
 
   select(selection: Selection) {
@@ -542,6 +551,7 @@ export class Tools {
   /** Dragging without a handle: move things in a flat view, or draw a frame to select. */
   private startDrag(at: At, shift: boolean): Action | null {
     const axes = this.views.axes(at.pane);
+    if (this.settings.tool === "link") return this.drawLink(at);
     if (!this.picks || !this.views.world || (!axes && this.settings.tool !== "move")) return null;
     const item = this.itemAt(at);
     const { world } = this.views;
@@ -561,6 +571,29 @@ export class Tools {
     }, () => {
       const keys = shift ? [...new Set([...this.selection.keys, ...found])] : found;
       this.views.onSelect({ keys, faces: [] });
+      return null;
+    });
+  }
+
+  /** From one thing to another. What it does is picked after that. */
+  private drawLink(start: At): Action | null {
+    const { world } = this.views;
+    const item = this.itemAt(start);
+    if (item === null || !world) return null;
+    const from = world.owner(item);
+    let to: number | null = null;
+    return this.make("Link", (now, a) => {
+      const on = this.itemAt(now);
+      to = on === null || world.owner(on) === from ? null : world.owner(on);
+      const first = world.middle(from)!;
+      const ray = this.views.ray(now);
+      const end = (to !== null && world.middle(to)) || ray.at(this.views.axes(now.pane) ? 0 : first.distanceTo(ray.origin), new THREE.Vector3());
+      a.label = to === null ? "Let go on what it should set off" : "Let go here";
+      a.marks.push({ kind: "line", points: bow(first, end), color: "picked", dash: true, wide: true }, { kind: "dot", point: first, color: "picked" });
+      if (to !== null) a.marks.push({ kind: "dot", point: end, color: "picked" });
+      return null;
+    }, (at) => {
+      if (to !== null) this.views.onLink(from, to, at.x, at.y);
       return null;
     });
   }

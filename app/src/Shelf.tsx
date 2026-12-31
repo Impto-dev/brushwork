@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ALL, colorOf, count, inPart, PickSource, Tree, type Part } from "./Games";
 import { Icon, iconOr } from "./Icon";
 import { brokenAssets, listAssets, type EntityClass, type Listed } from "./map";
@@ -6,7 +6,7 @@ import type { Script } from "./scripts";
 import { forgetMissing, picture, type PictureKind } from "./pictures";
 
 const TILE = [104, 98] as const;
-export type Tab = "Materials" | "Props" | "Entities" | "Scripts";
+export type Tab = "Materials" | "Props" | "Entities" | "Scripts" | "Logic";
 
 /** Materials that are not made for walls. They only show up when you search. */
 const ODD = /^(models|vgui|engine|effects|particle|particles|sprites|hud|console|debug|editor|decals|overlays|shadertest|voice|hlmv|pp|gui|icon16|flags16|backpack|logo|overviews|skybox)\//;
@@ -38,6 +38,11 @@ interface Props {
   /** What is being picked for a script, if anything. */
   picking: string;
   onStopPicking: () => void;
+  /** The node board, when you want one. */
+  logic?: (head: ReactNode) => ReactNode;
+  onTab: (tab: Tab) => void;
+  /** You are linking things, so the board comes up. */
+  linking: boolean;
 }
 
 const NOTHING: Listed = { names: [], from: new Map(), sources: [] };
@@ -45,7 +50,13 @@ const NONE: ReadonlySet<string> = new Set();
 
 export function Shelf(p: Props) {
   const [open, setTab] = useState<Tab>("Materials");
-  const tab = p.only ?? open;
+  const tab = p.only ?? (open === "Logic" && !p.logic ? "Materials" : open);
+  const { linking } = p;
+  useEffect(() => {
+    if (linking) setTab("Logic");
+  }, [linking]);
+  const { onTab } = p;
+  useEffect(() => onTab(tab), [onTab, tab]);
   const [search, setSearch] = useState("");
   const [materials, setMaterials] = useState(NOTHING);
   const [models, setModels] = useState(NOTHING);
@@ -87,6 +98,7 @@ export function Shelf(p: Props) {
   const shown = useMemo(() => {
     const words = search.toLowerCase().split(/\s+/).filter(Boolean);
     const fits = (n: string) => words.every((w) => n.includes(w));
+    if (tab === "Logic") return [];
     if (tab === "Entities") return p.classes.filter((c) => fits(c.name)).map((c) => c.name);
     if (tab === "Scripts") return p.scripts.filter((s) => fits((s.tool?.name ?? s.id).toLowerCase())).map((s) => s.id);
     if (part.source === "used") return mapHas.filter(fits);
@@ -110,18 +122,24 @@ export function Shelf(p: Props) {
   };
   const from = `${part.source} ${part.folder}`;
 
-  return (
+  const head = (
     <>
-      <div className="bar">
-        <Icon name="palette" />
+        <Icon name={tab === "Logic" ? "nodes" : "palette"} />
         <strong>{p.picking ? `Pick for ${p.picking}` : p.only === "Materials" ? "Textures" : (p.only ?? "Assets")}</strong>
         <div className="tabs" role="group" aria-label="Kind of asset" hidden={!!p.only}>
-          {(["Materials", "Props", "Entities", "Scripts"] as const).map((t) => (
+          {(["Materials", "Props", "Entities", "Scripts", ...(p.logic ? (["Logic"] as const) : [])] as const).map((t) => (
             <button key={t} aria-pressed={t === tab} onClick={() => setTab(t)}>
               {t}
             </button>
           ))}
         </div>
+    </>
+  );
+  if (tab === "Logic") return p.logic!(head);
+  return (
+    <>
+      <div className="bar">
+        {head}
         {p.easy && kind && <PickSource {...picks} />}
         {p.picking && <button onClick={p.onStopPicking}>Stop picking</button>}
         <span className="muted">{shown.length.toLocaleString()}</span>

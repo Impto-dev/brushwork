@@ -5,6 +5,7 @@ import { previewMap, type Command } from "../commands";
 import type { Fitting } from "../PartsPanel";
 import { sheetNow } from "../parts";
 import { poseAt, type Fall } from "../fall";
+import type { Pose } from "../play";
 import type { Report } from "../scripts";
 import { loadLight, type MapData, type Vec3 } from "../map";
 import { Assets } from "./assets";
@@ -13,7 +14,8 @@ import type { LandSettings } from "./land";
 import { LOOK, type Look } from "./light";
 import { Tools, type Act, type At, type Mark, type Placing, type Selection, type ToolSettings, type Views } from "./tools";
 import type { Brush } from "./props";
-import { World, type Hit } from "./world";
+import { bow, counting, MOST_LABELS, type Wire } from "./wires";
+import { distanceToLine, World, type Hit } from "./world";
 
 /** Source maps end 16384 units from the centre. */
 const WORLD = 16384;
@@ -23,7 +25,7 @@ const MINOR = 0x333333;
 const MAJOR = 0x454545;
 /** What shows where the sky is, in a picture for the Workshop. */
 const SKY = 0x8badcd;
-const MARKS = { x: "#ec4b5e", y: "#86c232", z: "#4a8ff0", main: "#ffd23f", face: "#ff9a3c", leak: "#ff3b30", snap: "#62d98b", before: "#ffffff" };
+const MARKS = { x: "#ec4b5e", y: "#86c232", z: "#4a8ff0", main: "#ffd23f", face: "#ff9a3c", leak: "#ff3b30", snap: "#62d98b", before: "#ffffff", plain: "#f0a040", picked: "#ffffff", bad: "#e98a7c", went: "#7fd08f", to: "#6fa8f0" };
 const AXES = [0x9c3b4a, 0x5f8a2b, 0x35659f];
 
 /** Right, forward and up for each key while looking around. */
@@ -44,6 +46,24 @@ interface FlatView {
   unitsPerPx: number;
 }
 
+/** How the map is at one moment while you try it out. */
+export interface Trying {
+  poses: Pose[];
+  signs: { key: number; text: string; good: boolean }[];
+  usable: number[];
+}
+
+/** Moves it, or turns it around a point. */
+function matrixOf({ by, turn }: Pose): THREE.Matrix4 {
+  const m = new THREE.Matrix4().makeTranslation(...by);
+  if (!turn) return m;
+  const about = new THREE.Vector3(...turn.about);
+  return m
+    .multiply(new THREE.Matrix4().makeTranslation(about))
+    .multiply(new THREE.Matrix4().makeRotationAxis(new THREE.Vector3(...turn.axis), THREE.MathUtils.degToRad(turn.angle)))
+    .multiply(new THREE.Matrix4().makeTranslation(about.negate()));
+}
+
 export class Viewport implements Views {
   onPointer: (text: string) => void = () => {};
   onSelect: (selection: Selection) => void = () => {};
@@ -57,6 +77,10 @@ export class Viewport implements Views {
   onLand: (some: Partial<LandSettings>) => void = () => {};
   onLandKey: (key: number) => void = () => {};
   onLine: (points: number) => void = () => {};
+  onLink: (from: number, to: number, x: number, y: number) => void = () => {};
+  onWire: (id: string) => void = () => {};
+  /** You clicked something players can use, while trying the map. */
+  onUse: (key: number) => void = () => {};
   /** What a script would do, or why it cannot. */
   onReport: (report: Report | string | null) => void = () => {};
   /** How many lamps there are, when that is known, and whether better light is on its way. */
@@ -92,6 +116,16 @@ export class Viewport implements Views {
   /** Where things were before they came to rest, for a moment. */
   private trail: { key: number; box: THREE.Vector3[] }[] = [];
   private trailTimer = 0;
+  /** What sets off what, as lines between things. */
+  private wires: Wire[] = [];
+  /** You are trying the map out. Nothing can be changed meanwhile. */
+  private trying: Trying | null = null;
+  private linking = false;
+  /** Middle and width of the words drawn so far. */
+  private taken: number[][] = [];
+  private wiresFixed = false;
+  /** Where the things are that you can use. */
+  private usable = new Map<number, THREE.Box3>();
   /** Only the map itself is shown. */
   private photo = false;
   private toolSurfaces = false;
@@ -178,6 +212,7 @@ export class Viewport implements Views {
   /** Shows a map. `fresh` means another map than before, so the views start over. */
   setMap(map: MapData | null, fresh: boolean) {
     this.dropPreview();
+    this.tryOut(null);
     this.falling = null;
     if (this.world) {
       this.scene.remove(this.world.solid);
@@ -227,6 +262,7 @@ export class Viewport implements Views {
   }
 
   setTools(settings: ToolSettings) {
+    this.linking = settings.tool === "link";
     this.tools.set(settings);
     this.canvas.style.cursor = ["select", "move", "rotate", "scale", "extrude"].includes(settings.tool) || (settings.tool === "script" && settings.script?.place === "selection") ? "default" : "crosshair";
   }
@@ -371,7 +407,7 @@ export class Viewport implements Views {
 
   /** Nothing can be picked or changed now. */
   private get still() {
-    return !!this.falling || this.photo;
+    return !!this.falling || this.photo || !!this.trying;
   }
 
   /** Puts everything that fell back. */
@@ -380,6 +416,96 @@ export class Viewport implements Views {
     this.falling = null;
     this.world?.pose(null);
     this.redraw();
+  }
+
+  // What sets off what
+
+  /** `fixed` means a click goes through them, to what is behind. */
+  showWires(wires: Wire[], fixed = false) {
+    this.wires = wires;
+    this.wiresFixed = fixed;
+    this.redraw();
+  }
+
+  /** Shows the map as it would be after some time in the game, or as it is. */
+  tryOut(now: Trying | null) {
+    const { world } = this;
+    if (!now && !this.trying) return;
+    if (now && !this.trying) {
+      this.tools.cancel();
+      this.tools.leave();
+      this.usable = new Map(now.usable.map((key) => [key, world?.bounds([key]) ?? new THREE.Box3()]));
+    }
+    this.trying = now;
+    world?.tryOut(new Map(now?.poses.map((p) => [p.key, p.gone ? null : matrixOf(p)]) ?? []));
+    if (!now) this.canvas.style.cursor = "default";
+    this.redraw();
+  }
+
+  /** The thing here that players can use. */
+  private usableAt(at: At): number | null {
+    const { world } = this;
+    if (!world || at.pane.id !== "3d") return null;
+    const ray = this.ray(at);
+    const hit = world.pick(ray);
+    if (hit) {
+      const key = world.owner(hit.item);
+      if (this.usable.has(key)) return key;
+    }
+    // Zones can't be seen, so it is their box that counts.
+    let near = hit ? hit.point.distanceTo(ray.origin) + 8 : Infinity;
+    let best: number | null = null;
+    const p = new THREE.Vector3();
+    for (const [key, box] of this.usable) {
+      if (!world.item(key)?.label.toLowerCase().startsWith("trigger_") || !ray.intersectBox(box, p)) continue;
+      const away = p.distanceTo(ray.origin);
+      if (away < near) [near, best] = [away, key];
+    }
+    return best;
+  }
+
+  private wireAt({ pane, x, y }: At): string | null {
+    let near = 7;
+    let best: string | null = null;
+    const bows = this.bows().map(({ wire, points }) => ({ wire, flat: points.map((p) => this.project(pane, p)) }));
+    // The ends are on the things themselves, and those you want to click too.
+    if (bows.some(({ flat }) => [flat[0], flat.at(-1)].some((p) => p && Math.hypot(p[0] - x, p[1] - y) < 14))) return null;
+    for (const { wire, flat } of bows) {
+      for (let i = 4; i < flat.length - 3; i++) {
+        const [a, b] = [flat[i - 1], flat[i]];
+        if (!a || !b) continue;
+        const away = distanceToLine(x, y, ...a, ...b);
+        if (away < near) [near, best] = [away, wire.id];
+      }
+    }
+    return best;
+  }
+
+  private bows() {
+    const nth = counting();
+    return this.wires.flatMap((wire) => {
+      const [a, b] = [this.world?.middle(wire.from), this.world?.middle(wire.to)];
+      return a && b ? [{ wire, points: bow(a, b, nth(wire)) }] : [];
+    });
+  }
+
+  private wireMarks(): Mark[] {
+    const out: Mark[] = [];
+    const all = this.bows();
+    for (const { wire, points } of all) {
+      out.push({ kind: "line", points, color: wire.tone, wide: true, dash: wire.tone === "bad" }, { kind: "dot", point: points[0], color: wire.tone, square: true }, { kind: "dot", point: points.at(-1)!, color: wire.tone });
+      // Close to what it reaches, so you can tell which is which.
+      if (wire.label && (all.length <= MOST_LABELS || wire.tone === "picked")) out.push({ kind: "label", text: wire.label, point: points[Math.round(points.length * 0.7)], color: wire.tone === "plain" ? "before" : wire.tone });
+    }
+    for (const key of this.trying ? [...this.usable.keys()].slice(0, 200) : []) {
+      const corners = boxEdges(this.usable.get(key)!);
+      for (let i = 0; i < corners.length; i += 2) out.push({ kind: "line", points: [corners[i], corners[i + 1]], color: "went" });
+    }
+    for (const s of this.trying?.signs ?? []) {
+      const point = this.world?.middle(s.key);
+      if (point) out.push({ kind: "label", text: s.text, point, color: s.good ? "went" : "before" });
+    }
+    return out;
   }
 
   /** Shows for a moment where these things were, after the next change. */
@@ -653,6 +779,8 @@ export class Viewport implements Views {
     this.dropPreview();
     clearTimeout(this.better);
     clearTimeout(this.trailTimer);
+    // The map outlives this view, so its doors go back first.
+    this.world?.tryOut(new Map());
     this.world?.dispose();
     this.world = null;
     this.assets.dispose();
@@ -671,8 +799,11 @@ export class Viewport implements Views {
   }
 
   redraw() {
-    cancelAnimationFrame(this.queued);
-    this.queued = requestAnimationFrame(() => this.draw());
+    // Asking again leaves the first one be. Something that asks every frame would never be drawn otherwise.
+    this.queued ||= requestAnimationFrame(() => {
+      this.queued = 0;
+      this.draw();
+    });
   }
 
   private draw() {
@@ -703,11 +834,13 @@ export class Viewport implements Views {
       c.beginPath();
       c.rect(pane.x, pane.y, pane.w, pane.h);
       c.clip();
-      const marks = this.photo ? [] : [...(this.falling ? [] : this.tools.marks(pane)), ...this.before()];
+      const marks = this.photo ? [] : [...(this.falling || this.trying ? [] : this.tools.marks(pane)), ...this.before(), ...this.wireMarks()];
       if (this.leak.length && !this.photo) marks.push({ kind: "line", points: this.leak, color: "leak", wide: true }, { kind: "dot", point: this.gap.at ?? this.leak[0], color: "leak" });
       if (!this.photo) for (const points of this.gap.sides) marks.push({ kind: "line", points, color: "leak", closed: true, fill: true, wide: true });
       // Words go last, so nothing covers them.
-      for (const m of [...marks.filter((m) => m.kind !== "text"), ...marks.filter((m) => m.kind === "text")]) this.drawMark(c, pane, m);
+      const words = (m: Mark) => (m.kind === "text" ? 2 : m.kind === "label" ? 1 : 0);
+      this.taken = [];
+      for (const m of marks.sort((a, b) => words(a) - words(b))) this.drawMark(c, pane, m);
       c.restore();
     }
   }
@@ -727,6 +860,23 @@ export class Viewport implements Views {
         c.fillStyle = l === problem ? "#ff9b8f" : "#ffffff";
         c.fillText(l, x + 8, y + 16 + i * 20);
       });
+      return;
+    }
+    if (m.kind === "label") {
+      const at = this.project(pane, m.point);
+      if (!at) return;
+      c.font = "600 12px 'Segoe UI', system-ui, sans-serif";
+      const w = c.measureText(m.text).width + 14;
+      // Words that would land on others go below them.
+      const over = (t: number[]) => Math.abs(t[0] - at[0]) < (t[2] + w) / 2 + 2 && Math.abs(t[1] - at[1]) < 23;
+      for (let hit = this.taken.find(over); hit; hit = this.taken.find(over)) at[1] = hit[1] + 24;
+      this.taken.push([...at, w]);
+      c.fillStyle = "#222222e6";
+      c.beginPath();
+      c.roundRect(at[0] - w / 2, at[1] - 11, w, 22, 5);
+      c.fill();
+      c.fillStyle = MARKS[m.color];
+      c.fillText(m.text, at[0] - w / 2 + 7, at[1] + 4);
       return;
     }
     if (m.kind === "frame") {
@@ -881,7 +1031,18 @@ export class Viewport implements Views {
     const flat = pane.id !== "3d";
     const does = e.button === 0 ? "pick" : flat || (e.button === 1 && e.shiftKey) ? "slide" : e.button === 1 ? "turn" : "look";
     this.drag = { pane, does, x: e.offsetX, y: e.offsetY };
-    if (does === "pick" && !this.still) this.tools.down(at, e.shiftKey);
+    if (does === "pick" && this.trying) {
+      const key = this.usableAt(at);
+      if (key !== null) this.onUse(key);
+    }
+    if (does === "pick" && !this.still) {
+      const wire = this.linking && !this.wiresFixed ? this.wireAt(at) : null;
+      if (wire) {
+        this.drag = null;
+        return this.onWire(wire);
+      }
+      this.tools.down(at, e.shiftKey);
+    }
   }
 
   private pointerUp(e: PointerEvent) {
@@ -896,6 +1057,7 @@ export class Viewport implements Views {
     const d = this.drag;
     if (!d || d.does === "pick") {
       const at = this.at(e);
+      if (at && this.trying) this.canvas.style.cursor = this.usableAt(at) === null ? "default" : "pointer";
       if (at && !this.still) this.tools.move(at, e.shiftKey);
       return;
     }

@@ -63,6 +63,9 @@ export type Command =
   | { do: "alignTexture"; faces: FaceId[] }
   | { do: "setValues"; keys: number[]; values: [string, string][] }
   | { do: "tie"; keys: number[]; class: string }
+  | { do: "make"; keys: number[]; class: string; values: [string, string][]; material?: string }
+  | { do: "link"; list: { key: number; outputs?: [string, string][]; name?: string }[] }
+  | { do: "all"; list: Command[] }
   | { do: "untie"; keys: number[] }
   | ({ do: "addLand" } & Land)
   | { do: "sculpt"; how: How; dabs: Vec3[]; normal: Vec3; size: number; strength: number; edges: boolean }

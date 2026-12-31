@@ -50,6 +50,7 @@ const views: Views = {
   onPin: (p) => void pinned.push(p),
   onPlacing: (p) => void placed.push(p),
   onFitting: () => {},
+  onLink: () => {},
   sheet: () => null,
   onNext: (by) => void nexts.push(by),
   onBrush: (b) => use({ brush: { ...tools.settings.brush, ...b } }),

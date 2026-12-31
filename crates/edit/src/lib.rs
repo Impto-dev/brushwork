@@ -54,6 +54,18 @@ pub struct NewEntity {
     pub values: Vec<(String, String)>,
 }
 
+/// What one entity sets off, and what it is called.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Links {
+    pub key: u32,
+    /// Everything it sets off, as the map file has it. Left out it stays as it is.
+    #[serde(default)]
+    pub outputs: Option<Vec<(String, String)>>,
+    /// Others can only reach it by a name.
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Command {
@@ -197,10 +209,26 @@ pub enum Command {
         keys: Vec<u32>,
         values: Vec<(String, String)>,
     },
+    /// Changes what sets off what. Names go along, so a link and the name it needs are one step.
+    Link {
+        list: Vec<Links>,
+    },
     /// Makes brushes into one entity, such as a door.
     Tie {
         keys: Vec<u32>,
         class: String,
+    },
+    /// Makes brushes into something that works, such as a button, with its settings and texture.
+    Make {
+        keys: Vec<u32>,
+        class: String,
+        values: Vec<(String, String)>,
+        #[serde(default)]
+        material: Option<String>,
+    },
+    /// Several changes as one step.
+    All {
+        list: Vec<Command>,
     },
     /// Turns brush entities back into plain world brushes.
     Untie {
@@ -263,7 +291,10 @@ impl Command {
                 "Change texture"
             }
             Command::SetValues { .. } => "Change settings",
-            Command::Tie { .. } => "Make entity",
+            Command::Link { .. } => "Change links",
+            Command::Tie { .. } | Command::Make { .. } => "Make entity",
+            // The last one is what it was all for.
+            Command::All { list } => list.last().map_or("Nothing", Command::name),
             Command::Untie { .. } => "Turn into brushes",
             Command::AddLand(_) => "Make land",
             Command::Sculpt(s) if matches!(s.how, How::First | How::Second) => "Paint terrain",
@@ -386,7 +417,9 @@ impl Command {
                 | Command::FitTexture { .. }
                 | Command::AlignTexture { .. }
                 | Command::SetValues { .. }
+                | Command::Link { .. }
                 | Command::Tie { .. }
+                | Command::Make { .. }
                 | Command::Untie { .. }
                 | Command::Duplicate { .. }
                 | Command::Sculpt(_)
@@ -398,6 +431,44 @@ impl Command {
 }
 
 impl Edit {
+    fn link(&mut self, links: &Links) -> Result<(), String> {
+        let line = self.line;
+        let b = self.out.map.find_mut(links.key).ok_or(GONE)?;
+        if b.name().eq_ignore_ascii_case("solid") {
+            return Err(
+                "A plain brush can't set anything off. Make it a button or a door first.".into(),
+            );
+        }
+        if let Some(name) = &links.name {
+            match name.trim() {
+                "" => b.remove("targetname"),
+                name => b.set("targetname", name),
+            }
+        }
+        if let Some(outputs) = &links.outputs {
+            let bad = |s: &str| s.contains(['"', '\n', '\r']);
+            if outputs
+                .iter()
+                .any(|(k, v)| k.trim().is_empty() || bad(k) || bad(v))
+            {
+                return Err("A link can't have quotes in it.".into());
+            }
+            b.children.retain(
+                |n| !matches!(n, Node::Block(c) if c.name().eq_ignore_ascii_case("connections")),
+            );
+            if !outputs.is_empty() {
+                let mut c = Block::new("connections", 1, line);
+                outputs.iter().for_each(|(k, v)| c.add(k, v));
+                // Before the brushes, where Hammer puts it.
+                let at = b.children.iter().position(|n| matches!(n, Node::Block(_)));
+                let at = at.unwrap_or(b.children.len());
+                b.children.insert(at, Node::Block(c.into()));
+            }
+        }
+        self.out.changed.insert(links.key);
+        Ok(())
+    }
+
     fn run(&mut self, command: &Command) -> Result<(), String> {
         match command {
             Command::AddBlock {
@@ -632,7 +703,29 @@ impl Edit {
                 }
                 Ok(())
             }
+            Command::Link { list } => list.iter().try_for_each(|l| self.link(l)),
             Command::Tie { keys, class } => self.tie(keys, class),
+            Command::Make {
+                keys,
+                class,
+                values,
+                material,
+            } => {
+                self.tie(keys, class)?;
+                let made = self.out.select.clone().unwrap_or_default();
+                if let Some(material) = material {
+                    self.run(&Command::Paint {
+                        faces: Vec::new(),
+                        keys: made.clone(),
+                        material: material.clone(),
+                    })?;
+                }
+                self.run(&Command::SetValues {
+                    keys: made,
+                    values: values.clone(),
+                })
+            }
+            Command::All { list } => list.iter().try_for_each(|c| self.run(c)),
             Command::Untie { keys } => self.untie(keys),
             Command::AddLand(land) => self.add_land(land),
             Command::Sculpt(stroke) => {

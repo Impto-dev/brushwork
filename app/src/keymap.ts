@@ -2,10 +2,10 @@
 export type ActionId =
   | ("move" | "rotate" | "scale" | "copy" | "place" | "delete")
   | ("select" | "block" | "pull" | "cut" | "entity" | "faces" | "part")
-  | ("rest" | "restUp" | "restWall" | "fall" | "brush" | "terrain" | "import")
+  | ("rest" | "restUp" | "restWall" | "fall" | "brush" | "terrain" | "import" | "link" | "links")
   | ("detail" | "untie" | "hollow")
   | ("frame" | "fit" | "views" | "inside" | "look" | "snap" | "finer" | "coarser")
-  | ("undo" | "redo" | "play");
+  | ("undo" | "redo" | "play" | "try");
 
 export const ACTIONS: [ActionId, string][] = [
   ["move", "Move"],
@@ -28,6 +28,8 @@ export const ACTIONS: [ActionId, string][] = [
   ["brush", "Prop brush"],
   ["terrain", "Terrain"],
   ["import", "Bring in your own model"],
+  ["link", "Make it work"],
+  ["links", "Show or hide links"],
   ["detail", "Make detail"],
   ["untie", "Back to brushes"],
   ["hollow", "Make room from block"],
@@ -42,6 +44,7 @@ export const ACTIONS: [ActionId, string][] = [
   ["undo", "Undo"],
   ["redo", "Redo"],
   ["play", "Play in GMod"],
+  ["try", "Try it out, without the game"],
 ];
 
 /** A key as text, such as "Ctrl+Shift+KeyD". */
@@ -66,6 +69,9 @@ const BOTH = {
   brush: ["Shift+KeyP"],
   terrain: ["Shift+KeyT"],
   import: ["Shift+KeyI"],
+  link: ["Shift+KeyL"],
+  links: ["KeyL"],
+  try: ["F8"],
 };
 
 export const PRESETS: Record<Exclude<PresetName, "own">, Keys> = {

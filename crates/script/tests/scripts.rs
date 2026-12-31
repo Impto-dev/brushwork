@@ -486,6 +486,55 @@ fn props_come_to_rest() {
 }
 
 #[test]
+fn links_from_a_script() {
+    let code = r#"
+        local d = map.tie("func_door", map.block { from = vec(0, 0, 0), to = vec(64, 8, 96) })
+        local b = map.tie("func_button", map.block { from = vec(96, 0, 40), to = vec(112, 8, 56) })
+        local lamp = map.entity { class = "light", at = vec(0, 64, 96), values = { targetname = "door_1" } }
+        map.link { from = b, when = "OnPressed", to = d, does = "Open" }
+        map.link { from = b, when = "OnPressed", to = "door_1", does = "TurnOn", wait = 0.5, times = 1 }
+        map.link { from = d, when = "OnFullyOpen", to = { d, lamp }, does = "Toggle" }
+        assert(d.name == "door_2", d.name)
+    "#;
+    let done = go(&build(code), &edit::new_map(), &call(&HERE));
+    let s = scene::build(&done.applied.map);
+    let of = |label: &str| {
+        let found = s.items.iter().find(|i| i.label == label);
+        found.map(|i| i.outputs.clone()).unwrap_or_default()
+    };
+    let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+    assert_eq!(
+        of("func_button"),
+        [
+            pair("OnPressed", "door_2,Open,,0,-1"),
+            pair("OnPressed", "door_1,TurnOn,,0.5,1")
+        ]
+    );
+    assert_eq!(
+        of("func_door"),
+        [
+            pair("OnFullyOpen", "door_2,Toggle,,0,-1"),
+            pair("OnFullyOpen", "door_1,Toggle,,0,-1")
+        ]
+    );
+    let make =
+        "local b = map.tie(\"func_button\", map.block { from = vec(0, 0, 0), to = vec(8, 8, 8) }) ";
+    for bad in [
+        "map.link { from = b, to = b, does = \"Open\" }",
+        "map.link { from = b, when = \"OnPressed\", does = \"Open\" }",
+        "map.link { from = b, when = \"OnPressed\", to = \"a,b\", does = \"Open\" }",
+        "map.link { from = b, when = \"OnPressed\", to = b, does = \"Open\", wait = -1 }",
+        "map.link { from = map.block { from = vec(0, 0, 0), to = vec(8, 8, 8) }, when = \"OnPressed\", to = b, does = \"Open\" }",
+    ] {
+        let code = build(&format!("{make}{bad}"));
+        assert!(
+            run(&code, &edit::new_map(), &call(&HERE), game()).is_err(),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
 fn land_from_a_script() {
     let code = r#"
         local land = map.land { at = vec(0, 0, 64), shape = "flat", width = 1024 }
