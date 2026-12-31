@@ -481,3 +481,36 @@ dialog.import h2 { font-size: inherit; margin: 0; }
 .import-set .primary { min-height: 34px; margin-top: 4px; }
 .pick-texture { display: grid; gap: 8px; padding: 8px 0; }
 .pick-texture input { flex: 1; min-width: 0; }
+
+/* Finished maps */
+dialog.open-map { width: 620px; max-width: calc(100vw - 40px); max-height: calc(100vh - 40px); padding: 10px 14px 16px; overflow: auto; }
+dialog.open-map[open] { display: grid; gap: 12px; }
+dialog.open-map h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; }
+dialog.open-map label { display: grid; gap: 8px; }
+dialog.open-map input { min-height: 36px; padding: 0 12px; font-size: 14px; }
+dialog.open-map .primary { min-height: 34px; }
+dialog.open-map p { overflow-wrap: anywhere; user-select: text; }
+dialog.open-map p.warn { color: #f0b06a; }
+.bring-item { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 12px; align-items: center; }
+.bring-item img { width: 96px; height: 64px; object-fit: cover; border-radius: 5px; }
+.bring-item b { overflow-wrap: anywhere; }
+.bring-item small, .bring-needs small { display: block; color: var(--muted); font-size: 12px; }
+.bring-needs { display: grid; gap: 8px; padding: 10px 12px; border-radius: 5px; background: #3a3a3a; }
+dialog .bring-needs p:not(.muted) { color: var(--text); }
+.bring-steps { display: grid; gap: 8px; }
+.bring-steps div { display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 9px; align-items: center; color: var(--muted); }
+.bring-steps .now { color: var(--text); }
+.bring-steps .done, .bring-good { color: #7ddb95; }
+.bring-steps progress { grid-column: 1 / -1; width: 100%; height: 6px; accent-color: var(--active); }
+.bring-steps button { justify-self: end; }
+.bring-maps { display: grid; gap: 6px; }
+.bring-maps button { justify-content: flex-start; }
+.bring-file { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-top: 1px solid #444; padding-top: 12px; }
+.bring-file button { flex: none; }
+.bring-good { display: flex; gap: 8px; align-items: center; }
+.bring-fix .primary { min-height: 32px; }
+.bring-fix .bring-item { grid-template-columns: 72px minmax(0, 1fr); }
+.bring-fix .bring-item img { width: 72px; height: 48px; }
+.bring-fix ul { list-style: none; margin: 0; padding: 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; user-select: text; }
+.status button.warn { min-height: 20px; background: none; padding: 0 6px; text-decoration: underline; text-underline-offset: 2px; }
+.status button.warn:hover { background: #444; }

@@ -160,6 +160,11 @@ impl Desk {
         other.map_or_else(|| self.places.maps.join("models"), PathBuf::from)
     }
 
+    /// The textures and models that came inside maps that were opened. They stay out of the game.
+    pub fn kept(&self) -> PathBuf {
+        self.places.cache.join("map files")
+    }
+
     /// Something the game has looks different now.
     pub fn forget(&self) {
         lock(&self.store).clear();
@@ -181,6 +186,7 @@ impl Desk {
         };
         let mut game = Content::game(&gmod);
         game.add_models(self.models());
+        game.add_kept(&self.kept());
         *self.content.write().unwrap_or_else(|e| e.into_inner()) = game;
         self.tell(Game::Ready {
             gmod: gmod.clone(),

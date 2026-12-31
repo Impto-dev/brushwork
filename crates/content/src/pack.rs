@@ -1,4 +1,4 @@
-//! Game archives: Valve's VPK and Garry's Mod's GMA (Workshop addons).
+//! Game archives: Valve's VPK, Garry's Mod's GMA (Workshop addons), and the zip inside a compiled map.
 //! Only the file lists are read up front. Files are read when they are needed.
 
 use crate::bytes;
@@ -15,6 +15,13 @@ struct Entry {
     len: u32,
     /// VPK can keep the first bytes of a file in the directory.
     preload: Vec<u8>,
+    /// Set for files in a zip.
+    zipped: Option<Zipped>,
+}
+
+struct Zipped {
+    squeezed: bool,
+    whole: u32,
 }
 
 const HERE: u16 = 0x7fff;
@@ -51,40 +58,28 @@ impl Pack {
     }
 
     pub fn gma(path: &Path) -> io::Result<Pack> {
-        let head = |limit| {
-            let mut data = Vec::new();
-            File::open(path)?.take(limit).read_to_end(&mut data)?;
-            let all = (data.len() as u64) < limit;
-            Ok((data, all))
-        };
         Ok(Pack {
             path: path.into(),
             unpack_to: None,
-            files: gma_files_growing(head)?,
+            files: growing(plain_head(path), gma_files)?,
         })
     }
 
     /// An old Workshop addon (`_legacy.bin`): a GMA squeezed with LZMA.
     pub fn squeezed_gma(path: &Path, cache: &Path) -> io::Result<Pack> {
-        // Unpacks only the start of the file. The list is nearly always in it.
-        let head = |limit: u64| {
-            let mut squeezed = Vec::new();
-            File::open(path)?.take(limit).read_to_end(&mut squeezed)?;
-            let options = Options {
-                allow_incomplete: true,
-                ..Default::default()
-            };
-            let mut stream = Stream::new_with_options(&options, Vec::new());
-            // It refuses bytes after the end of the data, which some addons have. A damaged
-            // file still fails, because its list will not be whole.
-            let _ = stream.write_all(&squeezed);
-            let data = stream.finish().map_err(|e| bad(&format!("{e:?}")))?;
-            Ok((data, (squeezed.len() as u64) < limit))
-        };
         Ok(Pack {
             path: path.into(),
             unpack_to: Some(cache.into()),
-            files: gma_files_growing(head)?,
+            files: growing(squeezed_head(path), gma_files)?,
+        })
+    }
+
+    /// A zip in part of a file, such as the one compiled maps carry their own textures in.
+    pub fn zip(path: &Path, start: u64, len: u64) -> io::Result<Pack> {
+        Ok(Pack {
+            path: path.into(),
+            unpack_to: None,
+            files: zip_files(&mut File::open(path)?, start, len)?,
         })
     }
 
@@ -96,7 +91,8 @@ impl Pack {
 
     pub fn size(&self, path: &str) -> Option<u64> {
         let e = self.files.get(path)?;
-        Some(e.preload.len() as u64 + u64::from(e.len))
+        let len = e.zipped.as_ref().map_or(e.len, |z| z.whole);
+        Some(e.preload.len() as u64 + u64::from(len))
     }
 
     /// The name inside an addon.
@@ -152,6 +148,9 @@ impl Pack {
         } else {
             self.path.clone()
         };
+        if let Some(z) = &e.zipped {
+            return unzip(&source, e, z);
+        }
         let mut data = e.preload.clone();
         if e.len > 0 {
             let mut f = File::open(source).ok()?;
@@ -160,6 +159,98 @@ impl Pack {
         }
         (data.len() == e.preload.len() + e.len as usize).then_some(data)
     }
+}
+
+const DAMAGED: &str = "the files inside this map are damaged";
+/// How maps squeeze files. Most don't.
+const LZMA: u16 = 14;
+
+fn zip_files(f: &mut File, start: u64, len: u64) -> io::Result<HashMap<String, Entry>> {
+    let mut part = |from: u64, len: u64| {
+        let mut data = Vec::new();
+        f.seek(SeekFrom::Start(start + from))?;
+        f.take(len).read_to_end(&mut data)?;
+        Ok::<_, io::Error>(data)
+    };
+    // The end of a zip says where its list is. Only a short remark can come after it.
+    let tail_len = len.min(22 + 0xffff);
+    let tail = part(len - tail_len, tail_len)?;
+    let end = tail.windows(4).rposition(|w| w == b"PK\x05\x06");
+    let end = end.ok_or_else(|| bad(DAMAGED))?;
+    let word = |at| bytes::u32(&tail, end + at).map(u64::from);
+    let (Some(size), Some(from)) = (word(12), word(16)) else {
+        return Err(bad(DAMAGED));
+    };
+    if from + size > len {
+        return Err(bad(DAMAGED));
+    }
+    zip_list(&part(from, size)?, start, len).ok_or_else(|| bad(DAMAGED))
+}
+
+fn zip_list(d: &[u8], start: u64, all: u64) -> Option<HashMap<String, Entry>> {
+    let mut files = HashMap::new();
+    let mut at = 0;
+    while at < d.len() {
+        if d.get(at..at + 4)? != b"PK\x01\x02" {
+            return None;
+        }
+        let way = bytes::u16(d, at + 10)?;
+        let (len, whole) = (bytes::u32(d, at + 20)?, bytes::u32(d, at + 24)?);
+        let name_len = bytes::u16(d, at + 28)? as usize;
+        let more = bytes::u16(d, at + 30)? as usize + bytes::u16(d, at + 32)? as usize;
+        let offset = u64::from(bytes::u32(d, at + 42)?);
+        let name = String::from_utf8_lossy(d.get(at + 46..at + 46 + name_len)?);
+        at += 46 + name_len + more;
+        let Some(path) = crate::tidy(&name) else {
+            continue;
+        };
+        // The compiler makes a copy of each shiny material for this one map. Those are no use.
+        let own = path.starts_with("materials/maps/");
+        let fits = len <= MAX_FILE && whole <= MAX_FILE && offset + u64::from(len) <= all;
+        if wanted(&path) && !own && fits && (way == 0 || way == LZMA) {
+            let entry = Entry {
+                archive: HERE,
+                offset: start + offset,
+                len,
+                preload: Vec::new(),
+                zipped: Some(Zipped {
+                    squeezed: way == LZMA,
+                    whole,
+                }),
+            };
+            files.insert(path, entry);
+        }
+    }
+    Some(files)
+}
+
+fn unzip(source: &Path, e: &Entry, z: &Zipped) -> Option<Vec<u8>> {
+    let mut f = File::open(source).ok()?;
+    f.seek(SeekFrom::Start(e.offset)).ok()?;
+    let mut head = [0; 30];
+    f.read_exact(&mut head).ok()?;
+    if !head.starts_with(b"PK\x03\x04") {
+        return None;
+    }
+    let skip = i64::from(bytes::u16(&head, 26)?) + i64::from(bytes::u16(&head, 28)?);
+    f.seek(SeekFrom::Current(skip)).ok()?;
+    let mut data = Vec::new();
+    f.take(e.len.into()).read_to_end(&mut data).ok()?;
+    if z.squeezed {
+        // The size is in the list of the zip. LZMA wants it after its five settings.
+        let mut all = data.get(4..9)?.to_vec();
+        all.extend(u64::from(z.whole).to_le_bytes());
+        all.extend(data.get(9..)?);
+        // A damaged file may not grow past the size it promised.
+        let options = Options {
+            memlimit: Some(MAX_FILE as usize),
+            ..Default::default()
+        };
+        let mut out = Vec::new();
+        lzma_rs::lzma_decompress_with_options(&mut &all[..], &mut out, &options).ok()?;
+        data = out;
+    }
+    (data.len() == z.whole as usize).then_some(data)
 }
 
 /// Unpacks an old addon once and returns where it is.
@@ -223,6 +314,7 @@ fn vpk_files(d: &[u8]) -> Option<HashMap<String, Entry>> {
                         offset,
                         len,
                         preload,
+                        zipped: None,
                     };
                     files.insert(path, entry);
                 }
@@ -239,18 +331,99 @@ fn word(d: &[u8], at: &mut usize) -> Option<String> {
     Some(s)
 }
 
+fn plain_head(path: &Path) -> impl Fn(u64) -> io::Result<(Vec<u8>, bool)> + '_ {
+    move |limit| {
+        let mut data = Vec::new();
+        File::open(path)?.take(limit).read_to_end(&mut data)?;
+        let all = (data.len() as u64) < limit;
+        Ok((data, all))
+    }
+}
+
+/// Unpacks only the start of the file. The list is nearly always in it.
+fn squeezed_head(path: &Path) -> impl Fn(u64) -> io::Result<(Vec<u8>, bool)> + '_ {
+    move |limit| {
+        let mut squeezed = Vec::new();
+        File::open(path)?.take(limit).read_to_end(&mut squeezed)?;
+        let options = Options {
+            allow_incomplete: true,
+            ..Default::default()
+        };
+        let mut stream = Stream::new_with_options(&options, Vec::new());
+        // It refuses bytes after the end of the data, which some addons have. A damaged
+        // file still fails, because its list will not be whole.
+        let _ = stream.write_all(&squeezed);
+        let data = stream.finish().map_err(|e| bad(&format!("{e:?}")))?;
+        Ok((data, (squeezed.len() as u64) < limit))
+    }
+}
+
+/// A compiled map, in a file of its own or inside an addon.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Inside {
+    /// Without its folder and ending.
+    pub name: String,
+    pub file: PathBuf,
+    pub start: u64,
+    pub len: u64,
+}
+
+fn is_old(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("bin"))
+}
+
+/// What the maps in an addon are called. Nothing is unpacked for this.
+pub fn map_names(addon: &Path) -> io::Result<Vec<String>> {
+    let list = if is_old(addon) {
+        growing(squeezed_head(addon), gma_list)?
+    } else {
+        growing(plain_head(addon), gma_list)?
+    };
+    let names = list.iter().filter_map(|(path, ..)| map_name(path));
+    Ok(names.map(String::from).collect())
+}
+
+fn map_name(path: &str) -> Option<&str> {
+    let name = path.strip_prefix("maps/")?.strip_suffix(".bsp")?;
+    (!name.is_empty() && !name.contains(['/', '\\', ':'])).then_some(name)
+}
+
+/// The maps in an addon. An old addon is unpacked into `cache` first.
+pub fn maps(addon: &Path, cache: &Path) -> io::Result<Vec<Inside>> {
+    if map_names(addon)?.is_empty() {
+        return Ok(Vec::new());
+    }
+    let file = if is_old(addon) {
+        unpack(addon, cache)?
+    } else {
+        addon.into()
+    };
+    let list = growing(plain_head(&file), gma_list)?;
+    let maps = list.iter().filter_map(|(path, start, len)| {
+        Some(Inside {
+            name: map_name(path)?.into(),
+            file: file.clone(),
+            start: *start,
+            len: *len,
+        })
+    });
+    Ok(maps.collect())
+}
+
 /// The list's length is not known, so more of the file is read until the list is whole.
 /// `head` returns the start of the addon, and whether that was all of it.
-fn gma_files_growing(
+fn growing<T>(
     head: impl Fn(u64) -> io::Result<(Vec<u8>, bool)>,
-) -> io::Result<HashMap<String, Entry>> {
+    read: impl Fn(&[u8]) -> Option<T>,
+) -> io::Result<T> {
     let mut limit = 256 << 10;
     loop {
         let (data, all) = head(limit)?;
         if !data.starts_with(b"GMAD") {
             return Err(bad("this is not a Garry's Mod addon"));
         }
-        if let Some(files) = gma_files(&data) {
+        if let Some(files) = read(&data) {
             return Ok(files);
         }
         if all || limit > 64 << 20 {
@@ -269,7 +442,8 @@ fn gma_names(d: &[u8]) -> Option<usize> {
     Some(at)
 }
 
-fn gma_files(d: &[u8]) -> Option<HashMap<String, Entry>> {
+/// Every file in an addon: its name, where it starts and how long it is.
+fn gma_list(d: &[u8]) -> Option<Vec<(String, u64, u64)>> {
     let mut at = gma_names(d)?;
     for _name_description_author in 0..3 {
         word(d, &mut at)?;
@@ -286,20 +460,25 @@ fn gma_files(d: &[u8]) -> Option<HashMap<String, Entry>> {
         let path = word(d, &mut at)?.to_lowercase();
         let len = u64::from(bytes::u32(d, at)?) | u64::from(bytes::u32(d, at + 4)?) << 32;
         at += 12;
-        if wanted(&path) && len <= MAX_FILE.into() {
-            list.push((path, offset, len as u32));
-        }
+        list.push((path, offset, len));
         offset = offset.checked_add(len)?;
     }
-    let start = at as u64;
-    let entry = |(path, offset, len)| {
+    list.iter_mut().for_each(|f| f.1 += at as u64);
+    Some(list)
+}
+
+fn gma_files(d: &[u8]) -> Option<HashMap<String, Entry>> {
+    let entry = |(path, offset, len): (String, u64, u64)| {
         let entry = Entry {
             archive: HERE,
-            offset: start + offset,
-            len,
+            offset,
+            len: len as u32,
             preload: Vec::new(),
+            zipped: None,
         };
         (path, entry)
     };
+    let mut list = gma_list(d)?;
+    list.retain(|(path, _, len)| wanted(path) && *len <= MAX_FILE.into());
     Some(list.into_iter().map(entry).collect())
 }

@@ -36,6 +36,18 @@ Players download nothing extra, because each map carries the models it uses. You
 - Textures come along when they are pictures. Patterns that Blender works out itself become one colour: bake them to a picture first.
 - Shine and bump textures are left out for now, and these props always stand still.
 
+## Open a map from the Workshop
+Press **Open** and paste the link of its Workshop page. Brushwork downloads the map, turns it back into blocks and opens it as a copy in `Documents\Brushwork`. A `.bsp` or `.gma` file works too: choose it or drop it in the window. Maps you are subscribed to are not downloaded again.
+
+Finished maps often carry their own textures and models. Brushwork keeps those in its own folder (`%LOCALAPPDATA%\local.brushwork\map files`) and puts nothing in your game. When you compile, the ones your map uses go inside it.
+
+If something in a map shows purple, click **missing** in the bar at the bottom. Brushwork looks for a finished map on your computer that has it, or takes a link.
+
+- The first time, it asks to download two free programs: Valve's [SteamCMD](https://developer.valvesoftware.com/wiki/SteamCMD) and [BSPSource](https://github.com/ata4/bspsrc) (public domain, with its own Java). It uses them only when their SHA-256 is the one written in `crates/workshop/src/tools.rs`. SteamCMD then updates itself from Valve.
+- A map that was turned back is never quite the original. Expect to repair some things before it compiles.
+- Soundscapes and particles of the map don't come along yet.
+- Somebody else made it. Ask them before you share a changed one.
+
 ## Share a map
 **Share** builds the map with the best light, lists what goes along, takes the picture and uploads it with Garry's Mod's own tools. A new upload is hidden until you make it public on Steam. Things from someone else's Workshop addon stay out unless you choose to pack them. An AI can't upload.
 
@@ -69,6 +81,7 @@ Codex stops waiting after a while, so add `tool_timeout_sec = 1800` under `[mcp_
 - `crates/build`: checks a map, runs the game's compilers, explains what they say and starts the game
 - `crates/share`: finds what a map uses, packs it and puts it on the Steam Workshop
 - `crates/models`: makes game models and blocks out of Blender files
+- `crates/workshop`: gets finished maps from the Workshop and turns them back into blocks
 - `crates/content`: finds Garry's Mod and reads its textures, models and Workshop addons
 - `app/src`: the interface
 - `app/src-tauri`: the desktop window

@@ -6,6 +6,7 @@ mod models;
 mod recovery;
 mod reply;
 mod sharing;
+mod workshop_maps;
 
 use content::{model::Model, parts, Content};
 use desk::{Desk, Game, Places, APP};
@@ -44,6 +45,8 @@ struct Editor {
     light: AtomicUsize,
     /// Models from Blender and the like.
     own: models::Models,
+    /// Maps that are being taken apart.
+    finished: workshop_maps::Finished,
 }
 
 impl Editor {
@@ -66,6 +69,7 @@ impl Editor {
             sharing: Mutex::default(),
             light: AtomicUsize::default(),
             own: Default::default(),
+            finished: Default::default(),
         }
     }
 }
@@ -101,15 +105,15 @@ fn start_file() -> Option<PathBuf> {
         .filter(|p| p.is_file())
 }
 
-fn map_dialog(window: &WebviewWindow) -> rfd::AsyncFileDialog {
+fn map_dialog(window: &WebviewWindow, kinds: &[&str]) -> rfd::AsyncFileDialog {
     rfd::AsyncFileDialog::new()
         .set_parent(window)
-        .add_filter("Valve map", &["vmf", "vmx"])
+        .add_filter("Maps", kinds)
 }
 
 #[tauri::command]
 async fn ask_open(window: WebviewWindow) -> Option<PathBuf> {
-    let picked = map_dialog(&window)
+    let picked = map_dialog(&window, &["vmf", "vmx", "bsp", "gma"])
         .set_title("Open a map")
         .pick_file()
         .await;
@@ -343,7 +347,7 @@ async fn save_map_as(
     editor: State<'_, Editor>,
 ) -> Result<Option<PathBuf>, String> {
     let old = lock(&editor.desk.map).as_ref().ok_or(NO_MAP)?.path.clone();
-    let mut dialog = map_dialog(&window).set_title("Save the map as");
+    let mut dialog = map_dialog(&window, &["vmf", "vmx"]).set_title("Save the map as");
     let name = old.as_deref().and_then(Path::file_name);
     dialog = dialog.set_file_name(name.map_or("new_map.vmf".into(), |n| n.to_string_lossy()));
     if let Some(folder) = old.as_deref().and_then(Path::parent) {
@@ -422,6 +426,7 @@ fn face_texture(face: edit::FaceId, editor: State<Editor>) -> Option<serde_json:
 fn quit(app: AppHandle, editor: State<Editor>) {
     helper::close(&editor);
     sharing::clean(&app);
+    workshop_maps::clean(&app);
     if let Some(r) = lock(&editor.recovery).as_mut() {
         r.clear();
     }
@@ -679,6 +684,7 @@ fn load_game(app: &AppHandle, gmod: Option<PathBuf>) {
     let editor = app.state::<Editor>();
     let mut game = gmod.as_deref().map(Content::game).unwrap_or_default();
     game.add_models(editor.desk.models());
+    game.add_kept(&editor.desk.kept());
     let idle = game.idle_games().iter();
     let idle = idle.map(|g| content::game_name(g)).collect();
     *editor
@@ -779,6 +785,7 @@ fn main() {
             helper::close(&editor);
             sharing::clean(window.app_handle());
             models::clean(window.app_handle());
+            workshop_maps::clean(window.app_handle());
             if let Some(r) = lock(&editor.recovery).as_mut() {
                 r.clear();
             };
@@ -836,6 +843,11 @@ fn main() {
             models::follow_file,
             models::open_in_blender,
             models::place_model,
+            workshop_maps::look_at_map,
+            workshop_maps::bring_map,
+            workshop_maps::stop_bring,
+            workshop_maps::ask_finished,
+            workshop_maps::find_missing,
             choose_gmod,
             build_map,
             stop_build,

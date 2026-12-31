@@ -216,6 +216,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "vmf",
+ "workshop",
 ]
 
 [[package]]
@@ -5034,6 +5035,18 @@ name = "wit-bindgen"
 version = "0.57.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
+
+[[package]]
+name = "workshop"
+version = "0.0.1"
+dependencies = [
+ "base64 0.22.1",
+ "content",
+ "lzma-rs",
+ "serde",
+ "serde_json",
+ "sha2",
+]
 
 [[package]]
 name = "writeable"

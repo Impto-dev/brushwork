@@ -89,7 +89,7 @@ fn make(app: &AppHandle, file: &Path, settings: &Settings) -> Result<Card, Strin
     Ok(card)
 }
 
-fn forget(editor: &Editor) {
+pub fn forget(editor: &Editor) {
     lock(&editor.models).clear();
     editor.shapes.clear();
     editor.desk.forget();

@@ -10,6 +10,8 @@ import { steps, type Step } from "./guide";
 import { HelperCard, HelperPanel, useAtWork } from "./HelperPanels";
 import { NOBODY, ownLost, type HelperState } from "./helper";
 import { dropProps, FALLING, restThings, stepsAt, type Fall, type Falling, type Toward } from "./fall";
+import { FixNote, FixPanel, OpenWindow, type Offer, type Opening } from "./FinishedPanels";
+import { findMissing, isFinished, isLink } from "./finished";
 import { Icon, type IconName } from "./Icon";
 import { active, find, label, readKeys, type ActionId } from "./keymap";
 import { KeysPanel } from "./KeysPanel";
@@ -307,6 +309,7 @@ export function App() {
       if (!map) await load(newMap, true);
       share.close();
       setShowHelper(false);
+      setShowFix(false);
       setSelection(NOTHING);
       if (easy) {
         setMine(true);
@@ -413,16 +416,39 @@ export function App() {
       }),
     [run, show, change],
   );
+  /** The window for links and finished maps, when it is open. */
+  const [opening, setOpening] = useState<Opening | null>(null);
   const open = useCallback(
     (given?: string) =>
-      leave(() => {
-        void (async () => {
-          const path = given ?? (await invoke<string | null>("ask_open"));
-          if (path) void load(() => openMap(path), false);
-        })();
-      }),
+      void (async () => {
+        const path = given ?? (await invoke<string | null>("ask_open"));
+        if (!path) return;
+        // A finished map has to be taken apart first. It comes back here as a .vmf file.
+        if (isFinished(path)) return setOpening({ file: path });
+        setOpening(null);
+        leave(() => void load(() => openMap(path), false));
+      })(),
     [leave, load],
   );
+  const opened = (file: string, guarded: boolean) => {
+    setOpening(null);
+    leave(() =>
+      void load(() => openMap(file), false).then((ok) => {
+        if (!ok) return;
+        if (guarded) setQuestion({ title: "Ask the maker first", text: "Whoever made this map marked it as not to be taken apart. You can look at it, but ask them before you use anything from it.", choices: [{ label: "OK", main: true }] });
+      }),
+    );
+  };
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const text = e.clipboardData?.getData("text") ?? "";
+      if (document.querySelector("dialog[open]") || (e.target instanceof HTMLElement && e.target.closest("input, textarea"))) return;
+      // A number alone could be anything.
+      if (isLink(text) && text.includes("/")) setOpening({ link: text.trim() });
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, []);
   const dropped = useRef(importFile);
   dropped.current = importFile;
   const create = useCallback(() => leave(() => void load(newMap, true).then(() => change({ tool: easy ? "room" : "block" }))), [leave, load, change, easy]);
@@ -470,7 +496,7 @@ export function App() {
     invoke<string | null>("start_file").then((p) => (p ? open(p) : undefined), () => {});
     const drops = getCurrentWebview().onDragDropEvent((e) => {
       const [path] = e.payload.type === "drop" ? e.payload.paths : [];
-      if (!path || document.querySelector("dialog[open]:not(.import)")) return;
+      if (!path || document.querySelector("dialog[open]:not(.import, .open-map)")) return;
       if (isModelFile(path)) dropped.current(path);
       else open(path);
     });
@@ -496,6 +522,41 @@ export function App() {
     invoke<GameStatus>("game_status").then(heard, () => {});
     return () => void later.then((stop) => stop());
   }, []);
+
+  // What the map is missing
+
+  const [offer, setOffer] = useState<Offer | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [showFix, setShowFix] = useState(false);
+  /** The note was closed for these. */
+  const [fixLater, setFixLater] = useState("");
+  const lost = useMemo(() => (map && game?.gmod && !game.workshop_loading && missing && !missing.waiting ? [...new Set([...missing.missing, ...missing.models])] : null), [map, game, missing]);
+  const lostKey = lost?.join("\n") ?? null;
+  const lostNow = useRef(missing);
+  lostNow.current = missing;
+  const openPath = about?.path ?? "";
+  useEffect(() => {
+    // Not known at the moment. What was found stays until it is.
+    if (lostKey === null) return;
+    setOffer(null);
+    setSearching(!!lostKey);
+    if (!lostKey) return setShowFix(false);
+    let here = true;
+    const timer = setTimeout(() => {
+      const now = lostNow.current;
+      void findMissing(now?.missing ?? [], now?.models ?? [])
+        .then((o) => here && setOffer(o), () => {})
+        .finally(() => here && setSearching(false));
+    }, 700);
+    return () => {
+      here = false;
+      clearTimeout(timer);
+    };
+  }, [lostKey, openPath]);
+  const fix = () => (share.close(), setShowHelper(false), setShowFix(true));
+  const fixPanel = showFix && !!lost?.length && (
+    <FixPanel missing={lost} offer={offer} searching={searching} onDone={() => setMessage({ text: "Added. The map shows them now.", bad: false })} onClose={() => setShowFix(false)} />
+  );
 
   // An AI helper
 
@@ -544,8 +605,10 @@ export function App() {
     onStop: (stop: boolean) => void run("", () => invoke("helper_stop", { stop })),
     onBack: goBack,
   };
-  const helperPanel = showHelper && (
+  const helperPanel = showHelper ? (
     <HelperPanel {...helperParts} onSwitch={(on) => void run("", () => invoke("helper_on", { on }))} onClose={() => setShowHelper(false)} />
+  ) : (
+    fixPanel
   );
 
   // Scripts
@@ -849,6 +912,7 @@ export function App() {
   const openShare = () => {
     if (share.open) return share.close();
     setShowHelper(false);
+    setShowFix(false);
     setCoding(false);
     if (about?.path) return share.start();
     setQuestion({
@@ -1014,7 +1078,7 @@ export function App() {
           <button onClick={create} title="New map (Ctrl+N)">
             <Icon name="file" size={14} /> New
           </button>
-          <button onClick={() => open()} title="Open a map (Ctrl+O)">
+          <button onClick={() => setOpening({})} title="Open a map from a Workshop link or a file. Ctrl+O goes straight to your files">
             <Icon name="open" size={14} /> Open
           </button>
           <button onClick={() => void save(false)} disabled={!map} title="Save (Ctrl+S)">
@@ -1254,6 +1318,7 @@ export function App() {
                   <button onClick={() => void run("Looking", async () => void (await invoke("choose_gmod")))}>Choose its folder</button>
                 </p>
               )}
+              {lost && offer && lostKey !== fixLater && !showFix && <FixNote count={lost.length} offer={offer} onFix={fix} onClose={() => setFixLater(lostKey ?? "")} />}
               {left.map((w) => (
                 <p className="note" key={w.folder} role="status">
                   Unsaved work from {new Date(w.time).toLocaleString()}: {w.path ? fileName(w.path) : "a new map"}
@@ -1301,10 +1366,10 @@ export function App() {
                 <button onClick={create}>
                   <Icon name="file" /> Start a new map
                 </button>
-                <button onClick={() => open()}>
+                <button onClick={() => setOpening({})}>
                   <Icon name="open" /> Open a map
                 </button>
-                <p>or drop a .vmf file or a model here</p>
+                <p>or drop a map or a model here</p>
               </div>
             )}
           </div>
@@ -1493,11 +1558,12 @@ export function App() {
         <span className="space" />
         <span className="pointer">{pointer}</span>
         {map && <Needs needs={needs} onShow={(keys) => (setSelection({ keys, faces: [] }), view.current?.frame(keys))} />}
-        {map && <Loading game={game} loaded={missing} />}
+        {map && <Loading game={game} loaded={missing} onFix={fix} />}
         {map && <Counts map={map} />}
         <span>{version && `Version ${version}`}</span>
       </footer>
       {!easy && bring.file && <ImportWindow bring={bring} used={bringUsed} onAsk={() => importFile()} />}
+      {opening && <OpenWindow key={opening.file ?? "link"} opening={opening} onFile={() => open()} onOpened={opened} onClose={() => setOpening(null)} />}
       {question && <Ask question={question} onClose={() => setQuestion(null)} />}
     </div>
   );
@@ -1547,16 +1613,16 @@ function Splitter(p: { name: string; axis: "x" | "y"; value: number; dir: 1 | -1
 }
 
 /** What is still loading, or what the game does not have. */
-function Loading({ game, loaded }: { game: GameStatus | null; loaded: ReturnType<World["missing"]> | null }) {
+function Loading({ game, loaded, onFix }: { game: GameStatus | null; loaded: ReturnType<World["missing"]> | null; onFix: () => void }) {
   if (!loaded || !game?.gmod) return null;
   if (loaded.waiting) return <span>Loading textures: {loaded.waiting} left</span>;
   const missing = [...new Set([...loaded.missing, ...loaded.models])];
   if (!missing.length) return null;
   if (game.workshop_loading) return <span>Reading Workshop addons</span>;
   return (
-    <span className="warn" title={missing.join("\n")}>
-      {missing.length} missing from your game
-    </span>
+    <button className="warn" title={`Click to fix\n${missing.slice(0, 30).join("\n")}${missing.length > 30 ? "\n…" : ""}`} onClick={onFix}>
+      {missing.length} missing
+    </button>
   );
 }
 

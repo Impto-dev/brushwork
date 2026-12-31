@@ -28,3 +28,4 @@ session = { path = "../../crates/session" }
 share = { path = "../../crates/share" }
 tauri = { version = "2.13", features = [] }
 vmf = { path = "../../crates/vmf" }
+workshop = { path = "../../crates/workshop" }

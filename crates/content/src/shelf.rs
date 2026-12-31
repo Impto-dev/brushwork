@@ -28,6 +28,7 @@ impl Source {
             }
             Origin::Workshop(_) => ("workshop", "Workshop addons".into(), ""),
             Origin::Model => ("models", "My models".into(), ""),
+            Origin::Map(_) => ("maps", "From maps you opened".into(), ""),
             Origin::Own | Origin::Folder(_) => ("own", "Your own files".into(), ""),
             Origin::Download => ("server", "From servers you joined".into(), ""),
         };

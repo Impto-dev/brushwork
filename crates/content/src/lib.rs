@@ -11,7 +11,7 @@ pub mod solid;
 pub mod vmt;
 pub mod vtf;
 
-pub use pack::Pack;
+pub use pack::{map_names, maps, Inside, Pack};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -45,6 +45,9 @@ pub enum Origin {
     Own,
     /// Made by Brushwork from somebody's own model. The game does not have it: maps carry it.
     Model,
+    /// Came inside a compiled map that was opened, by the name of that map. The game does not
+    /// have it: maps carry it.
+    Map(String),
     /// A folder or file in `addons`, by its name.
     Folder(String),
     /// A Workshop addon, by its number.
@@ -83,6 +86,35 @@ impl Content {
             let place = Place::Folder(folder);
             self.layers.push(Arc::new(Layer { place, origin }));
         }
+    }
+
+    /// The files that came inside maps that were opened, newest first.
+    pub fn add_kept(&mut self, folder: &Path) {
+        let mut all = sorted(folder);
+        all.retain(|f| f.extension().is_some_and(|e| e == "zip"));
+        all.sort_by_key(|f| fs::metadata(f).and_then(|m| m.modified()).ok());
+        all.iter().for_each(|f| self.add_kept_file(f));
+    }
+
+    /// One of those. It goes after the game and before Workshop addons, which may have other
+    /// things under the same names.
+    pub fn add_kept_file(&mut self, file: &Path) {
+        let len = fs::metadata(file).map_or(0, |m| m.len());
+        let Ok(pack) = Pack::zip(file, 0, len) else {
+            return;
+        };
+        if pack.is_empty() {
+            return;
+        }
+        // The name ends with a few letters that tell versions apart.
+        let name = file.file_stem().unwrap_or_default().to_string_lossy();
+        let name = name.rsplit_once('.').map_or(&*name, |n| n.0);
+        let origin = Origin::Map(name.into());
+        let place = Place::Pack(pack);
+        let later = |l: &Arc<Layer>| matches!(l.origin, Origin::Map(_) | Origin::Workshop(_));
+        let at = self.layers.iter().position(later);
+        let at = at.unwrap_or(self.layers.len());
+        self.layers.insert(at, Arc::new(Layer { place, origin }));
     }
 
     /// A Workshop addon.
