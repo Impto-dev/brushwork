@@ -31,10 +31,11 @@ async function inOrder(steps) {
   return true;
 }
 
+// The tools are started directly, because npx looks for them in the wrong folder on GitHub.
 // The desktop window needs the built interface, so that comes first.
-if (await run(["Interface types and build", "npx tsc && npx vite build --logLevel error", "app"])) {
+if (await run(["Interface types and build", "node node_modules/typescript/bin/tsc && node node_modules/vite/bin/vite.js build --logLevel error", "app"])) {
   await Promise.all([
-    run(["Interface tests", "npx vitest run --reporter=dot", "app"]),
+    run(["Interface tests", "node node_modules/vitest/vitest.mjs run --reporter=dot", "app"]),
     inOrder([
       ["Rust formatting", "cargo fmt --all --check"],
       ["Rust warnings", "cargo clippy --quiet --locked --workspace --all-targets -- -D warnings"],
