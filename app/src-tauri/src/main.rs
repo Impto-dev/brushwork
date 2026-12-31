@@ -4,6 +4,7 @@
 mod helper;
 mod recovery;
 mod reply;
+mod sharing;
 
 use content::{model::Model, parts, Content};
 use desk::{Desk, Game, Places, APP};
@@ -36,6 +37,8 @@ struct Editor {
     shapes: props::Shapes,
     /// Goes up when another fall is asked for, and then the older one stops.
     falling: AtomicUsize,
+    /// The map that was built for the Workshop.
+    sharing: Mutex<Option<sharing::Ready>>,
     /// Goes up when newer light is asked for, and then older light stops.
     light: AtomicUsize,
 }
@@ -57,6 +60,7 @@ impl Editor {
             models: Mutex::default(),
             shapes: Default::default(),
             falling: AtomicUsize::default(),
+            sharing: Mutex::default(),
             light: AtomicUsize::default(),
         }
     }
@@ -208,7 +212,8 @@ fn light_map(
         .desk
         .content
         .read()
-        .unwrap_or_else(|e| e.into_inner());
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
     let ask = picture::bake::Ask { fine, shadows, off };
     let stop = || editor.light.load(Ordering::Relaxed) != mine;
     let light = picture::bake::bake(&scene, &content, &editor.models, &ask, &stop);
@@ -410,6 +415,7 @@ fn face_texture(face: edit::FaceId, editor: State<Editor>) -> Option<serde_json:
 #[tauri::command]
 fn quit(app: AppHandle, editor: State<Editor>) {
     helper::close(&editor);
+    sharing::clean(&app);
     if let Some(r) = lock(&editor.recovery).as_mut() {
         r.clear();
     }
@@ -423,7 +429,8 @@ fn list_assets(models: bool, editor: State<Editor>) -> Response {
         .desk
         .content
         .read()
-        .unwrap_or_else(|e| e.into_inner());
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
     let (folder, ending) = if models {
         ("models", ".mdl")
     } else {
@@ -438,7 +445,8 @@ fn load_picture(name: String, large: bool, editor: State<Editor>) -> Response {
         .desk
         .content
         .read()
-        .unwrap_or_else(|e| e.into_inner());
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
     Response::new(reply::picture(&content, &name, large))
 }
 
@@ -447,7 +455,7 @@ fn load_picture(name: String, large: bool, editor: State<Editor>) -> Response {
 fn texture_parts(name: String, app: AppHandle) -> Result<parts::Parts, String> {
     let own = scripts::parts_file(&scripts_folder(&app)?);
     let content = &app.state::<Editor>().desk.content;
-    let content = content.read().unwrap_or_else(|e| e.into_inner());
+    let content = content.read().unwrap_or_else(|e| e.into_inner()).clone();
     Ok(parts::find(&content, &own, &name))
 }
 
@@ -480,7 +488,8 @@ fn load_material(name: String, editor: State<Editor>) -> Response {
         .desk
         .content
         .read()
-        .unwrap_or_else(|e| e.into_inner());
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
     Response::new(reply::material(&content, &name))
 }
 
@@ -490,7 +499,8 @@ fn load_model(path: String, skin: usize, editor: State<Editor>) -> Response {
         .desk
         .content
         .read()
-        .unwrap_or_else(|e| e.into_inner());
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
     Response::new(reply::model(Model::load(&content, &path, skin).as_ref()))
 }
 
@@ -505,6 +515,21 @@ struct Built {
 /// Compiles the map as it is now, saved or not, and puts it in the game's maps folder.
 #[tauri::command(async)]
 fn build_map(full: bool, anyway: bool, app: AppHandle) -> Result<Built, String> {
+    let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let (outcome, name) = compile(full, anyway, &app, |built, gmod, name| {
+        let maps = gmod.join("garrysmod/maps");
+        build::install::install(built, &maps, name, &data.join("our-maps.json"))
+    })?;
+    Ok(Built { name, outcome })
+}
+
+/// Compiles the map and hands the finished file to `then`, before everything is cleaned up.
+fn compile<T>(
+    full: bool,
+    anyway: bool,
+    app: &AppHandle,
+    then: impl FnOnce(&Path, &Path, &str) -> Result<T, String>,
+) -> Result<(build::Outcome, Option<T>), String> {
     let editor = app.state::<Editor>();
     let _one = editor
         .desk
@@ -517,11 +542,8 @@ fn build_map(full: bool, anyway: bool, app: AppHandle) -> Result<Built, String> 
         let s = map.as_ref().ok_or(NO_MAP)?;
         (s.map().clone(), s.path.clone())
     };
-    let gmod = lock(&editor.status).gmod.clone();
-    let gmod = gmod.ok_or("Garry's Mod was not found. Choose its folder first.")?;
-    let folders = app.path();
-    let cache = folders.app_cache_dir().map_err(|e| e.to_string())?;
-    let data = folders.app_data_dir().map_err(|e| e.to_string())?;
+    let gmod = found_gmod(&editor)?;
+    let cache = app.path().app_cache_dir().map_err(|e| e.to_string())?;
     let name = build::map_name(path.as_deref());
     let settings = build::Settings {
         gmod: &gmod,
@@ -540,18 +562,21 @@ fn build_map(full: bool, anyway: bool, app: AppHandle) -> Result<Built, String> 
             .desk
             .content
             .read()
-            .unwrap_or_else(|e| e.into_inner());
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         build::build(&map, &content, &settings, &editor.stop_building, &progress)
     };
     let done = outcome.and_then(|outcome| {
-        let maps = gmod.join("garrysmod/maps");
-        let list = data.join("our-maps.json");
-        let install = |built: &PathBuf| build::install::install(built, &maps, &name, &list);
-        let name = outcome.map.as_ref().map(install).transpose()?;
-        Ok(Built { name, outcome })
+        let got = outcome.map.as_deref().map(|m| then(m, &gmod, &name));
+        Ok((outcome.clone(), got.transpose()?))
     });
     let _ = fs::remove_dir_all(settings.folder);
     done
+}
+
+fn found_gmod(editor: &Editor) -> Result<PathBuf, String> {
+    let gmod = lock(&editor.status).gmod.clone();
+    gmod.ok_or("Garry's Mod was not found. Choose its folder first.".into())
 }
 
 #[tauri::command]
@@ -702,6 +727,7 @@ fn main() {
                 return;
             }
             helper::close(&editor);
+            sharing::clean(window.app_handle());
             if let Some(r) = lock(&editor.recovery).as_mut() {
                 r.clear();
             };
@@ -747,7 +773,12 @@ fn main() {
             build_map,
             stop_build,
             game_open,
-            play_map
+            play_map,
+            sharing::share_state,
+            sharing::share_build,
+            sharing::share_save,
+            sharing::share_upload,
+            sharing::share_open
         ])
         .run(tauri::generate_context!())
         .expect("the editor window could not start");

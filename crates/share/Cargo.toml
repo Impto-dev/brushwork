@@ -1,0 +1,17 @@
+[package]
+name = "share"
+description = "Finds what a map needs, packs it and puts it on the Steam Workshop with Garry's Mod's own tools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+content = { path = "../content" }
+scene = { path = "../scene" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+vmf = { path = "../vmf" }
+
+[dev-dependencies]
+build = { path = "../build" }

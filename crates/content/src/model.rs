@@ -39,6 +39,31 @@ impl Model {
     }
 }
 
+/// Every file a model needs, with its materials for all skins.
+pub fn files(content: &Content, path: &str) -> Vec<String> {
+    let path = path.to_lowercase().replace('\\', "/");
+    let Some((stem, mdl)) = path.strip_suffix(".mdl").zip(content.read(&path)) else {
+        return Vec::new();
+    };
+    let endings = [
+        "mdl", "vvd", "phy", "ani", "dx90.vtx", "dx80.vtx", "sw.vtx", "vtx",
+    ];
+    let mut out: Vec<String> = endings.iter().map(|e| format!("{stem}.{e}")).collect();
+    out.retain(|f| content.has(f));
+    let exists = |name: &str| content.has(&format!("materials/{name}.vmt"));
+    let skins = bytes::size(&mdl, 224).unwrap_or(1).clamp(1, 32);
+    let mut names: Vec<String> = (0..skins)
+        .filter_map(|s| materials(&mdl, s, &exists))
+        .flatten()
+        .collect();
+    names.sort();
+    names.dedup();
+    for name in names {
+        out.extend(crate::vmt::Material::files(content, &name));
+    }
+    out
+}
+
 fn materials(mdl: &[u8], skin: usize, exists: &dyn Fn(&str) -> bool) -> Option<Vec<String>> {
     let (textures, texture_at) = (bytes::size(mdl, 204)?, bytes::size(mdl, 208)?);
     let (folders, folder_at) = (bytes::size(mdl, 212)?, bytes::size(mdl, 216)?);

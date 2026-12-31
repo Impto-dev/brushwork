@@ -20,6 +20,8 @@ const BACK_3D = 0x393939;
 const BACK_FLAT = 0x262626;
 const MINOR = 0x333333;
 const MAJOR = 0x454545;
+/** What shows where the sky is, in a picture for the Workshop. */
+const SKY = 0x8badcd;
 const MARKS = { x: "#ec4b5e", y: "#86c232", z: "#4a8ff0", main: "#ffd23f", face: "#ff9a3c", leak: "#ff3b30", snap: "#62d98b", before: "#ffffff" };
 const AXES = [0x9c3b4a, 0x5f8a2b, 0x35659f];
 
@@ -84,6 +86,9 @@ export class Viewport implements Views {
   /** Where things were before they came to rest, for a moment. */
   private trail: { key: number; box: THREE.Vector3[] }[] = [];
   private trailTimer = 0;
+  /** Only the map itself is shown. */
+  private photo = false;
+  private toolSurfaces = false;
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private flatScene = new THREE.Scene();
@@ -221,7 +226,8 @@ export class Viewport implements Views {
   }
 
   showTools(show: boolean) {
-    this.assets.materials.showTools(show);
+    this.toolSurfaces = show;
+    this.assets.materials.showTools(show && !this.photo);
     this.redraw();
   }
 
@@ -292,7 +298,7 @@ export class Viewport implements Views {
   }
 
   /** The 3D view as a small picture, plain or lit. */
-  snapshot(lit: boolean, width: number, height: number): string {
+  snapshot(lit: boolean, width: number, height: number, type: "jpeg" | "png" = "jpeg"): string {
     const pane = this.panes.find((p) => p.id === "3d");
     const { light } = this.assets;
     if (!pane || (lit && !light.lamps)) return "";
@@ -301,7 +307,7 @@ export class Viewport implements Views {
     this.renderer.setScissorTest(false);
     const { clientWidth: w, clientHeight: h } = this.canvas;
     this.renderer.setViewport(0, 0, w, h);
-    this.renderer.setClearColor(BACK_3D);
+    this.renderer.setClearColor(this.photo ? SKY : BACK_3D);
     this.renderer.clear();
     this.draw3d({ ...pane, w, h });
     const small = document.createElement("canvas");
@@ -312,12 +318,30 @@ export class Viewport implements Views {
     light.show(this.look.lit);
     this.world?.relight();
     this.draw();
-    return small.toDataURL("image/jpeg", 0.85);
+    return small.toDataURL(`image/${type}`, width > 400 ? 0.92 : 0.85);
   }
 
   showFloor(show: boolean) {
     this.floor.visible = show;
     this.redraw();
+  }
+
+  /** Hides everything that is not part of the map, to take its picture. Nothing can be changed meanwhile. */
+  setPhoto(on: boolean) {
+    if (on === this.photo) return;
+    this.tools.cancel();
+    this.tools.leave();
+    this.photo = on;
+    (this.scene.fog as THREE.Fog).color.set(on ? SKY : BACK_3D);
+    this.assets.materials.showTools(!on && this.toolSurfaces);
+    if (!on) this.world?.bare(false);
+    this.world?.relight();
+    this.redraw();
+  }
+
+  /** The largest square in the middle of the 3D view. */
+  takePhoto(size: number, type: "jpeg" | "png"): string {
+    return this.snapshot(this.look.lit && !!this.assets.light.lamps, size, size, type);
   }
 
   /** Shows a fall at one moment. */
@@ -337,6 +361,11 @@ export class Viewport implements Views {
     });
     world.pose(new Map(at));
     this.redraw();
+  }
+
+  /** Nothing can be picked or changed now. */
+  private get still() {
+    return !!this.falling || this.photo;
   }
 
   /** Puts everything that fell back. */
@@ -383,12 +412,12 @@ export class Viewport implements Views {
 
   /** Lets the tools use a key first. Says whether they did. */
   key(e: KeyboardEvent): boolean {
-    return this.drag === null && !this.falling && this.tools.key(e);
+    return this.drag === null && !this.still && this.tools.key(e);
   }
 
   /** Whether you are in the middle of drawing, dragging or picking. */
   get busy() {
-    return this.drag?.does === "pick" || this.tools.busy || !!this.falling;
+    return this.drag?.does === "pick" || this.tools.busy || this.still;
   }
 
   /** Whether the keys are flying you around right now. */
@@ -398,7 +427,7 @@ export class Viewport implements Views {
 
   /** Starts a tool where the mouse is, as its key does. Says whether it could. */
   act(name: Act): boolean {
-    return this.drag === null && !this.falling && this.tools.act(name);
+    return this.drag === null && !this.still && this.tools.act(name);
   }
 
   /** Puts what a script shows in the map. */
@@ -614,7 +643,7 @@ export class Viewport implements Views {
       const bottom = height - p.y - p.h;
       this.renderer.setViewport(p.x, bottom, p.w, p.h);
       this.renderer.setScissor(p.x, bottom, p.w, p.h);
-      this.renderer.setClearColor(p.id === "3d" ? BACK_3D : BACK_FLAT);
+      this.renderer.setClearColor(p.id === "3d" ? (this.photo ? SKY : BACK_3D) : BACK_FLAT);
       this.renderer.clear();
       if (p.id === "3d") this.draw3d(p);
       else this.drawFlat(p, this.flat[p.id]);
@@ -632,8 +661,8 @@ export class Viewport implements Views {
       c.beginPath();
       c.rect(pane.x, pane.y, pane.w, pane.h);
       c.clip();
-      const marks = [...(this.falling ? [] : this.tools.marks(pane)), ...this.before()];
-      if (this.leak.length) marks.push({ kind: "line", points: this.leak, color: "leak", wide: true }, { kind: "dot", point: this.leak[0], color: "leak" });
+      const marks = this.photo ? [] : [...(this.falling ? [] : this.tools.marks(pane)), ...this.before()];
+      if (this.leak.length && !this.photo) marks.push({ kind: "line", points: this.leak, color: "leak", wide: true }, { kind: "dot", point: this.leak[0], color: "leak" });
       // Words go last, so nothing covers them.
       for (const m of [...marks.filter((m) => m.kind !== "text"), ...marks.filter((m) => m.kind === "text")]) this.drawMark(c, pane, m);
       c.restore();
@@ -722,6 +751,9 @@ export class Viewport implements Views {
   }
 
   private draw3d(p: Pane) {
+    if (this.photo) this.world?.bare(true);
+    const { visible } = this.floor;
+    this.floor.visible = visible && !this.photo;
     this.fly();
     this.camera.position.copy(this.target).addScaledVector(this.outward(), this.distance);
     this.camera.up.set(0, 0, 1);
@@ -729,6 +761,7 @@ export class Viewport implements Views {
     this.camera.aspect = p.w / p.h;
     this.camera.updateProjectionMatrix();
     this.renderer.render(this.scene, this.camera);
+    this.floor.visible = visible;
   }
 
   private drawFlat(p: Pane, v: FlatView) {
@@ -805,14 +838,14 @@ export class Viewport implements Views {
     const flat = pane.id !== "3d";
     const does = e.button === 0 ? "pick" : flat || (e.button === 1 && e.shiftKey) ? "slide" : e.button === 1 ? "turn" : "look";
     this.drag = { pane, does, x: e.offsetX, y: e.offsetY };
-    if (does === "pick" && !this.falling) this.tools.down(at, e.shiftKey);
+    if (does === "pick" && !this.still) this.tools.down(at, e.shiftKey);
   }
 
   private pointerUp(e: PointerEvent) {
     const d = this.drag;
     const at = this.at(e);
     this.endDrag();
-    if (d?.does === "pick" && at && !this.falling) this.tools.up(at, e.shiftKey);
+    if (d?.does === "pick" && at && !this.still) this.tools.up(at, e.shiftKey);
   }
 
   private pointerMove(e: PointerEvent) {
@@ -820,7 +853,7 @@ export class Viewport implements Views {
     const d = this.drag;
     if (!d || d.does === "pick") {
       const at = this.at(e);
-      if (at && !this.falling) this.tools.move(at, e.shiftKey);
+      if (at && !this.still) this.tools.move(at, e.shiftKey);
       return;
     }
     const dx = e.offsetX - d.x;
@@ -853,7 +886,7 @@ export class Viewport implements Views {
     if (!pane) return;
     // With Shift the wheel counts as sideways. With Ctrl it always zooms.
     const wheel = e.deltaY || e.deltaX;
-    if (!this.drag && !this.falling && wheel && !e.ctrlKey && this.tools.scroll(Math.sign(wheel), e.shiftKey)) return;
+    if (!this.drag && !this.still && wheel && !e.ctrlKey && this.tools.scroll(Math.sign(wheel), e.shiftKey)) return;
     const by = Math.exp(THREE.MathUtils.clamp(wheel, -200, 200) * 0.0015);
     if (pane.id === "3d") this.distance = THREE.MathUtils.clamp(this.distance * by, 16, WORLD * 2);
     else {

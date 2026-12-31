@@ -144,6 +144,17 @@ pub fn read(text: &str, scene: &Scene, out: &mut Vec<Problem>) {
 }
 
 /// For when a compiler stops without a reason we know.
+/// With files from Workshop addons vbsp forgets to close the folders it looked in, and calls that
+/// a failure after the map is done.
+pub fn finished_anyway(text: &str) -> bool {
+    let mut end = text.lines().rev().map(str::trim).filter(|l| !l.is_empty());
+    end.next()
+        .is_some_and(|l| l.contains("unclosed file find handles at shutdown"))
+        && end
+            .find(|l| !l.starts_with("Open find handle:"))
+            .is_some_and(|l| l.ends_with("seconds elapsed"))
+}
+
 pub fn gave_up(tool: &str, text: &str) -> Problem {
     let last = text.lines().map(str::trim).rfind(|l| !l.is_empty());
     let what = match tool {

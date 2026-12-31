@@ -197,6 +197,7 @@ dependencies = [
 name = "brushwork"
 version = "0.0.1"
 dependencies = [
+ "base64 0.22.1",
  "build",
  "content",
  "desk",
@@ -210,6 +211,7 @@ dependencies = [
  "serde",
  "serde_json",
  "session",
+ "share",
  "tauri",
  "tauri-build",
  "vmf",
@@ -3332,6 +3334,18 @@ dependencies = [
  "cfg-if",
  "cpufeatures",
  "digest",
+]
+
+[[package]]
+name = "share"
+version = "0.0.1"
+dependencies = [
+ "build",
+ "content",
+ "scene",
+ "serde",
+ "serde_json",
+ "vmf",
 ]
 
 [[package]]

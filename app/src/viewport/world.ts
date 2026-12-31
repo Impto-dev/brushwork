@@ -471,6 +471,13 @@ export class World {
     return mesh;
   }
 
+  /** Without the boxes and outlines that are only there to edit with. */
+  bare(on: boolean) {
+    for (const m of this.marks.keys()) m.visible = !on;
+    if (this.bulbs && on) this.bulbs.visible = false;
+    this.highlight[0].visible = !on;
+  }
+
   /** A coloured box for every entity that is just a point. */
   private makeMarks() {
     const [lamps, others]: [number[], number[]] = [[], []];

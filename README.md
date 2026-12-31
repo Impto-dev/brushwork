@@ -14,6 +14,9 @@ npx pnpm@10.34.8 dev
 
 `node scripts/check.mjs` runs every check. To run it before each commit: `git config core.hooksPath .githooks`
 
+## Share a map
+**Share** builds the map with the best light, lists what goes along, takes the picture and uploads it with Garry's Mod's own tools. A new upload is hidden until you make it public on Steam. Things from someone else's Workshop addon stay out unless you choose to pack them. An AI can't upload.
+
 ## Let an AI use it
 An AI program such as Claude Code or Codex starts `brushwork-mcp` and can then build, look at, check and compile maps, without a window or in the editor you have open. It runs on your computer, needs no key and doesn't use the internet itself. The pictures and lists it makes do go to the AI you use.
 
@@ -42,6 +45,7 @@ Codex stops waiting after a while, so add `tool_timeout_sec = 1800` under `[mcp_
 - `crates/mcp`: the program that offers those tools over the Model Context Protocol
 - `skill/brushwork`: teaches an AI how to map well
 - `crates/build`: checks a map, runs the game's compilers, explains what they say and starts the game
+- `crates/share`: finds what a map uses, packs it and puts it on the Steam Workshop
 - `crates/content`: finds Garry's Mod and reads its textures, models and Workshop addons
 - `app/src`: the interface
 - `app/src-tauri`: the desktop window

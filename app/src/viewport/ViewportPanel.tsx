@@ -21,6 +21,8 @@ interface Props {
   /** Look past outer walls into the rooms. */
   inside: boolean;
   look: Look;
+  /** Only the map itself, to take its picture. */
+  photo: boolean;
   /** The menu with small pictures is open. */
   peek: boolean;
   /** Lets the rest of the editor move the views. */
@@ -39,7 +41,7 @@ interface Props {
 }
 
 export function ViewportPanel(p: Props) {
-  const { layout, shown, selection, settings, toolSurfaces, floor, inside, look, peek, view, onPointer, onSelect, onCommand, onLight, onLoad, onPin, onPlacing, onFitting, onReport, onNext, onBrush } = p;
+  const { layout, shown, selection, settings, toolSurfaces, floor, inside, look, photo, peek, view, onPointer, onSelect, onCommand, onLight, onLoad, onPin, onPlacing, onFitting, onReport, onNext, onBrush } = p;
   const canvas = useRef<HTMLCanvasElement>(null);
   const overlay = useRef<HTMLCanvasElement>(null);
   const [error, setError] = useState("");
@@ -62,6 +64,7 @@ export function ViewportPanel(p: Props) {
   useEffect(() => view.current?.showTools(toolSurfaces), [view, toolSurfaces]);
   useEffect(() => view.current?.showFloor(floor), [view, floor]);
   useEffect(() => view.current?.lookInside(inside), [view, inside]);
+  useEffect(() => view.current?.setPhoto(photo), [view, photo]);
   useEffect(() => view.current?.setLook(look, peek), [view, look, peek]);
   useEffect(() => view.current?.setTools(settings), [view, settings]);
   useEffect(() => view.current?.setMap(shown?.map ?? null, shown?.fresh ?? true), [view, shown]);

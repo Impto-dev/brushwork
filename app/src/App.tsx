@@ -25,6 +25,7 @@ import { BrushPanel, DropCard, DropPanel, PlacingPanel, RestMenu } from "./PropP
 import { PlaceCard, SnapMenu } from "./Snapping";
 import { CodePanel, ScriptPanel } from "./ScriptPanels";
 import { listScripts, newScript, readScript, saveScript, valuesFor, type Report, type Script, type Setting, type Values } from "./scripts";
+import { PhotoFrame, ShareGuide, SharePanel, UpdateWindow, useShare } from "./SharePanels";
 import { Shelf } from "./Shelf";
 import type { ViewLayout } from "./viewport/layout";
 import { LOOK, type Look } from "./viewport/light";
@@ -168,6 +169,7 @@ export function App() {
   const [coding, setCoding] = useState(false);
   const view = useRef<Viewport | null>(null);
   const map = shown?.map ?? null;
+  const share = useShare(view, about?.path ?? null, about?.versions.at(-1)?.[0] ?? 0, assets);
   const [helper, setHelper] = useState<HelperState>(NOBODY);
   const [showHelper, setShowHelper] = useState(false);
   const atWork = useAtWork(helper);
@@ -594,7 +596,8 @@ export function App() {
       if (action === "play") return used(e.repeat || !map ? undefined : play());
       if (letters) return;
       if (on?.matches("input[type=range]") && ["Home", "End"].includes(code)) return;
-      if (fall && (!action || !LOOKING.includes(action))) return;
+      if (share.photo && code === "Escape") return used(share.setPhoto(false));
+      if ((fall || share.photo) && (!action || !LOOKING.includes(action))) return;
       // Enter on a button presses it.
       const button = on?.closest("button, [role=separator], input") && ["Space", "Enter", "Tab"].includes(code);
       if (!(button && settings.tool === "script") && map && !e.altKey && view.current?.key(e)) return e.preventDefault();
@@ -671,11 +674,29 @@ export function App() {
   useEffect(() => {
     if (shown?.fresh) forget();
   }, [shown, forget]);
-  const goTo = (p: Problem) => {
+  const goTo = (p: Pick<Problem, "keys" | "leak">) => {
     if (p.keys.length) setSelection({ keys: p.keys, faces: [] });
     if (p.leak) view.current?.frameLeak();
     else if (p.keys.length) view.current?.frame(p.keys);
   };
+  /** A map needs a name before it can go to the Workshop. */
+  const openShare = () => {
+    if (share.open) return share.close();
+    setShowHelper(false);
+    setCoding(false);
+    if (about?.path) return share.start();
+    setQuestion({
+      title: "Save your map first?",
+      text: "Its file name becomes the name players see in the game's list of maps, such as gm_my_house.",
+      choices: [{ label: "Cancel" }, { label: "Save", main: true, run: () => void save(false).then((ok) => ok && setShareNext(true)) }],
+    });
+  };
+  const [shareNext, setShareNext] = useState(false);
+  useEffect(() => {
+    if (!shareNext || !about?.path) return;
+    setShareNext(false);
+    share.start();
+  }, [shareNext, about?.path, share]);
   const pickTool = (tool: ToolName) => {
     // Until you pick a prop there is nothing to place.
     if (tool !== "room" && !["select", "move", "rotate", "scale"].includes(tool)) setSelection(NOTHING);
@@ -751,6 +772,11 @@ export function App() {
       <Icon name="fit" /> Fit map
     </button>
   );
+  const lookAt = (p: { keys: number[]; leak: boolean }) => {
+    share.setPhoto(false);
+    goTo(p);
+  };
+  const sharePanel = share.open && share.look === "all" && map && (easy ? <ShareGuide share={share} onGoTo={lookAt} /> : <SharePanel share={share} onGoTo={lookAt} />);
   const code = coding && script && !easy;
   const scriptTip = script?.tool ? (pinned && script.tool.place !== "selection" ? "Change the settings, then put it in the map" : script.tool.tip) : "";
   const wide = code ? sizes.code : sizes.right;
@@ -800,7 +826,7 @@ export function App() {
         </span>
         {about?.changed && <span className="dirty">Not saved</span>}
         <span className="space" />
-        <button aria-pressed={showHelper} onClick={() => setShowHelper(!showHelper)} title="Let an AI build in this map while you watch">
+        <button aria-pressed={showHelper} onClick={() => (share.close(), setShowHelper(!showHelper))} title="Let an AI build in this map while you watch">
           {helper.on ? <i className={`live ${helper.stopped ? "stopped" : ""}`} /> : <Icon name="ai" size={14} />}
           {!helper.on ? "AI" : helper.stopped ? "AI is stopped" : atWork ? "AI is building" : "AI is on"}
         </button>
@@ -817,8 +843,11 @@ export function App() {
             Advanced
           </button>
         </div>
+        <button aria-pressed={share.open} disabled={!map || !game?.gmod || !!building.step} onClick={openShare} title="Put your map on the Steam Workshop">
+          <Icon name="share" size={14} /> Share
+        </button>
         <div className="group">
-          <button className={`primary ${pulse === "play" ? "pulse" : ""}`} disabled={!map || !game?.gmod || !!building.step} onClick={play} title={`Build the map and open it in Garry's Mod${keyFor("play")}`}>
+          <button className={`primary ${pulse === "play" ? "pulse" : ""}`} disabled={!map || !game?.gmod || !!building.step || !!share.doing} onClick={play} title={`Build the map and open it in Garry's Mod${keyFor("play")}`}>
             <Icon name="play" size={12} /> Play in GMod
           </button>
           {!easy && (
@@ -897,14 +926,15 @@ export function App() {
           )}
           <div className={`stage ${layout}`}>
             <ViewportPanel
-              layout={layout}
+              layout={share.photo ? "one" : layout}
               shown={shown}
               selection={selection}
               settings={settings}
               toolSurfaces={toolSurfaces}
               floor={floor}
               inside={inside[mode]}
-              look={look}
+              look={share.photo && !look.lit ? { ...look, lit: true } : look}
+              photo={share.photo}
               peek={showLooks}
               view={view}
               onPointer={setPointer}
@@ -919,9 +949,10 @@ export function App() {
               onNext={onNext}
               onBrush={changeBrush}
             />
-            {map && tool === "script" && scriptTip && <p className="say">{scriptTip}</p>}
-            {easy && map && tool !== "script" && <p className="say">{tool === "entity" && prop ? `Click where the ${fileName(prop).replace(/\.mdl$/, "").replaceAll("_", " ")} should go` : (easyTool(tool)?.tip ?? TIPS[tool])}</p>}
-            {easy && (
+            {share.photo && <PhotoFrame share={share} />}
+            {map && !share.photo && tool === "script" && scriptTip && <p className="say">{scriptTip}</p>}
+            {easy && map && !share.photo && tool !== "script" && <p className="say">{tool === "entity" && prop ? `Click where the ${fileName(prop).replace(/\.mdl$/, "").replaceAll("_", " ")} should go` : (easyTool(tool)?.tip ?? TIPS[tool])}</p>}
+            {easy && !share.photo && (
               <div className="corner" onMouseDown={(e) => e.preventDefault()}>
                 {viewButtons}
                 {lookButtons}
@@ -973,7 +1004,7 @@ export function App() {
             {fitting && <FittingCard fitting={fitting} />}
             {placing && <PlaceCard placing={placing} onAim={(to) => view.current?.aimPlace(to)} onPlace={() => view.current?.endPlace()} onStop={() => view.current?.cancel()} />}
             {showKeys && !easy && <KeysPanel settings={keySettings} onChange={setKeySettings} onClose={() => setShowKeys(false)} />}
-            {!easy && (
+            {!easy && !share.photo && (
               <div className="tools" role="toolbar" aria-label="Tools" aria-orientation="vertical" onMouseDown={(e) => e.preventDefault()}>
                 {TOOLS.map((t) => (
                   <button
@@ -1091,12 +1122,13 @@ export function App() {
       {easy ? (
         <aside className="right">
           {helperPanel}
-          {!helperPanel && guide && <Guide steps={steps(map, about?.done ?? [], begun, played)} onShow={showMe} onHide={() => (localStorage.setItem("guide", "off"), setGuide(false))} />}
-          {map && !helperPanel && scriptPanel}
-          {map && !helperPanel && !scriptPanel && !fall && tool === "entity" && settings.entity.box && (
+          {sharePanel}
+          {!helperPanel && !sharePanel && guide && <Guide steps={steps(map, about?.done ?? [], begun, played)} onShow={showMe} onHide={() => (localStorage.setItem("guide", "off"), setGuide(false))} />}
+          {map && !helperPanel && !sharePanel && scriptPanel}
+          {map && !helperPanel && !sharePanel && !scriptPanel && !fall && tool === "entity" && settings.entity.box && (
             <PlacingPanel prop={prop} placing={settings.placing} onChange={(some) => change({ placing: { ...settings.placing, ...some } })} />
           )}
-          {map && !helperPanel && !scriptPanel && !(tool === "entity" && settings.entity.box) && <EasyPanel map={map} selection={selection} classes={classes} material={settings.material} onCommand={command} onTexture={() => pickTool("paint")} tool={tool} fitted={fitted} onPart={usePart} onFall={startFall} />}
+          {map && !helperPanel && !sharePanel && !scriptPanel && !(tool === "entity" && settings.entity.box) && <EasyPanel map={map} selection={selection} classes={classes} material={settings.material} onCommand={command} onTexture={() => pickTool("paint")} tool={tool} fitted={fitted} onPart={usePart} onFall={startFall} />}
         </aside>
       ) : (
         <>
@@ -1104,6 +1136,8 @@ export function App() {
 
           {helperPanel ? (
             <aside className="right">{helperPanel}</aside>
+          ) : sharePanel ? (
+            <aside className="right">{sharePanel}</aside>
           ) : code ? (
             <aside className="right">
               <CodePanel
@@ -1149,6 +1183,7 @@ export function App() {
         </>
       )}
 
+      {share.open && share.look === "update" && <UpdateWindow share={share} onGoTo={lookAt} />}
       <footer className="status">
         <span><b>Hold right mouse + WASD</b> Fly</span>
         <span><b>Middle mouse</b> Turn</span>

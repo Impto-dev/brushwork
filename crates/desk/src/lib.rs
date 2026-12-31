@@ -17,7 +17,7 @@ use serde_json::{Map, Value};
 use session::Session;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock, RwLockReadGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock};
 
 pub use guide::INTRODUCTION;
 pub use title::{title, Title};
@@ -197,9 +197,10 @@ impl Desk {
         }
     }
 
-    fn content(&self) -> RwLockReadGuard<'_, Content> {
+    fn content(&self) -> Content {
         self.game();
-        self.content.read().unwrap_or_else(|e| e.into_inner())
+        let content = self.content.read();
+        content.unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// A copy of the map as it is now. Copies share everything, so this is cheap.

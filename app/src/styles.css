@@ -310,3 +310,54 @@ kbd { font: inherit; color: var(--muted); }
 .fitting figure { margin: 0; border: 2px solid #4a4a4a; border-radius: 5px; padding: 4px; display: grid; align-content: space-between; justify-items: center; gap: 4px; }
 .fitting figure[aria-current="true"] { border-color: #5b8def; background: #5b8def30; }
 .fitting figcaption { font-size: 12px; white-space: nowrap; }
+
+.share { user-select: none; }
+.share-body { display: grid; gap: 14px; padding: 4px 12px 12px; align-content: start; overflow: auto; }
+.share p, .share label, .share small { color: var(--muted); }
+.share label:not(.check) { display: grid; gap: 5px; }
+.share .check { display: flex; gap: 8px; align-items: flex-start; }
+.share .warn, .share .aside.warn { color: #f0b06a; }
+.share textarea { font: inherit; color: var(--text); background: #1f1f1f; border: 1px solid #454545; border-radius: 4px; padding: 6px 8px; resize: vertical; min-height: 60px; }
+.share .ends { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.share .ends.start { justify-content: flex-start; margin-top: 8px; }
+.share-top { display: flex; gap: 12px; align-items: center; }
+.share-top > div { flex: 1; min-width: 0; }
+.shot { aspect-ratio: 1; border-radius: 6px; flex: none; display: block; object-fit: cover; }
+button.shot { display: grid; place-content: center; justify-items: center; gap: 6px; background: #232323; border: 1px dashed #666; color: var(--muted); padding: 6px; font-size: 12px; }
+.tags { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.tags button { border-radius: 13px; padding: 0 12px; }
+.line { display: flex; gap: 9px; align-items: center; padding: 4px 0; }
+.line > .icon { color: #7ddb95; }
+.line.bad > .icon { color: #f0b06a; }
+.line span { min-width: 0; overflow-wrap: anywhere; }
+.line i { margin-left: auto; font-style: normal; color: var(--muted); text-align: right; flex: none; max-width: 55%; }
+.trouble p { padding-left: 25px; }
+.aside { display: flex; gap: 9px; align-items: flex-start; }
+.aside .icon { margin-top: 1px; }
+.files-head { display: flex; justify-content: space-between; padding-bottom: 6px; }
+.files-head span { color: var(--muted); }
+.share table { border-collapse: collapse; width: 100%; }
+.share td { padding: 6px 4px; border-top: 1px solid #424242; }
+.share td:nth-child(2) { text-align: right; }
+.share td:last-child { text-align: right; color: var(--muted); white-space: nowrap; width: 58px; }
+.share td:last-child .icon { margin-left: auto; color: #f0b06a; }
+.share td.out { opacity: 0.55; text-decoration: line-through; }
+.share td small { display: block; font-size: 12px; overflow-wrap: anywhere; }
+.share td .quiet { padding: 0; min-height: 0; color: var(--text); background: none; text-align: left; justify-content: flex-start; overflow-wrap: anywhere; }
+.share td .quiet:hover:enabled { text-decoration: underline; }
+.share .guide { padding: 0; }
+.share .guide li > div { flex: 1; min-width: 0; padding-top: 2px; }
+.share .guide small { float: right; }
+.share .guide p { margin: 0; }
+.now-body { display: grid; gap: 10px; padding: 8px 0 4px; font-weight: 400; justify-items: start; }
+.now-body > * { max-width: 100%; }
+.now-body > label, .now-body > .line, .now-body > .aside { width: 100%; }
+.doing { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: center; min-height: 26px; }
+.doing progress { grid-column: 1 / -1; width: 100%; height: 6px; accent-color: var(--active); }
+.next { margin: 0; padding-left: 20px; display: grid; gap: 8px; }
+.next .quiet { color: #8ab0f0; display: block; text-align: left; }
+dialog.update { width: 620px; max-width: calc(100vw - 40px); padding: 14px 6px 6px; }
+dialog.update h2 { display: flex; align-items: center; gap: 8px; padding: 0 12px; }
+.photo { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); height: 100%; max-width: 100%; aspect-ratio: 1; box-shadow: 0 0 0 4000px #0009; outline: 3px solid #fff; outline-offset: -3px; pointer-events: none; }
+.photo-buttons { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; gap: 8px; z-index: 2; }
+.photo-buttons button { min-height: 34px; padding: 0 16px; box-shadow: 0 2px 12px #0008; }

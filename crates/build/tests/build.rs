@@ -374,3 +374,13 @@ fn models_that_stand_still_are_taken_by_the_game() {
     assert_eq!(out.problems.iter().filter(wrong).count(), 0);
     fs::remove_file(out.map.unwrap()).unwrap();
 }
+
+#[test]
+fn forgotten_folders_do_not_spoil_a_finished_map() {
+    let end = "\nOpen find handle: C:\\a\\*.*\nFound 1 unclosed file find handles at shutdown! Something is leaking! Check the debug log.\n\n";
+    assert!(log::finished_anyway(&format!(
+        "Writing a.bsp\n0 seconds elapsed{end}"
+    )));
+    assert!(!log::finished_anyway(&format!("Brush 12: bad{end}")));
+    assert!(!log::finished_anyway("0 seconds elapsed\n"));
+}

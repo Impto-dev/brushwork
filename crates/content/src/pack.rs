@@ -28,9 +28,11 @@ pub struct Pack {
     files: HashMap<String, Entry>,
 }
 
-/// Sounds, scripts and so on are left out to save memory.
+/// Scripts and so on are left out to save memory.
 fn wanted(path: &str) -> bool {
-    path.starts_with("materials/") || path.starts_with("models/")
+    ["materials/", "models/", "sound/"]
+        .iter()
+        .any(|f| path.starts_with(f))
 }
 
 fn bad(message: &str) -> io::Error {
@@ -84,6 +86,37 @@ impl Pack {
             unpack_to: Some(cache.into()),
             files: gma_files_growing(head)?,
         })
+    }
+
+    /// Workshop addons are in a folder named after their number.
+    pub fn folder_name(&self) -> String {
+        let folder = self.path.parent().and_then(Path::file_name);
+        folder.unwrap_or_default().to_string_lossy().into()
+    }
+
+    pub fn size(&self, path: &str) -> Option<u64> {
+        let e = self.files.get(path)?;
+        Some(e.preload.len() as u64 + u64::from(e.len))
+    }
+
+    /// The name inside an addon.
+    pub fn title(&self) -> Option<String> {
+        let mut data = Vec::new();
+        let file = File::open(&self.path).ok()?;
+        if self.is_squeezed() {
+            file.take(64 << 10).read_to_end(&mut data).ok()?;
+            let options = Options {
+                allow_incomplete: true,
+                ..Default::default()
+            };
+            let mut stream = Stream::new_with_options(&options, Vec::new());
+            let _ = stream.write_all(&data);
+            data = stream.finish().ok()?;
+        } else {
+            file.take(64 << 10).read_to_end(&mut data).ok()?;
+        }
+        let mut at = gma_names(&data)?;
+        word(&data, &mut at).filter(|t| data.starts_with(b"GMAD") && !t.trim().is_empty())
     }
 
     pub fn len(&self) -> usize {
@@ -232,12 +265,17 @@ fn gma_files_growing(
     }
 }
 
-fn gma_files(d: &[u8]) -> Option<HashMap<String, Entry>> {
-    let version = bytes::u8(d, 4)?;
+/// Where the name, description and author of an addon start.
+fn gma_names(d: &[u8]) -> Option<usize> {
     let mut at = 5 + 16;
-    if version > 1 {
+    if bytes::u8(d, 4)? > 1 {
         while !word(d, &mut at)?.is_empty() {}
     }
+    Some(at)
+}
+
+fn gma_files(d: &[u8]) -> Option<HashMap<String, Entry>> {
+    let mut at = gma_names(d)?;
     for _name_description_author in 0..3 {
         word(d, &mut at)?;
     }

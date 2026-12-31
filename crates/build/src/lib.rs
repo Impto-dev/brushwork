@@ -41,7 +41,7 @@ pub enum Step {
     Light,
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct Outcome {
     /// The finished map, if it got that far.
     pub map: Option<PathBuf>,
@@ -208,7 +208,9 @@ fn run(
         }
     }
     let ok = child.wait().is_ok_and(|e| e.success());
-    Ok((String::from_utf8_lossy(&text).replace("\r", ""), ok))
+    let text = String::from_utf8_lossy(&text).replace("\r", "");
+    let ok = ok || log::finished_anyway(&text);
+    Ok((text, ok))
 }
 
 /// Kinds of entity that must have brushes, in lower case.
