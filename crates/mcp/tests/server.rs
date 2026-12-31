@@ -1,0 +1,69 @@
+//! Starts the real program and talks to it the way AI programs do.
+
+use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock, ProtocolVersion};
+use rmcp::service::{ClientLifecycleMode, ClientServiceExt, RunningService};
+use rmcp::transport::TokioChildProcess;
+use rmcp::RoleClient;
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+
+type Client = RunningService<RoleClient, ()>;
+
+fn folder(name: &str) -> PathBuf {
+    let f = std::env::temp_dir().join(format!("brushwork-mcp-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&f);
+    f
+}
+
+async fn start(maps: &Path, how: ClientLifecycleMode) -> Client {
+    let mut c = tokio::process::Command::new(env!("CARGO_BIN_EXE_brushwork-mcp"));
+    // A folder without the game, so the test is the same on every computer.
+    c.arg("--maps").arg(maps).arg("--gmod").arg(maps);
+    let pipe = TokioChildProcess::new(c).unwrap();
+    ().serve_with_lifecycle(pipe, how).await.unwrap()
+}
+
+async fn call(c: &Client, tool: &'static str, takes: Value) -> CallToolResult {
+    let takes = takes.as_object().unwrap().clone();
+    let ask = CallToolRequestParams::new(tool).with_arguments(takes);
+    c.call_tool(ask).await.unwrap()
+}
+
+fn text(r: &CallToolResult) -> &str {
+    &r.content[0].as_text().unwrap().text
+}
+
+async fn use_it(name: &str, how: ClientLifecycleMode) {
+    let maps = folder(name);
+    let c = start(&maps, how).await;
+    let tools = c.list_all_tools().await.unwrap();
+    assert_eq!(tools.len(), 11);
+    assert!(tools.iter().all(|t| t.input_schema["type"] == "object"));
+    call(&c, "new_map", json!({})).await;
+    let code = "map.room { from = vec(0, 0, 0), to = vec(256, 256, 160) }";
+    let made = call(&c, "run_script", json!({ "code": code })).await;
+    assert!(text(&made).contains("6 blocks"));
+    let wrong = call(&c, "run_script", json!({ "code": "map.nothing()" })).await;
+    assert_eq!(wrong.is_error, Some(true));
+    let picture = call(&c, "take_picture", json!({ "cut": 100, "width": 320 })).await;
+    let ContentBlock::Image(image) = &picture.content[1] else {
+        panic!("no picture");
+    };
+    assert_eq!(image.mime_type, "image/png");
+    let saved = call(&c, "save_map", json!({ "name": "test" })).await;
+    assert_ne!(saved.is_error, Some(true), "{}", text(&saved));
+    assert!(maps.join("test.vmf").is_file());
+    c.cancel().await.unwrap();
+    std::fs::remove_dir_all(maps).unwrap();
+}
+
+#[tokio::test]
+async fn works_with_programs_that_say_hello_first() {
+    use_it("old", ClientLifecycleMode::Initialize).await;
+}
+
+#[tokio::test]
+async fn works_with_programs_that_use_the_newest_version() {
+    let preferred_versions = vec![ProtocolVersion::V_2026_07_28];
+    use_it("new", ClientLifecycleMode::Discover { preferred_versions }).await;
+}

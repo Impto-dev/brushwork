@@ -2,8 +2,8 @@
 //! Each running editor has its own folder and holds a lock in it. A folder nobody holds
 //! was left behind by an editor that did not close properly.
 
-use crate::session::{stamp, write_safely, Session};
 use serde::{Deserialize, Serialize};
+use session::{stamp, write_safely, Session};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
@@ -124,12 +124,12 @@ fn abandoned(folder: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::tests::folder;
     use edit::Command;
 
     #[test]
     fn unsaved_work_comes_back() {
-        let root = folder("recovery");
+        let root = std::env::temp_dir().join(format!("gme-recovery-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
         let file = root.join("a.vmf");
         fs::write(&file, "world\n{\n}\n").unwrap();
         let mut s = Session::open(&file).unwrap();

@@ -1,0 +1,19 @@
+[package]
+name = "brushwork-mcp"
+description = "Lets an AI helper use Brushwork without a window, over the Model Context Protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+base64 = "0.22"
+content = { path = "../content" }
+desk = { path = "../desk" }
+dirs = "6"
+rmcp = { version = "3.17.1", default-features = false, features = ["base64", "server", "transport-io"] }
+tokio = { version = "1", features = ["macros", "process", "rt-multi-thread", "sync"] }
+
+[dev-dependencies]
+rmcp = { version = "3.17.1", default-features = false, features = ["base64", "client", "transport-child-process"] }
+serde_json = "1"

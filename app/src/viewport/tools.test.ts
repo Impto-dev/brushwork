@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { beforeEach, expect, it } from "vitest";
 import type { Command } from "../commands";
 import { AXIS } from "./geometry";
-import { Tools, type Selection, type ToolSettings, type Views } from "./tools";
+import { LAMP, Tools, type Selection, type ToolSettings, type Views } from "./tools";
 import type { World } from "./world";
 
 // One block, 64 wide, seen from the top. One pixel is one unit, and 0 0 is in the corner.
@@ -217,4 +217,10 @@ it("shows right away what a script does to what is selected", () => {
   use({ tool: "select" });
   expect(shown.at(-1)).toBeNull();
   expect(pinned).toEqual([true, false]);
+});
+
+it("gives a new lamp a fade, or it would shine just as strong at any distance", () => {
+  const set = Object.fromEntries(LAMP);
+  expect(Number(set._fifty_percent_distance)).toBeGreaterThan(0);
+  expect(Number(set._zero_percent_distance)).toBeGreaterThan(Number(set._fifty_percent_distance));
 });

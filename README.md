@@ -14,11 +14,30 @@ npx pnpm@10.34.8 dev
 
 `node scripts/check.mjs` runs every check. To run it before each commit: `git config core.hooksPath .githooks`
 
+## Let an AI use it
+`brushwork-mcp` is Brushwork without a window. An AI program such as Claude Code or Codex starts it and can then build, look at, check and compile maps. It runs on your computer, needs no key and doesn't use the internet itself. The pictures and lists it makes do go to the AI you use.
+
+- It saves only in one folder (`Documents\Brushwork`, or the one after `--maps`) and keeps the old version of every map it saves over. It can read `.vmf` files anywhere.
+- It can't start the game or put maps in it. Open the map in Brushwork and press Play.
+
+```
+cargo build --release -p brushwork-mcp
+claude mcp add --scope user brushwork -- <full path>\target\release\brushwork-mcp.exe
+codex mcp add brushwork -- <full path>\target\release\brushwork-mcp.exe
+```
+
+Codex stops waiting after a while, so add `tool_timeout_sec = 1800` under `[mcp_servers.brushwork]` in its `config.toml` for long compiles. The mapping skill is in `skill/brushwork`. Copy that folder to `~/.claude/skills` for Claude Code. Other programs get the same text from the `guide` tool.
+
 ## Where things are
 - `crates/vmf`: reads and writes map files without changing anything you didn't edit
 - `crates/scene`: turns brushes and terrain into shapes to draw
 - `crates/edit`: every change you can make to a map, and the check that brushes stay valid
 - `crates/script`: runs Lua tools that use those changes. They can reach only the open map. The ready-made ones are in `crates/script/tools`
+- `crates/session`: the open map with undo and safe saving, and where scripts are kept
+- `crates/picture`: draws a map without a window or graphics card
+- `crates/desk`: the tools an AI gets
+- `crates/mcp`: the program that offers those tools over the Model Context Protocol
+- `skill/brushwork`: teaches an AI how to map well
 - `crates/build`: checks a map, runs the game's compilers, explains what they say and starts the game
 - `crates/content`: finds Garry's Mod and reads its textures, models and Workshop addons
 - `app/src`: the interface

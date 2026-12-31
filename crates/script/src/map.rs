@@ -1,8 +1,11 @@
 //! What a script can do to a map. Each function is one of the editor's own commands.
 
-use crate::{Call, Model, Models, Outcome, Shared};
-use edit::{Batch, Command, Way};
-use mlua::{Error, FromLua, Lua, MultiValue, Result, Table, UserData, Value, Variadic, Vector};
+use crate::{Call, Game, Model, Outcome, Shared};
+use edit::{Batch, Command, FaceId, Way};
+use mlua::{
+    Error, FromLua, FromLuaMulti, Function, IntoLuaMulti, Lua, MultiValue, Result, Table, UserData,
+    Value, Variadic, Vector,
+};
 use scene::math::*;
 use std::collections::{HashMap, HashSet};
 use vmf::{Block, Document};
@@ -22,7 +25,7 @@ pub struct Run {
     selected: Vec<u32>,
     log: Vec<String>,
     material: String,
-    models: Models,
+    game: Game,
     known: HashMap<String, Option<Model>>,
     ground: Option<Vec<[Vec3; 3]>>,
     count: usize,
@@ -43,7 +46,7 @@ pub fn entity_of(map: &Document, key: u32) -> Option<u32> {
 }
 
 impl Run {
-    pub fn new(map: &Document, call: &Call, models: Models) -> Run {
+    pub fn new(map: &Document, call: &Call, game: Game) -> Run {
         Run {
             batch: Some(Batch::new(map)),
             made: Vec::new(),
@@ -55,7 +58,7 @@ impl Run {
                 .collect(),
             log: Vec::new(),
             material: call.material.clone(),
-            models,
+            game,
             known: HashMap::new(),
             ground: None,
             count: 0,
@@ -123,7 +126,7 @@ impl Run {
     }
 
     fn model(&mut self, path: &str) -> Option<Model> {
-        let models = self.models.clone();
+        let models = self.game.model.clone();
         *self
             .known
             .entry(path.into())
@@ -383,6 +386,47 @@ fn shared(lua: &Lua) -> Result<Shared> {
     }
 }
 
+/// Everything a hole goes through when nothing is named: walls and details, but no doors or triggers.
+fn walls(map: &Document) -> Vec<u32> {
+    let detail = map.blocks("entity").filter(|e| {
+        e.get("classname")
+            .is_some_and(|c| c.eq_ignore_ascii_case("func_detail"))
+    });
+    let world = map.blocks("world").flat_map(|w| w.blocks("solid"));
+    world.chain(detail).map(Block::key).collect()
+}
+
+/// The sides of these things that face one way, or all of them.
+fn facing(map: &Document, keys: &[u32], side: Option<&str>) -> Result<Vec<FaceId>> {
+    let fits = |n: Vec3| match side {
+        None => true,
+        Some("top") => n[2] > 0.7,
+        Some("bottom") => n[2] < -0.7,
+        Some("sides") => n[2].abs() <= 0.7,
+        Some("x") => n[0] > 0.7,
+        Some("-x") => n[0] < -0.7,
+        Some("y") => n[1] > 0.7,
+        Some("-y") => n[1] < -0.7,
+        _ => false,
+    };
+    if side.is_some_and(|s| !["top", "bottom", "sides", "x", "-x", "y", "-y"].contains(&s)) {
+        return fail("The side is top, bottom, sides, x, -x, y or -y.");
+    }
+    let mut out = Vec::new();
+    for key in keys {
+        let Some(b) = map.find(*key) else {
+            return fail(GONE);
+        };
+        let own = b.name().eq_ignore_ascii_case("solid").then_some(b);
+        for s in own.into_iter().chain(b.blocks("solid")) {
+            let all = scene::brush::sides(s).into_iter().enumerate();
+            let mine = all.filter(|(_, (_, s))| fits(s.normal));
+            out.extend(mine.map(|(side, _)| FaceId { key: s.key(), side }));
+        }
+    }
+    Ok(out)
+}
+
 /// The far side of a circle, with 0 degrees along X.
 fn round(at: Vec3, degrees: f64, radius: f64) -> Vec3 {
     let a = degrees.to_radians();
@@ -392,6 +436,35 @@ fn round(at: Vec3, degrees: f64, radius: f64) -> Vec3 {
 pub fn add_all(points: &[Vec3], by: Vec3) -> Vec<Vec3> {
     let far = points.iter().map(|p| add(*p, by));
     points.iter().copied().chain(far).collect()
+}
+
+/// A function that says so when it is given more than it uses, such as a filter for `map.all`.
+fn counted<A: FromLuaMulti, R: IntoLuaMulti>(
+    lua: &Lua,
+    name: &'static str,
+    f: impl Fn(&Lua, A) -> Result<R> + 'static,
+) -> Result<Function> {
+    let most = match name {
+        "made" | "selected" | "all" => 0,
+        "fit" | "move" | "copy" | "set" | "tie" => 2,
+        "paint" | "swap" | "turn" => 3,
+        _ => 1,
+    };
+    lua.create_function(move |lua, given: MultiValue| {
+        if given.len() > most {
+            return match (name, most) {
+                ("all", _) => {
+                    fail("map.all takes nothing. To pick some, use map.find(\"light\") or a loop.")
+                }
+                (_, 0) => fail(format!("map.{name} takes nothing.")),
+                _ => fail(format!(
+                    "map.{name} takes at most {most}, not {}.",
+                    given.len()
+                )),
+            };
+        }
+        f(lua, A::from_lua_multi(given, lua)?)
+    })
 }
 
 pub fn install(lua: &Lua, run: Option<Shared>) -> Result<()> {
@@ -428,7 +501,7 @@ pub fn install(lua: &Lua, run: Option<Shared>) -> Result<()> {
     /// Adds one function to `map`.
     macro_rules! give {
         ($name:literal, $f:expr) => {
-            map.set($name, lua.create_function($f)?)?;
+            map.set($name, counted(lua, $name, $f)?)?;
         };
     }
     give!("block", |lua, t: Value| {
@@ -635,13 +708,57 @@ pub fn install(lua: &Lua, run: Option<Shared>) -> Result<()> {
     });
 
     // Changing things
-    give!("paint", |lua, (what, material): (Value, String)| {
-        let keys = keys(&what)?;
-        shared(lua)?.borrow_mut().run(Command::Paint {
-            faces: vec![],
+    give!("paint", |lua,
+                    (what, material, side): (
+        Value,
+        String,
+        Option<String>
+    )| {
+        let mut keys = keys(&what)?;
+        let run = shared(lua)?;
+        let mut run = run.borrow_mut();
+        let mut faces = Vec::new();
+        if let Some(side) = side {
+            faces = facing(run.map()?, &keys, Some(&side))?;
+            keys.clear();
+        }
+        run.run(Command::Paint {
+            faces,
             keys,
             material,
         })?;
+        Ok(())
+    });
+    give!("fit", |lua, (what, side): (Value, Option<String>)| {
+        let keys = keys(&what)?;
+        let run = shared(lua)?;
+        let mut run = run.borrow_mut();
+        let faces = facing(run.map()?, &keys, side.as_deref())?;
+        for face in faces {
+            let solid = run.map()?.find(face.key);
+            let side = solid.and_then(|s| s.blocks("side").nth(face.side));
+            let name = side.and_then(|s| s.get("material")).unwrap_or_default();
+            let Some(shown) = (run.game.texture)(&name) else {
+                return fail(format!("The size of {name} is not known."));
+            };
+            run.run(Command::FitTexture {
+                faces: vec![face],
+                size: shown.size,
+                start: shown.start,
+            })?;
+        }
+        Ok(())
+    });
+    give!("hole", |lua, t: Value| {
+        let g = Given::read(t, "map.hole", &["from", "to", "through"])?;
+        let (low, high) = (g.place("from")?, g.place("to")?);
+        let run = shared(lua)?;
+        let mut run = run.borrow_mut();
+        let keys = match g.table.get::<Value>("through")? {
+            Value::Nil => walls(run.map()?),
+            v => keys(&v)?,
+        };
+        run.run(Command::CutOut { keys, low, high })?;
         Ok(())
     });
     give!("swap", |lua,

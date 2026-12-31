@@ -211,6 +211,13 @@ fn run(
     Ok((String::from_utf8_lossy(&text).replace("\r", ""), ok))
 }
 
+/// Kinds of entity that must have brushes, in lower case.
+pub fn solid_kinds(gmod: &Path) -> HashSet<String> {
+    let all = content::fgd::load(gmod).into_iter();
+    let solid = all.filter(|c| c.solid);
+    solid.map(|c| c.name.to_lowercase()).collect()
+}
+
 /// A name the compilers and the game's console can handle.
 pub fn map_name(path: Option<&Path>) -> String {
     let stem = path.and_then(Path::file_stem).unwrap_or_default();

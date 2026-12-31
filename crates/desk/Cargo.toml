@@ -1,0 +1,19 @@
+[package]
+name = "desk"
+description = "What an AI helper can do with a map: look, change, check, build and save"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+build = { path = "../build" }
+content = { path = "../content" }
+picture = { path = "../picture" }
+scene = { path = "../scene" }
+schemars = "1"
+script = { path = "../script" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+session = { path = "../session" }
+vmf = { path = "../vmf" }

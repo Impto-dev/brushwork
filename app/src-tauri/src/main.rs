@@ -3,21 +3,19 @@
 
 mod recovery;
 mod reply;
-mod scripts;
-mod session;
 
 use content::{model::Model, Content};
 use edit::Command;
 use recovery::{Found, Recovery};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use session::scripts::{self, Report};
 use session::Session;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard, RwLock};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
+use std::time::Duration;
 use std::{fs, thread};
 use tauri::{ipc::Response, AppHandle, Emitter, Manager, State, WebviewWindow, WindowEvent};
 
@@ -25,7 +23,7 @@ use tauri::{ipc::Response, AppHandle, Emitter, Manager, State, WebviewWindow, Wi
 struct Editor {
     map: Mutex<Option<Session>>,
     recovery: Mutex<Option<Recovery>>,
-    content: RwLock<Content>,
+    content: Arc<RwLock<Content>>,
     status: Mutex<GameStatus>,
     /// Held while a map is being built, so there is never more than one.
     building: Mutex<()>,
@@ -124,17 +122,6 @@ enum Change {
     Edit(Command),
 }
 
-/// What a script did, for the result line.
-#[derive(Serialize)]
-struct Report {
-    name: String,
-    brushes: usize,
-    entities: usize,
-    changed: usize,
-    log: Vec<String>,
-    ms: u64,
-}
-
 fn run_script(
     app: &AppHandle,
     map: &vmf::Document,
@@ -142,30 +129,7 @@ fn run_script(
     call: &script::Call,
 ) -> Result<(edit::Applied, Report), String> {
     let code = scripts::code(&scripts_folder(app)?, id)?;
-    let own = app.clone();
-    let models = move |path: &str| {
-        let editor = own.state::<Editor>();
-        let content = editor.content.read().unwrap_or_else(|e| e.into_inner());
-        let m = Model::load(&content, path, 0)?;
-        // Eight numbers for each point. The third is its height.
-        let low = m.vertices.iter().skip(2).step_by(8);
-        Some(script::Model {
-            low: low.fold(0.0, |a: f32, b| a.min(*b)).into(),
-            still: m.still,
-            moves: m.moves,
-        })
-    };
-    let start = Instant::now();
-    let done = script::run(&code, map, call, Rc::new(models)).map_err(|p| p.to_string())?;
-    let report = Report {
-        name: script::read(&code).map_or("Script".into(), |t| t.name),
-        brushes: done.brushes,
-        entities: done.entities,
-        changed: done.changed,
-        log: done.log,
-        ms: start.elapsed().as_millis() as u64,
-    };
-    Ok((done.applied, report))
+    scripts::run(&code, map, call, &app.state::<Editor>().content)
 }
 
 /// What a change would do, without doing it. Only the changed things are sent.
@@ -431,11 +395,6 @@ fn build_map(full: bool, anyway: bool, app: AppHandle) -> Result<Built, String> 
     let cache = folders.app_cache_dir().map_err(|e| e.to_string())?;
     let data = folders.app_data_dir().map_err(|e| e.to_string())?;
     let name = build::map_name(path.as_deref());
-    let classes = content::fgd::load(&gmod);
-    let solid = classes
-        .into_iter()
-        .filter(|c| c.solid)
-        .map(|c| c.name.to_lowercase());
     let settings = build::Settings {
         gmod: &gmod,
         // Two editors must not build in the same place.
@@ -443,7 +402,7 @@ fn build_map(full: bool, anyway: bool, app: AppHandle) -> Result<Built, String> 
         name: &name,
         full,
         anyway,
-        solid: &solid.collect(),
+        solid: &build::solid_kinds(&gmod),
     };
     let progress = |step: build::Step, tenths: u8| {
         let _ = app.emit("building", json!({ "step": step, "tenths": tenths }));

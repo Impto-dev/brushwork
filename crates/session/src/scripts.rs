@@ -1,11 +1,15 @@
 //! Where scripts are kept. The ready-made ones are part of the program and never change.
 //! The user's own are plain `.lua` files in one folder.
 
-use crate::session::write_safely;
+use crate::write_safely;
+use content::{look, model, Content};
 use script::{Tool, BUILT_IN, NEW};
 use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::{Arc, RwLock};
+use std::time::Instant;
 
 /// In front of the name of a ready-made script. A file name cannot have a colon.
 const OURS: &str = "ready:";
@@ -99,6 +103,72 @@ pub fn create(folder: &Path) -> Result<String, String> {
     save(folder, &id, NEW)
 }
 
+/// What a script did, for the result line.
+#[derive(Debug, Serialize)]
+pub struct Report {
+    pub name: String,
+    pub brushes: usize,
+    pub entities: usize,
+    pub changed: usize,
+    pub log: Vec<String>,
+    pub ms: u64,
+}
+
+/// Runs a script on a copy of the map. `Session::put` makes the result real.
+pub fn run(
+    code: &str,
+    map: &vmf::Document,
+    call: &script::Call,
+    content: &Arc<RwLock<Content>>,
+) -> Result<(edit::Applied, Report), String> {
+    let start = Instant::now();
+    let done = script::run(code, map, call, game(content)).map_err(|p| p.to_string())?;
+    let report = Report {
+        name: script::read(code).map_or("Script".into(), |t| t.name),
+        brushes: done.brushes,
+        entities: done.entities,
+        changed: done.changed,
+        log: done.log,
+        ms: start.elapsed().as_millis() as u64,
+    };
+    Ok((done.applied, report))
+}
+
+/// What a script may learn from the game's files.
+fn game(content: &Arc<RwLock<Content>>) -> script::Game {
+    let (a, b) = (content.clone(), content.clone());
+    let model = move |path: &str| {
+        let content = a.read().unwrap_or_else(|e| e.into_inner());
+        let m = model::Model::load(&content, path, 0)?;
+        // Eight numbers for each point. The third is its height.
+        let low = m.vertices.iter().skip(2).step_by(8);
+        Some(script::Model {
+            low: low.fold(0.0, |a: f32, b| a.min(*b)).into(),
+            still: m.still,
+            moves: m.moves,
+        })
+    };
+    let texture = move |name: &str| {
+        let content = b.read().unwrap_or_else(|e| e.into_inner());
+        if content.is_empty() {
+            // Without the game any size will do.
+            return Some(script::Shown {
+                start: [0.0; 2],
+                size: [512.0; 2],
+            });
+        }
+        let [left, top, right, bottom] = look::shown(&look::picture(&content, name, 512)?);
+        Some(script::Shown {
+            start: [left, top],
+            size: [right - left, bottom - top],
+        })
+    };
+    script::Game {
+        model: Rc::new(model),
+        texture: Rc::new(texture),
+    }
+}
+
 /// A name that no file has yet.
 fn free(folder: &Path, name: &str) -> Result<String, String> {
     let more = (2..1000).map(|n| format!("{name}_{n}"));
@@ -114,7 +184,7 @@ mod tests {
 
     #[test]
     fn own_scripts_are_files_and_ready_made_ones_never_change() {
-        let f = crate::session::tests::folder("scripts");
+        let f = crate::tests::folder("scripts");
         assert_eq!(list(&f).len(), BUILT_IN.len());
         let mine = create(&f).unwrap();
         assert_eq!(

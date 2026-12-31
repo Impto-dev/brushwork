@@ -1,0 +1,204 @@
+[
+  {
+    "title": "About the tool",
+    "rows": [
+      [
+        "tool { name = \"Tower\", about = \"…\", place = \"point\", tip = \"…\" }",
+        "place is point, line, area or selection. It decides what build gets."
+      ],
+      [
+        "setting.number(\"Height\", 128, 16, 512, 8)",
+        "A slider: start, lowest, highest, step."
+      ],
+      [
+        "setting.check(\"With a roof\", true)",
+        "A tick box."
+      ],
+      [
+        "setting.choice(\"Shape\", { \"round\", \"square\" })",
+        "A list to pick from."
+      ],
+      [
+        "setting.texture(\"Texture\", \"brick/brickfloor001a\")",
+        "Picked from the shelf."
+      ],
+      [
+        "setting.model(\"Prop\", \"models/…mdl\")",
+        "Picked from the shelf."
+      ]
+    ]
+  },
+  {
+    "title": "Where it builds",
+    "rows": [
+      [
+        "function build(at, s)",
+        "point: the spot you clicked."
+      ],
+      [
+        "function build(from, to, s)",
+        "line: both ends."
+      ],
+      [
+        "function build(low, high, s)",
+        "area: two corners."
+      ],
+      [
+        "function build(things, s)",
+        "selection: a list of what is selected."
+      ],
+      [
+        "s.Height, s[\"With a roof\"]",
+        "The settings."
+      ]
+    ]
+  },
+  {
+    "title": "Places and numbers",
+    "rows": [
+      [
+        "vec(x, y, z)",
+        "A place or a direction. Add them, or multiply by a number. Has .x .y .z"
+      ],
+      [
+        "up",
+        "The same as vec(0, 0, 1)."
+      ],
+      [
+        "way(degrees)",
+        "A direction on the floor. way(90) * 64 is 64 units along Y."
+      ],
+      [
+        "map.ground(at)",
+        "The floor below a place, or nil."
+      ],
+      [
+        "math.random(1, 6)",
+        "The same numbers each run. math.randomseed(n) gives others."
+      ]
+    ]
+  },
+  {
+    "title": "Make things",
+    "rows": [
+      [
+        "map.block { from = a, to = b, texture = s.Texture }",
+        "A square block between two corners."
+      ],
+      [
+        "map.shape { points = { a, b, c }, by = up * 64 }",
+        "Any flat shape, pulled along by. Without by, a block around all points."
+      ],
+      [
+        "map.wedge { at = at, from = 0, to = 30, radius = 128, inner = 32, tall = 8 }",
+        "A slice of a circle. from and to are degrees."
+      ],
+      [
+        "map.pillar { at = at, radius = 16, tall = 128, sides = 12 }",
+        "A round pillar."
+      ],
+      [
+        "map.room { from = a, to = b, wall = 16 }",
+        "A closed room."
+      ],
+      [
+        "map.stairs { from = a, to = b, up = \"x\" }",
+        "Climbs towards \"x\", \"-x\", \"y\" or \"-y\". map.ramp is the same."
+      ],
+      [
+        "map.prop { model = s.Prop, at = at, turn = 90, pushed = true }",
+        "A prop that stands on the spot."
+      ],
+      [
+        "map.entity { class = \"light\", at = at, values = { _light = \"255 255 255 300\" } }",
+        "Anything else."
+      ]
+    ]
+  },
+  {
+    "title": "Change things",
+    "rows": [
+      [
+        "map.detail()",
+        "Turns every block made so far into one func_detail."
+      ],
+      [
+        "map.tie(\"func_door\", things)",
+        "Makes blocks into an entity. map.untie(things) turns them back."
+      ],
+      [
+        "map.move(things, vec(0, 0, 64))",
+        "Moves them."
+      ],
+      [
+        "map.turn(things, 90, at)",
+        "Turns them around a place."
+      ],
+      [
+        "map.copy(things, vec(128, 0, 0))",
+        "Gives back the copies."
+      ],
+      [
+        "map.paint(things, texture)",
+        "Puts a texture on every side."
+      ],
+      [
+        "map.paint(things, texture, \"top\")",
+        "Only sides facing \"top\", \"bottom\", \"sides\", \"x\", \"-x\", \"y\" or \"-y\"."
+      ],
+      [
+        "map.fit(things, \"x\")",
+        "Stretches the texture so it covers a side exactly once, such as on a door. Unused black edges are left out. Without a side, all of them."
+      ],
+      [
+        "map.hole { from = a, to = b }",
+        "Cuts a doorway or window through walls: everything inside the box goes. through = things cuts only those."
+      ],
+      [
+        "map.swap(old, new, things)",
+        "Swaps a texture. Gives back how many changed."
+      ],
+      [
+        "map.set(things, { targetname = \"door1\" })",
+        "Changes settings of entities."
+      ],
+      [
+        "map.remove(things)",
+        "Deletes them."
+      ]
+    ]
+  },
+  {
+    "title": "Find things",
+    "rows": [
+      [
+        "map.made()",
+        "Everything this run made."
+      ],
+      [
+        "map.selected()",
+        "What is selected."
+      ],
+      [
+        "map.all()",
+        "Everything in the map."
+      ],
+      [
+        "map.find(\"light\")",
+        "By class or by name."
+      ],
+      [
+        "thing.low, .high, .size, .middle, .at",
+        "Where it is. Also .class, .name, .texture, .model"
+      ],
+      [
+        "thing:get(\"speed\")",
+        "One of its values."
+      ],
+      [
+        "print(\"hello\")",
+        "Shows a line in the result."
+      ]
+    ]
+  }
+]

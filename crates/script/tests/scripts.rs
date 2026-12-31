@@ -1,19 +1,26 @@
 use scene::math::*;
-use script::{read, run, Call, Model, Models, Outcome, Place, Setting, BUILT_IN, NEW};
+use script::{read, run, Call, Game, Model, Outcome, Place, Setting, BUILT_IN, NEW};
 use serde_json::json;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Instant;
 use vmf::Document;
 
-fn models() -> Models {
-    Rc::new(|path| {
-        path.contains("crate").then_some(Model {
-            low: -20.0,
-            still: false,
-            moves: true,
-        })
-    })
+fn game() -> Game {
+    let crates = Model {
+        low: -20.0,
+        still: false,
+        moves: true,
+    };
+    Game {
+        model: Rc::new(move |path| path.contains("crate").then_some(crates)),
+        texture: Rc::new(|name| {
+            let start = [0.0, if name.contains("edge") { 64.0 } else { 0.0 }];
+            let size = [256.0, 512.0 - start[1]];
+            name.contains("door")
+                .then_some(script::Shown { start, size })
+        }),
+    }
 }
 
 fn call(at: &[Vec3]) -> Call {
@@ -25,7 +32,7 @@ fn call(at: &[Vec3]) -> Call {
 }
 
 fn go(code: &str, map: &Document, call: &Call) -> Outcome {
-    let out = run(code, map, call, models()).unwrap_or_else(|p| panic!("{p}\n{code}"));
+    let out = run(code, map, call, game()).unwrap_or_else(|p| panic!("{p}\n{code}"));
     // What the file says is what counts, so read it back.
     let again = Document::parse(&out.applied.map.to_bytes()).unwrap();
     assert!(scene::build(&again).items.iter().all(|i| !i.broken));
@@ -37,7 +44,7 @@ fn build(body: &str) -> String {
 }
 
 fn wrong(code: &str, call: &Call) -> String {
-    match run(code, &edit::new_map(), call, models()) {
+    match run(code, &edit::new_map(), call, game()) {
         Err(p) => p.to_string(),
         Ok(_) => panic!("this should not work: {code}"),
     }
@@ -328,7 +335,7 @@ fn scripts_are_quick_on_real_maps() {
                 code(name),
                 &map,
                 &call(&[[0.0; 3], [900.0, 400.0, 0.0]]),
-                models(),
+                game(),
             );
             let took = start.elapsed();
             assert!(
@@ -338,4 +345,79 @@ fn scripts_are_quick_on_real_maps() {
             println!("{:?} {name}: {took:?}", path.file_name().unwrap());
         }
     }
+}
+
+#[test]
+fn rooms_get_doorways_and_different_floors() {
+    let body = r#"
+  local a = map.room { from = vec(0, 0, 0), to = vec(256, 256, 160), texture = "wall" }
+  map.room { from = vec(256, 0, 0), to = vec(512, 256, 160), texture = "wall" }
+  map.paint(a, "floor", "top")
+  map.hole { from = vec(230, 100, 16), to = vec(280, 148, 120) }"#;
+    let out = go(&build(body), &edit::new_map(), &call(&HERE));
+    let s = scene::build(&out.applied.map);
+    // Two of twelve walls became three parts each.
+    assert_eq!(s.items.len(), 16);
+    let floor = s.materials.iter().position(|m| m == "floor").unwrap();
+    let up = s.faces.as_chunks::<4>().0.iter().filter(|f| {
+        let first = s.indices[f[1] as usize] as usize * 9;
+        s.items[f[0] as usize].materials.contains(&floor) && s.vertices[first + 5] > 0.9
+    });
+    assert!(up.count() > 0);
+    let bad = wrong(
+        &build("map.paint(map.block { from = at, to = vec(9, 9, 9) }, 'a', 'left')"),
+        &call(&HERE),
+    );
+    assert!(bad.contains("top, bottom"), "{bad}");
+}
+
+#[test]
+fn a_texture_can_cover_a_door_exactly_once() {
+    for (texture, start) in [("wood/door", 0.0), ("wood/door_edge", 64.0)] {
+        covers_once(texture, start);
+    }
+}
+
+fn covers_once(texture: &str, start: f32) {
+    let body = r#"
+  local door = map.block { from = vec(100, 33, 17), to = vec(156, 41, 123), texture = "wood/door" }
+  map.fit(door, "-y")"#;
+    let body = body.replace("wood/door", texture);
+    let out = go(&build(&body), &edit::new_map(), &call(&HERE));
+    let s = scene::build(&out.applied.map);
+    let face = s
+        .faces
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .find(|f| s.vertices[s.indices[f[1] as usize] as usize * 9 + 4] < -0.9);
+    let face = face.unwrap();
+    let points = &s.indices[face[1] as usize..(face[1] + face[2]) as usize];
+    for (n, start, size) in [(6, 0.0, 256.0), (7, start, 512.0 - start)] {
+        let all = points.iter().map(|i| s.vertices[*i as usize * 9 + n]);
+        let (low, high) = all.fold((f32::MAX, f32::MIN), |a, b| (a.0.min(b), a.1.max(b)));
+        assert!(
+            (high - low - size).abs() < 0.5 && (low - start).abs() < 0.5,
+            "{low} {high}"
+        );
+    }
+    let bad = wrong(
+        &build("map.fit(map.block { from = at, to = vec(9, 9, 9), texture = 'odd' })"),
+        &call(&HERE),
+    );
+    assert!(bad.contains("size of odd"), "{bad}");
+}
+
+#[test]
+fn a_filter_that_would_be_ignored_is_refused() {
+    let bad = wrong(
+        &build("map.remove(map.all({ class = 'light' }))"),
+        &call(&HERE),
+    );
+    assert!(
+        bad.contains("map.all takes nothing") && bad.contains("map.find"),
+        "{bad}"
+    );
+    let bad = wrong(&build("map.detail(map.made(), 1)"), &call(&HERE));
+    assert!(bad.contains("map.detail takes at most 1, not 2"), "{bad}");
 }

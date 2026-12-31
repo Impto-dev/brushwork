@@ -73,6 +73,12 @@ pub enum Command {
         point: Vec3,
         normal: Vec3,
     },
+    /// Takes everything inside a box out of brushes, for doorways and windows.
+    CutOut {
+        keys: Vec<u32>,
+        low: Vec3,
+        high: Vec3,
+    },
     /// Turns solid blocks into rooms with walls this thick.
     Hollow {
         keys: Vec<u32>,
@@ -131,6 +137,9 @@ pub enum Command {
     FitTexture {
         faces: Vec<FaceId>,
         size: [f64; 2],
+        /// Pixels where the part to show starts, when `size` is only a part.
+        #[serde(default)]
+        start: [f64; 2],
     },
     /// Lays the texture straight again.
     AlignTexture {
@@ -175,6 +184,7 @@ impl Command {
             Command::DrawOnFace { by, .. } if *by < 0.0 => "Cut a hole",
             Command::DrawOnFace { .. } => "Pull out a shape",
             Command::Cut { .. } => "Cut",
+            Command::CutOut { .. } => "Cut a hole",
             Command::Hollow { .. } | Command::Room { .. } => "Make a room",
             Command::Opening { .. } => "Make an opening",
             Command::Stairs { .. } => "Add stairs",
@@ -374,6 +384,7 @@ impl Edit {
                 point,
                 normal,
             } => self.cut(keys, *point, *normal),
+            Command::CutOut { keys, low, high } => self.cut_out(keys, *low, *high),
             Command::Hollow { keys, wall } => self.hollow(keys, *wall),
             Command::Room {
                 low,
@@ -467,7 +478,7 @@ impl Edit {
                     );
                 }
             }),
-            Command::FitTexture { faces, size } => self.fit(faces, *size),
+            Command::FitTexture { faces, size, start } => self.fit(faces, *size, *start),
             Command::AlignTexture { faces } => self.each_side(faces, |side, normal| {
                 let (u, v) = world_axes(normal);
                 write_axis(side, "uaxis", &u);
@@ -843,6 +854,64 @@ impl Edit {
             .ok_or("The cut does not go through what is selected.".into())
     }
 
+    fn cut_out(&mut self, keys: &[u32], low: Vec3, high: Vec3) -> Result<(), String> {
+        let (low, high) = in_order(low, high);
+        if (0..3).any(|n| high[n] - low[n] < 0.5) {
+            return Err("Make the hole a bit bigger.".into());
+        }
+        let mut any = false;
+        for key in self.brushes(keys)? {
+            let solid = self.out.map.find(key).ok_or(GONE)?;
+            let all = sides(solid);
+            let corners = || all.iter().flat_map(|(_, s)| &s.corners);
+            let near = |n: usize| {
+                let least = corners().map(|c| c[n]).fold(f64::MAX, f64::min);
+                let most = corners().map(|c| c[n]).fold(f64::MIN, f64::max);
+                least < high[n] - 0.05 && most > low[n] + 0.05
+            };
+            if !(0..3).all(near) {
+                continue;
+            }
+            if has_terrain(solid) {
+                return Err(TERRAIN.into());
+            }
+            let main = all
+                .iter()
+                .max_by(|a, b| size(&a.1.corners).total_cmp(&size(&b.1.corners)));
+            let material = main.and_then(|(b, _)| b.get("material"));
+            let material = material.unwrap_or_default();
+            let mut inside = flats(solid)?;
+            let mut parts = Vec::new();
+            let mut touched = true;
+            for (n, end) in (0..3).flat_map(|n| [(n, 1.0), (n, -1.0)]) {
+                let mut normal = [0.0; 3];
+                normal[n] = end;
+                let at = if end > 0.0 { high } else { low };
+                let cut = Flat::new(at, normal, &material);
+                let (front, back) = split(&inside, &cut, &mut self.ids, self.line)?;
+                let Some(back) = back else {
+                    // A slanted brush can miss the box although its corners are around it.
+                    touched = false;
+                    break;
+                };
+                parts.extend(front);
+                inside = shape::flats(&back)?;
+            }
+            if !touched {
+                continue;
+            }
+            any = true;
+            if parts.is_empty() {
+                self.remove(key)?;
+                self.out.select.get_or_insert_default();
+            } else {
+                self.swap(key, parts)?;
+            }
+        }
+        any.then_some(())
+            .ok_or("There is nothing to cut in that place.".into())
+    }
+
     fn hollow(&mut self, keys: &[u32], wall: f64) -> Result<(), String> {
         if wall < 1.0 {
             return Err("Walls must be at least 1 unit thick.".into());
@@ -907,7 +976,7 @@ impl Edit {
         Ok(())
     }
 
-    fn fit(&mut self, faces: &[FaceId], size: [f64; 2]) -> Result<(), String> {
+    fn fit(&mut self, faces: &[FaceId], size: [f64; 2], start: [f64; 2]) -> Result<(), String> {
         for f in faces {
             let solid = self.out.map.find(f.key).ok_or(GONE)?;
             let (corners, _) = shape::face(solid, f.side)?;
@@ -919,7 +988,7 @@ impl Edit {
                     let wide = along.fold(f64::MIN, f64::max) - low;
                     if wide > 0.01 && size[i] > 0.0 {
                         a.scale = wide / size[i];
-                        a.shift = -low / a.scale;
+                        a.shift = start[i] - low / a.scale;
                         write_axis(side, key, &a);
                     }
                 }

@@ -1,7 +1,12 @@
 //! Sends big lists of numbers to the interface as raw bytes, which is far quicker than text.
 //! Layout: length of the JSON, the JSON padded to 4 bytes, then the data.
 
-use content::{model::Model, vmt::Material, vtf::Texture, Content};
+use content::{
+    look::{self, Look},
+    model::Model,
+    vtf::Texture,
+    Content,
+};
 use scene::Scene;
 use serde::Serialize;
 use serde_json::json;
@@ -46,23 +51,13 @@ pub fn scene(s: &Scene, about: serde_json::Value) -> Vec<u8> {
 
 /// A small picture of a material for the asset shelf.
 pub fn picture(content: &Content, name: &str) -> Vec<u8> {
-    let texture = Material::load(content, name).and_then(|m| {
-        let keys = ["$basetexture", "%tooltexture", "$iris", "$normalmap"];
-        keys.iter().find_map(|k| texture(content, &m, k))
-    });
+    let texture = look::picture(content, name, LARGEST_TEXTURE);
     let Some(t) = texture else {
         return join(&(), &[]);
     };
     let small = t.small(128);
     let head = json!({ "width": small.width, "height": small.height, "size": [t.width, t.height] });
     join(&head, &[small.data])
-}
-
-fn texture(content: &Content, m: &Material, key: &str) -> Option<Texture> {
-    let name = m.get(key)?;
-    let name = name.strip_suffix(".vtf").unwrap_or(name);
-    let data = content.read(&format!("materials/{name}.vtf"))?;
-    Texture::parse(&data, LARGEST_TEXTURE)
 }
 
 /// The start of the JSON is `null` when the game has no such model.
@@ -75,27 +70,9 @@ pub fn model(m: Option<&Model>) -> Vec<u8> {
 }
 
 pub fn material(content: &Content, name: &str) -> Vec<u8> {
-    let Some(m) = Material::load(content, name) else {
+    let Some(l) = Look::load(content, name, LARGEST_TEXTURE) else {
         return join(&(), &[]);
     };
-    let texture = |key: &str| texture(content, &m, key);
-    // Some materials have no main texture, only one for an effect or for the old editor.
-    let first = ["$basetexture", "%tooltexture", "$iris"];
-    // Water and mirrors get their look from the scene around them, so they show as one colour.
-    let plain: Option<([f32; 3], f32)> = match m.shader.as_str() {
-        s if s.starts_with("water") => Some(([0.25, 0.5, 0.58], 0.7)),
-        s if s.contains("reflective") => Some(([0.72, 0.78, 0.82], 1.0)),
-        _ => None,
-    };
-    let main = match plain {
-        Some(_) => None,
-        None => first.iter().find_map(|k| texture(k)),
-    };
-    let alpha = m.number("$alpha").unwrap_or(1.0).clamp(0.0, 1.0);
-    let color = m.color("$color2").or(m.color("$color"));
-    let (color, alpha) = plain.unwrap_or((color.unwrap_or([1.0; 3]), alpha));
-    let second = texture("$basetexture2").filter(|_| m.shader.contains("worldvertextransition"));
-
     let mut parts = Vec::new();
     let mut at = 0;
     let mut describe = |t: Texture| {
@@ -110,16 +87,16 @@ pub fn material(content: &Content, name: &str) -> Vec<u8> {
         }
         json!({ "width": t.width, "height": t.height, "format": t.format, "mips": mips })
     };
-    let (main, second) = (main.map(&mut describe), second.map(&mut describe));
+    let (main, second) = (l.main.map(&mut describe), l.second.map(&mut describe));
     let head = json!({
         "map": main,
         "map2": second,
-        "plain": plain.is_some(),
-        "translucent": m.on("$translucent") || m.on("$additive"),
-        "alphaTest": m.on("$alphatest"),
-        "twoSided": m.on("$nocull"),
-        "alpha": alpha,
-        "color": color,
+        "plain": l.plain,
+        "translucent": l.translucent,
+        "alphaTest": l.alpha_test,
+        "twoSided": l.two_sided,
+        "alpha": l.alpha,
+        "color": l.color,
     });
     join(&head, &parts)
 }

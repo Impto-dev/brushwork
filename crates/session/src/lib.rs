@@ -1,5 +1,7 @@
 //! The open map: changing it, undo, and saving it without ever losing work.
 
+pub mod scripts;
+
 use edit::{Applied, Command};
 use std::fs::{self, File};
 use std::io::Write;
@@ -310,10 +312,10 @@ pub mod tests {
             ..Default::default()
         };
         let (_, code) = script::BUILT_IN[0];
-        let done = script::run(code, m.map(), &call, std::rc::Rc::new(|_| None));
-        let done = done.unwrap_or_else(|p| panic!("{p}"));
-        assert_eq!(done.brushes, 21);
-        m.put("Spiral stairs", &done.applied);
+        let done = scripts::run(code, m.map(), &call, &Default::default());
+        let (done, report) = done.unwrap();
+        assert_eq!(report.brushes, 21);
+        m.put(&report.name, &done);
         assert_eq!(m.done(), ["Spiral stairs"]);
         let after = m.map().to_bytes();
         assert!(m.undo() && !m.undo());

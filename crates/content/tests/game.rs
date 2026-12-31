@@ -125,6 +125,11 @@ fn reads_the_installed_game() {
         movement.kind == "flags" && movement.choices.len() > 5,
         "{movement:?}"
     );
+    // Without this a lamp would shine just as strong at any distance.
+    for lamp in ["light", "light_spot"] {
+        let fade = find(lamp).keys.iter().find(|k| k.name == "_quadratic_attn");
+        assert_eq!(fade.unwrap().default, "1", "{lamp}");
+    }
     let light = find("light").keys.iter().find(|k| k.name == "_light");
     assert_eq!(light.unwrap().default, "255 255 255 200");
     assert!(!find("lua_run").solid && !find("prop_static").solid);

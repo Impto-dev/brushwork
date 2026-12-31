@@ -29,6 +29,8 @@ pub const BUILT_IN: [(&str, &str); 5] = [
     ("scatter_props", include_str!("../tools/scatter_props.lua")),
     ("swap_textures", include_str!("../tools/swap_textures.lua")),
 ];
+/// Everything a script can use, in groups of `{ title, rows: [[code, meaning]] }`.
+pub const COMMANDS: &str = include_str!("../commands.json");
 /// What a new script starts as.
 pub const NEW: &str = include_str!("../tools/new.lua");
 
@@ -125,7 +127,22 @@ pub struct Model {
     pub moves: bool,
 }
 
-pub type Models = Rc<dyn Fn(&str) -> Option<Model>>;
+/// Looks something up by the name of its file.
+pub type Lookup<T> = Rc<dyn Fn(&str) -> Option<T>>;
+
+/// The part of a texture that is worth showing, in pixels. Many doors have an unused black edge.
+#[derive(Clone, Copy)]
+pub struct Shown {
+    pub start: [f64; 2],
+    pub size: [f64; 2],
+}
+
+/// What a script may learn from the game's files.
+#[derive(Clone)]
+pub struct Game {
+    pub model: Lookup<Model>,
+    pub texture: Lookup<Shown>,
+}
 
 pub struct Outcome {
     pub applied: Applied,
@@ -144,8 +161,8 @@ pub fn read(code: &str) -> Result<Tool, Problem> {
 }
 
 /// Runs a script on a copy of the map.
-pub fn run(code: &str, map: &Document, call: &Call, models: Models) -> Result<Outcome, Problem> {
-    let run = Rc::new(RefCell::new(Run::new(map, call, models)));
+pub fn run(code: &str, map: &Document, call: &Call, game: Game) -> Result<Outcome, Problem> {
+    let run = Rc::new(RefCell::new(Run::new(map, call, game)));
     let (lua, tool, build) = start(code, Some(run.clone()))?;
     let done = || -> mlua::Result<()> {
         let s = settings::values(&lua, &tool.settings, &call.values)?;

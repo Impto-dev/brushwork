@@ -1,0 +1,62 @@
+## Examples
+
+Two rooms with a doorway, floors, light and a player start:
+
+```lua
+local floor, wall, roof = "wood/woodfloor005a", "plaster/plasterwall030a", "plaster/plasterceiling003a"
+-- Rooms count their walls: this floor is at 16 and the ceiling at 176.
+local a = map.room { from = vec(0, 0, 0), to = vec(384, 320, 192), wall = 16, texture = wall }
+local b = map.room { from = vec(384, 0, 0), to = vec(704, 320, 192), wall = 16, texture = wall }
+for _, room in { a, b } do
+  map.paint(room, floor, "top")
+  map.paint(room, roof, "bottom")
+end
+-- Goes through both walls: they meet at x = 384.
+map.hole { from = vec(360, 128, 16), to = vec(408, 192, 124) }
+map.entity { class = "info_player_start", at = vec(80, 160, 17), turn = 0 }
+for _, at in { vec(192, 160, 144), vec(544, 160, 144) } do
+  map.entity { class = "light", at = at, values = {
+    _light = "255 235 200 700", _fifty_percent_distance = "180", _zero_percent_distance = "720",
+  } }
+end
+```
+
+A door that swings open in that doorway. It turns around its `origin`, so that goes at the hinge:
+
+```lua
+local door = map.block { from = vec(380, 129, 17), to = vec(388, 191, 123), texture = "wood/wooddoor002a" }
+-- The picture of a door has to cover it exactly.
+map.fit(door)
+local e = map.tie("func_door_rotating", { door })
+map.set(e, { origin = "384 129 70", distance = "90", speed = "120", wait = "3", spawnflags = "256" })
+```
+
+Trim along a wall, a pillar, and stairs of 8 high steps:
+
+```lua
+map.block { from = vec(16, 16, 16), to = vec(368, 20, 24), texture = "wood/woodwall009a" }
+map.pillar { at = vec(80, 260, 16), radius = 16, tall = 160, sides = 12, texture = "concrete/concretefloor001a" }
+map.detail()
+map.stairs { from = vec(224, 240, 16), to = vec(320, 304, 80), up = "x", texture = "wood/woodfloor005a" }
+```
+
+Props on the floor, turned a little:
+
+```lua
+map.prop { model = "models/props_c17/furnituretable001a.mdl", at = vec(200, 100, 16) }
+map.prop { model = "models/props_c17/furniturechair001a.mdl", at = vec(200, 60, 16), turn = 85 }
+```
+
+Outdoor ground with sky around it:
+
+```lua
+local s = 1024
+map.block { from = vec(-s, -s, -16), to = vec(s, s, 0), texture = "nature/grassfloor002a" }
+local sky = "tools/toolsskybox"
+map.block { from = vec(-s, -s, 768), to = vec(s, s, 784), texture = sky }
+map.block { from = vec(-s - 16, -s, -16), to = vec(-s, s, 784), texture = sky }
+map.block { from = vec(s, -s, -16), to = vec(s + 16, s, 784), texture = sky }
+map.block { from = vec(-s, -s - 16, -16), to = vec(s, -s, 784), texture = sky }
+map.block { from = vec(-s, s, -16), to = vec(s, s + 16, 784), texture = sky }
+map.entity { class = "light_environment", at = vec(0, 0, 512), values = { _light = "255 240 215 400", _ambient = "170 195 230 120", pitch = "-50", angles = "-50 40 0" } }
+```

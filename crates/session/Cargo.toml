@@ -1,0 +1,14 @@
+[package]
+name = "session"
+description = "The open map with undo and safe saving, and the scripts that can be run on it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+content = { path = "../content" }
+edit = { path = "../edit" }
+script = { path = "../script" }
+serde = { version = "1", features = ["derive"] }
+vmf = { path = "../vmf" }

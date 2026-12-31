@@ -1,0 +1,17 @@
+[package]
+name = "picture"
+description = "Draws a map without a window or a graphics card"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+content = { path = "../content" }
+font8x8 = "0.3"
+png = "0.18"
+scene = { path = "../scene" }
+
+[dev-dependencies]
+edit = { path = "../edit" }
+vmf = { path = "../vmf" }

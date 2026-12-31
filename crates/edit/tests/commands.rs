@@ -383,6 +383,7 @@ fn painting_and_fitting() {
         Command::FitTexture {
             faces: vec![face],
             size: [512.0, 256.0],
+            start: [0.0; 2],
         },
     );
     let (_, s) = brush::sides(fit.find(key).unwrap()).swap_remove(face.side);
@@ -743,4 +744,35 @@ fn swaps_one_material_for_another() {
     let done = apply(&map, &swap("DEV/dev_measuregeneric01B")).unwrap();
     assert_eq!(build(&done.map).materials, ["new/one"]);
     assert!(apply(&map, &swap("other")).unwrap().changed.is_empty());
+}
+
+#[test]
+fn cutting_out_a_box_goes_through_every_wall() {
+    let wall = |map: &Document, x: f64| {
+        let block = Command::AddBlock {
+            low: [x, 0.0, 0.0],
+            high: [x + 16.0, 256.0, 128.0],
+            material: "a".into(),
+        };
+        run(map, block)
+    };
+    let (map, a) = wall(&new_map(), 0.0);
+    let (map, b) = wall(&map, 16.0);
+    let (map, far) = wall(&map, 400.0);
+    let keys = [a.clone(), b, far.clone()].concat();
+    let cut = |low: Vec3, high: Vec3| Command::CutOut {
+        keys: keys.clone(),
+        low,
+        high,
+    };
+    let (door, made) = run(&map, cut([-8.0, 100.0, 0.0], [40.0, 148.0, 104.0]));
+    close(volume(&map) - volume(&door), 32.0 * 48.0 * 104.0);
+    // Left, right and above, in both walls. The wall further away stays as it was.
+    assert_eq!(made.len(), 6);
+    assert!(door.find(far[0]).is_some() && door.find(a[0]).is_none());
+    // A box around a whole wall takes it away.
+    let (gone, _) = run(&map, cut([-8.0, -8.0, -8.0], [16.0, 300.0, 200.0]));
+    close(volume(&gone), volume(&map) / 3.0 * 2.0);
+    assert!(apply(&map, &cut([100.0; 3], [120.0; 3])).is_err());
+    assert!(apply(&map, &cut([0.0; 3], [0.0, 64.0, 64.0])).is_err());
 }

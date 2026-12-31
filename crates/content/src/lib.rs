@@ -2,6 +2,7 @@
 
 mod bytes;
 pub mod fgd;
+pub mod look;
 pub mod model;
 mod pack;
 pub mod vmt;
@@ -45,6 +46,11 @@ impl Content {
         if !pack.is_empty() {
             self.layers.push(Layer::Pack(pack));
         }
+    }
+
+    /// The game was not found.
+    pub fn is_empty(&self) -> bool {
+        self.layers.is_empty()
     }
 
     pub fn read(&self, path: &str) -> Option<Vec<u8>> {
