@@ -658,3 +658,36 @@ button.use:hover:enabled { background: #454545; }
 .settings-menu td { padding: 5px 0; border-top: 1px solid #444; }
 .settings-menu td small { display: block; color: var(--muted); }
 .settings-menu td input { margin: 0 auto; display: block; }
+
+/* Help */
+.help-menu { width: 350px; z-index: 2; gap: 8px; }
+.help-menu > small { padding: 0 9px; color: var(--muted); font-size: 12px; }
+.help-menu .list { display: grid; }
+.help-menu .list button { justify-content: flex-start; min-height: 34px; padding: 0 9px; background: none; }
+.help-menu .list button:hover, .help-menu .list button:focus-visible { background: #424242; }
+.help-menu hr { width: 100%; border: 0; border-top: 1px solid #4a4a4a; margin: 4px 0; }
+.help-menu .newer { display: flex; align-items: center; gap: 10px; padding: 10px; border-radius: 5px; background: #25382a; }
+.help-menu .newer p { flex: 1; min-width: 0; color: var(--text); overflow-wrap: anywhere; }
+.help-menu .newer small { display: block; color: #b5c4b8; font-size: 12px; }
+.help-menu .newer button { flex: none; min-height: 30px; }
+dialog.report { width: 580px; max-width: calc(100vw - 40px); max-height: calc(100vh - 20px); overflow: auto; }
+dialog.report[open] { display: grid; gap: 8px; }
+dialog.report label { display: grid; gap: 6px; }
+dialog.report textarea { font: inherit; color: var(--text); background: #1f1f1f; border: 1px solid #606060; border-radius: 4px; padding: 8px; resize: vertical; min-height: 60px; margin-bottom: 8px; }
+dialog.report small { color: var(--muted); font-size: 12px; margin-top: -6px; }
+dialog.report pre { font: 12px/1.5 Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; background: #1f1f1f; border-radius: 4px; padding: 8px 10px; user-select: text; max-height: 160px; overflow: auto; }
+dialog.report .note-line { color: #8fd16a; min-height: 18px; }
+dialog.report .buttons { margin-top: 0; }
+.broken { height: 100%; display: grid; place-content: center; justify-items: center; gap: 10px; text-align: center; }
+.broken h1 { font-size: 18px; }
+.broken > p { color: var(--muted); }
+.broken > div { display: flex; gap: 8px; margin-top: 8px; }
+.broken dialog { text-align: left; }
+
+/* A small window keeps every button in the bar. Titles still say what they do. */
+.top .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.top > :not(.name) { flex-shrink: 0; }
+.top > .space { flex-shrink: 1; }
+@media (max-width: 1460px) { .top { gap: 10px; } .advanced .top strong.wide { display: none; } }
+@media (max-width: 1280px) { .top .wide { display: none; } .top { gap: 8px; } }
+@media (max-width: 1180px) { .top .word { display: none; } .top { gap: 6px; } }

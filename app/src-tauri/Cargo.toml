@@ -29,3 +29,6 @@ share = { path = "../../crates/share" }
 tauri = { version = "2.13", features = [] }
 vmf = { path = "../../crates/vmf" }
 workshop = { path = "../../crates/workshop" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

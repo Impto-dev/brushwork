@@ -269,9 +269,5 @@ pub fn share_open(number: Option<String>) -> Result<(), String> {
         Some(_) => return Err("That is not a Workshop number.".into()),
         None => "workshoplegalagreement".into(),
     };
-    let page = format!("https://steamcommunity.com/sharedfiles/{page}");
-    let open = std::process::Command::new(Path::new("explorer"))
-        .arg(page)
-        .spawn();
-    open.map(|_| ()).map_err(|e| e.to_string())
+    crate::help::show(format!("https://steamcommunity.com/sharedfiles/{page}"))
 }

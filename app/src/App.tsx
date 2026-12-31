@@ -7,6 +7,7 @@ import { Ask, type Question } from "./Ask";
 import { EasyPanel, easyTool, Guide, Rail } from "./Beginner";
 import { currentMap, editMap, newMap, openMap, restoreWork, undoMap, undoTo, type Command, type Opened } from "./commands";
 import { steps, type Step } from "./guide";
+import { HelpMenu, ReportWindow, useNewer } from "./HelpPanels";
 import { HelperCard, HelperPanel, useAtWork } from "./HelperPanels";
 import { NOBODY, ownLost, type HelperState } from "./helper";
 import { dropProps, FALLING, restThings, stepsAt, type Fall, type Falling, type Toward } from "./fall";
@@ -15,6 +16,7 @@ import { findMissing, isFinished, isLink } from "./finished";
 import { Icon, type IconName } from "./Icon";
 import { active, find, label, readKeys, type ActionId } from "./keymap";
 import { KeysPanel } from "./KeysPanel";
+import { did, said } from "./log";
 import { LookButtons, LookMenu } from "./LookMenu";
 import { fileName, listAssets, loadModel, type About, type EntityClass, type GameStatus, type Item, type MapData } from "./map";
 import { askModel, cardOf, counted, followFile, followModels, inParts, isModelFile, modelBack, needsBlender, openInBlender, ownModels, pathOf, placeModel, type Card, type Own } from "./models";
@@ -248,6 +250,7 @@ export function App() {
   const command = useCallback(
     (c: Command, fallback: Command | null = null) =>
       void run("", async () => {
+        did(c.do);
         try {
           const own = c.do === "addEntity" ? ownNow.current : null;
           const card = own && cardOf(own, c.do === "addEntity" ? (c.values.find(([k]) => k === "model")?.[1] ?? "") : "");
@@ -406,7 +409,7 @@ export function App() {
     };
   }, [followed, renewed, goBackTo]);
 
-  const undo = useCallback((redo: boolean) => void run("", async () => show(await undoMap(redo), false)), [run, show]);
+  const undo = useCallback((redo: boolean) => (did(redo ? "redo" : "undo"), void run("", async () => show(await undoMap(redo), false))), [run, show]);
 
   const save = useCallback(
     (as: boolean) =>
@@ -446,6 +449,7 @@ export function App() {
   const load = useCallback(
     (job: () => Promise<Opened>, grid: boolean) =>
       run("Opening", async () => {
+        did("open");
         const opened = await job();
         show(opened, true);
         setFloor(grid || !opened.map.items.length);
@@ -526,6 +530,7 @@ export function App() {
   }, [pulse]);
   useEffect(() => localStorage.setItem("panels", JSON.stringify(sizes)), [sizes]);
   useEffect(() => {
+    if (message) said(message.text);
     if (message && !message.bad) {
       const timer = setTimeout(() => setMessage(null), message.undo ? 10000 : 3000);
       return () => clearTimeout(timer);
@@ -534,19 +539,23 @@ export function App() {
   useEffect(() => {
     invoke<string>("app_version").then(setVersion, () => setVersion("not connected"));
     invoke<typeof left>("found_work").then(setLeft, () => {});
-    invoke<string | null>("start_file").then((p) => (p ? open(p) : undefined), () => {});
+    // After the window started again its map is still there, and newer than the file.
+    void currentMap().then(
+      (had) => void load(async () => had, true),
+      () => invoke<string | null>("start_file").then((p) => (p ? open(p) : undefined), () => {}),
+    );
     const drops = getCurrentWebview().onDragDropEvent((e) => {
       const [path] = e.payload.type === "drop" ? e.payload.paths : [];
       if (!path || document.querySelector("dialog[open]:not(.import, .open-map)")) return;
       if (isModelFile(path)) dropped.current(path);
       else open(path);
     });
-    const closing = listen("close-asked", () => leave(() => void invoke("quit")));
+    const closing = listen("close-asked", () => leave(() => void invoke("quit", { keep: false })));
     return () => {
       void drops.then((stop) => stop());
       void closing.then((stop) => stop());
     };
-  }, [open, leave]);
+  }, [open, load, leave]);
   useEffect(() => {
     const heard = (g: GameStatus) => {
       setGame(g);
@@ -608,6 +617,10 @@ export function App() {
   const [roomAs, setRoomAs] = useState(readShown);
   const [showSettings, setShowSettings] = useState(false);
   const closeSettings = useCallback(() => setShowSettings(false), []);
+  const [showHelp, setShowHelp] = useState(false);
+  const closeHelp = useCallback(() => setShowHelp(false), []);
+  const [reporting, setReporting] = useState(false);
+  const newer = useNewer(prefs.news);
   const [making, setMaking] = useState(false);
   /** The fix you are looking at, and the version of the map it made. */
   const [roomFix, setRoomFix] = useState<{ fix: Fix["do"]; version: number } | null>(null);
@@ -1267,18 +1280,18 @@ export function App() {
     <div className={`app ${mode}`} style={{ gridTemplateColumns: easy ? "172px minmax(0, 1fr) 300px" : `minmax(0, 1fr) 4px ${wide}px` }}>
       <header className="top">
         <Icon name="box" size={18} />
-        <strong>Brushwork Editor</strong>
+        <strong className="wide">Brushwork Editor</strong>
         <div className="group">
           <button onClick={create} title="New map (Ctrl+N)">
-            <Icon name="file" size={14} /> New
+            <Icon name="file" size={14} /> <span className="word">New</span>
           </button>
           <button onClick={() => setOpening({})} title="Open a map from a Workshop link or a file. Ctrl+O goes straight to your files">
-            <Icon name="open" size={14} /> Open
+            <Icon name="open" size={14} /> <span className="word">Open</span>
           </button>
           <button onClick={() => void save(false)} disabled={!map} title="Save (Ctrl+S)">
-            <Icon name="save" size={14} /> Save
+            <Icon name="save" size={14} /> <span className="word">Save</span>
           </button>
-          <button onClick={() => void save(true)} disabled={!map} title="Save under a new name (Ctrl+Shift+S)">
+          <button className="wide" onClick={() => void save(true)} disabled={!map} title="Save under a new name (Ctrl+Shift+S)">
             Save as
           </button>
         </div>
@@ -1290,18 +1303,21 @@ export function App() {
             <Icon name="redo" size={14} />
           </button>
         </div>
-        <span className="muted" title={about?.path ?? ""}>
+        <span className="muted name" title={about?.path ?? ""}>
           {busy ? `${busy}…` : !map ? "No map open" : about?.path ? fileName(about.path) : "New map"}
         </span>
         {about?.changed && <span className="dirty">Not saved</span>}
         <span className="space" />
+        <button className="help-button" aria-pressed={showHelp} title={newer ? "Help. There is a new version" : "Help"} onClick={() => (setShowKeys(false), setShowLooks(false), setShowSettings(false), setShowHelp(!showHelp))}>
+          Help {newer && <i className="live" />}
+        </button>
         <button aria-pressed={showHelper} onClick={() => (share.close(), closeMeters(), setShowHelper(!showHelper))} title="Let an AI build in this map while you watch">
           {helper.on ? <i className={`live ${helper.stopped ? "stopped" : ""}`} /> : <Icon name="ai" size={14} />}
           {!helper.on ? "AI" : helper.stopped ? "AI is stopped" : atWork ? "AI is building" : "AI is on"}
         </button>
         {!easy && (
           <button aria-pressed={showKeys} onClick={() => (setShowLooks(false), setShowSettings(false), setShowKeys(!showKeys))} title="Choose Blender keys, Hammer keys or your own">
-            <Icon name="keys" size={14} /> Keys
+            <Icon name="keys" size={14} /> <span className="word">Keys</span>
           </button>
         )}
         <button className="settings" aria-pressed={showSettings} aria-label="Preferences" title="Preferences" onClick={() => (setShowKeys(false), setShowLooks(false), setShowSettings(!showSettings))}>
@@ -1316,7 +1332,7 @@ export function App() {
           </button>
         </div>
         <button aria-pressed={share.open} disabled={!map || !game?.gmod || !!building.step} onClick={openShare} title="Put your map on the Steam Workshop">
-          <Icon name="share" size={14} /> Share
+          <Icon name="share" size={14} /> <span className="word">Share</span>
         </button>
         <div className="group">
           {parts.test && (logic.play || !!logic.wiring?.links.length) && (
@@ -1325,7 +1341,9 @@ export function App() {
             </button>
           )}
           <button className={`primary ${pulse === "play" ? "pulse" : ""}`} disabled={!map || !game?.gmod || !!building.step || !!share.doing} onClick={play} title={`Build the map and open it in Garry's Mod${keyFor("play")}`}>
-            <Icon name="play" size={12} /> Play in GMod
+            <Icon name="play" size={12} /> <span>
+              Play<span className="wide"> in GMod</span>
+            </span>
           </button>
           {!easy && (
             <select value={quality} aria-label="Build quality" title="Quick is for trying things out. Best takes much longer and looks better." onChange={(e) => setQuality(e.target.value as Quality)}>
@@ -1506,6 +1524,17 @@ export function App() {
                 onAs={(as) => (localStorage.setItem("room as", as), setRoomAs(as))}
                 onKeys={() => (setShowSettings(false), setShowKeys(true))}
                 onClose={closeSettings}
+              />
+            )}
+            {showHelp && (
+              <HelpMenu
+                version={version}
+                newer={newer}
+                onReport={() => setReporting(true)}
+                onGuide={() => (switchMode("beginner"), showGuide(true), map || void load(newMap, true).then(() => change({ tool: "room" })))}
+                onKeys={() => setShowKeys(true)}
+                onOpen={(what, given) => void invoke(what, given).catch((e) => setMessage({ text: String(e), bad: true }))}
+                onClose={closeHelp}
               />
             )}
             {showKeys && <KeysPanel settings={keySettings} onChange={setKeySettings} onClose={() => setShowKeys(false)} />}
@@ -1818,6 +1847,12 @@ export function App() {
       {!easy && bring.file && <ImportWindow bring={bring} used={bringUsed} onAsk={() => importFile()} />}
       {opening && <OpenWindow key={opening.file ?? "link"} opening={opening} onFile={() => open()} onOpened={opened} onClose={() => setOpening(null)} />}
       {map && logic.asking && <LinkMenu logic={logic} />}
+      {reporting && (
+        <ReportWindow
+          facts={{ version, mode: easy ? "Beginner" : "Advanced", map: about?.path ?? null, size: map ? mapSize(map) : "", gmod: game && !!game.gmod }}
+          onClose={() => setReporting(false)}
+        />
+      )}
       {question && <Ask question={question} onClose={() => setQuestion(null)} />}
     </div>
   );
@@ -1880,9 +1915,13 @@ function Loading({ game, loaded, onFix }: { game: GameStatus | null; loaded: Ret
   );
 }
 
-function Counts({ map, open, onOpen }: { map: MapData; open: boolean; onOpen?: () => void }) {
+function mapSize(map: MapData) {
   const brushes = map.items.filter((i) => i.kind === "brush").length;
-  const text = `${brushes} brushes, ${map.items.length - brushes} entities`;
+  return `${brushes} brushes, ${map.items.length - brushes} entities`;
+}
+
+function Counts({ map, open, onOpen }: { map: MapData; open: boolean; onOpen?: () => void }) {
+  const text = mapSize(map);
   return onOpen ? (
     <button className="room-chip" aria-pressed={open} title="See how much room is left in the map" onClick={onOpen}>
       {text}

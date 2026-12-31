@@ -1,6 +1,7 @@
 // No console window next to the editor in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod help;
 mod helper;
 mod models;
 mod recovery;
@@ -496,14 +497,19 @@ fn face_texture(face: edit::FaceId, editor: State<Editor>) -> Option<serde_json:
     }))
 }
 
-/// Closes for good. The window has already asked about unsaved work.
+/// Closes for good. The window has already asked about unsaved work, or it broke and could not:
+/// then `keep` leaves a copy for the next time.
 #[tauri::command]
-fn quit(app: AppHandle, editor: State<Editor>) {
+fn quit(keep: bool, app: AppHandle, editor: State<Editor>) {
     helper::close(&editor);
     sharing::clean(&app);
     workshop_maps::clean(&app);
+    let map = lock(&editor.desk.map);
     if let Some(r) = lock(&editor.recovery).as_mut() {
-        r.clear();
+        match map.as_ref().filter(|_| keep) {
+            Some(map) => drop(r.keep(map)),
+            None => r.clear(),
+        }
     }
     app.exit(0);
 }
@@ -873,6 +879,11 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             app_version,
+            help::new_version,
+            help::open_source,
+            help::open_version,
+            help::open_licences,
+            help::open_report,
             start_file,
             ask_open,
             open_map,

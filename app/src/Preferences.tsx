@@ -36,7 +36,7 @@ export function Preferences({ prefs, guide, as, onPrefs, onGuide, onAs, onKeys, 
   const box = useRef<HTMLElement>(null);
   useAway(box, ".settings", onClose);
   const set = (mode: Mode, part: keyof Parts, on: boolean) => onPrefs({ ...prefs, [mode]: { ...prefs[mode], [part]: on } });
-  const tick = (key: "look" | "tell" | "warn", text: string, off = false) => (
+  const tick = (key: "look" | "tell" | "warn" | "news", text: string, off = false) => (
     <label className="check">
       <input type="checkbox" checked={prefs[key] && !off} disabled={off} onChange={(e) => onPrefs({ ...prefs, [key]: e.target.checked })} /> {text}
     </label>
@@ -82,6 +82,7 @@ export function Preferences({ prefs, guide, as, onPrefs, onGuide, onAs, onKeys, 
       <label className="check">
         <input type="checkbox" checked={guide} onChange={(e) => onGuide(e.target.checked)} /> Guide beside a new map in Beginner
       </label>
+      {tick("news", "Tell me when there is a new version")}
       <h3>Checks while you work</h3>
       {tick("look", "Look for holes in the map")}
       {tick("tell", "Tell me when a change opens the map", !prefs.look)}

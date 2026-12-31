@@ -24,6 +24,8 @@ export interface Prefs {
   tell: boolean;
   /** Warn when a limit is nearly reached. */
   warn: boolean;
+  /** Ask GitHub for a newer version when the editor starts. */
+  news: boolean;
   /** The short panels, the full ones, or what fits the mode. */
   panels: "mode" | "short" | "full";
 }
@@ -35,6 +37,7 @@ export const PREFS: Prefs = {
   look: true,
   tell: true,
   warn: true,
+  news: true,
   panels: "mode",
 };
 
@@ -53,9 +56,9 @@ export function readPrefs(saved: string | null): Prefs {
     return out;
   };
   const start = data.start === "beginner" || data.start === "advanced" ? data.start : "last";
-  const flag = (key: "look" | "tell" | "warn") => (typeof data[key] === "boolean" ? data[key] : PREFS[key]);
+  const flag = (key: "look" | "tell" | "warn" | "news") => (typeof data[key] === "boolean" ? data[key] : PREFS[key]);
   const panels = data.panels === "short" || data.panels === "full" ? data.panels : "mode";
-  return { beginner: parts("beginner"), advanced: parts("advanced"), start, look: flag("look"), tell: flag("tell"), warn: flag("warn"), panels };
+  return { beginner: parts("beginner"), advanced: parts("advanced"), start, look: flag("look"), tell: flag("tell"), warn: flag("warn"), news: flag("news"), panels };
 }
 
 export const firstMode = (prefs: Prefs, last: string | null): Mode => (prefs.start !== "last" ? prefs.start : last === "advanced" ? "advanced" : "beginner");

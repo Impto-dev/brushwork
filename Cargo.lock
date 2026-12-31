@@ -216,6 +216,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "vmf",
+ "windows-sys 0.61.2",
  "workshop",
 ]
 

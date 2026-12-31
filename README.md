@@ -62,6 +62,13 @@ If something in a map shows purple, click **missing** in the bar at the bottom. 
 ## Share a map
 **Share** builds the map with the best light, lists what goes along, takes the picture and uploads it with Garry's Mod's own tools. A new upload is hidden until you make it public on Steam. Things from someone else's Workshop addon stay out unless you choose to pack them. An AI can't upload.
 
+## When something goes wrong
+**Help** has **Report a problem**: say what happened, see exactly what goes along (version, Windows, graphics card, the size of the map, the last few steps), and it opens a page on GitHub with that filled in. Nothing is sent until you press Submit there. Folders and names of files are left out.
+
+If the editor itself breaks or is closed by accident, your unsaved work is still there when you start it again.
+
+When it starts, the editor asks GitHub whether there is a newer version, and says so in **Help**. Nothing about you is sent along, and **Preferences** turns it off.
+
 ## Let an AI use it
 An AI program such as Claude Code or Codex starts `brushwork-mcp` and can then build, look at, check and compile maps, without a window or in the editor you have open. It runs on your computer, needs no key and doesn't use the internet itself. The pictures and lists it makes do go to the AI you use.
 
