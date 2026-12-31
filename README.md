@@ -1,10 +1,15 @@
-# Brushwork
+# Brushwork Editor
 
 A free, open source map editor for Garry's Mod.
 
 **Very early.** It opens, builds and changes maps with your game's textures and props, compiles them and opens them in Garry's Mod. Beginner mode guides you through a first map. Advanced mode has every tool, with Blender keys, Hammer keys or your own.
 
-## Run it
+## Install it
+There is no public download yet. The installer needs Windows 10 or 11 and Garry's Mod, and no administrator rights. Your maps are in `Documents\Brushwork`; removing the program leaves them there.
+
+`node scripts/installer.mjs` makes it. The editor, the program for AI helpers and the licences of everything inside go in.
+
+## Run it from the code
 You need Windows, [Rust](https://rustup.rs), Node.js 24 and Visual Studio Build Tools (C++).
 
 ```
@@ -45,7 +50,7 @@ Players download nothing extra, because each map carries the models it uses. You
 ## Open a map from the Workshop
 Press **Open** and paste the link of its Workshop page. Brushwork downloads the map, turns it back into blocks and opens it as a copy in `Documents\Brushwork`. A `.bsp` or `.gma` file works too: choose it or drop it in the window. Maps you are subscribed to are not downloaded again.
 
-Finished maps often carry their own textures and models. Brushwork keeps those in its own folder (`%LOCALAPPDATA%\local.brushwork\map files`) and puts nothing in your game. When you compile, the ones your map uses go inside it.
+Finished maps often carry their own textures and models. Brushwork keeps those in its own folder (`%LOCALAPPDATA%\io.github.impto-dev.brushwork-editor\map files`) and puts nothing in your game. When you compile, the ones your map uses go inside it.
 
 If something in a map shows purple, click **missing** in the bar at the bottom. Brushwork looks for a finished map on your computer that has it, or takes a link.
 
@@ -67,10 +72,11 @@ An AI program such as Claude Code or Codex starts `brushwork-mcp` and can then b
 - It can't start the game or put maps in it. Open the map in Brushwork and press Play.
 
 ```
-cargo build --release -p brushwork-mcp
-claude mcp add --scope user brushwork -- <full path>\target\release\brushwork-mcp.exe
-codex mcp add brushwork -- <full path>\target\release\brushwork-mcp.exe
+claude mcp add --scope user brushwork -- "%LOCALAPPDATA%\Brushwork Editor\brushwork-mcp.exe"
+codex mcp add brushwork -- "%LOCALAPPDATA%\Brushwork Editor\brushwork-mcp.exe"
 ```
+
+From the code it is `cargo build --release -p brushwork-mcp`, and then the full path of `target\release\brushwork-mcp.exe`.
 
 Codex stops waiting after a while, so add `tool_timeout_sec = 1800` under `[mcp_servers.brushwork]` in its `config.toml` for long compiles. The mapping skill is in `skill/brushwork`. Copy that folder to `~/.claude/skills` for Claude Code. Other programs get the same text from the `guide` tool.
 

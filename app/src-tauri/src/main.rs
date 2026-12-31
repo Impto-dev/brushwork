@@ -829,6 +829,12 @@ fn keep_copies(app: AppHandle) {
 }
 
 fn main() {
+    for root in [dirs::config_dir(), dirs::data_local_dir()]
+        .into_iter()
+        .flatten()
+    {
+        desk::bring_old(&root);
+    }
     tauri::Builder::default()
         .manage(Editor::new())
         .setup(|app| {

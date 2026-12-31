@@ -1267,7 +1267,7 @@ export function App() {
     <div className={`app ${mode}`} style={{ gridTemplateColumns: easy ? "172px minmax(0, 1fr) 300px" : `minmax(0, 1fr) 4px ${wide}px` }}>
       <header className="top">
         <Icon name="box" size={18} />
-        <strong>Brushwork</strong>
+        <strong>Brushwork Editor</strong>
         <div className="group">
           <button onClick={create} title="New map (Ctrl+N)">
             <Icon name="file" size={14} /> New

@@ -1,4 +1,5 @@
 target/
+target-installer/
 node_modules/
 dist/
 app/src-tauri/gen/

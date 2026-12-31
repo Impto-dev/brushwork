@@ -1,0 +1,51 @@
+# Builds the installer. A tag such as v0.1.0 also puts it in a draft release, which nobody sees
+# until somebody publishes it.
+name: Release
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: The tag and the version are the same
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+      - run: npx --yes pnpm@10.34.8 install --frozen-lockfile
+      - run: node scripts/check.mjs
+      - run: node scripts/installer.mjs
+        env:
+          # Flags differ from the check, so they don't share a folder.
+          CARGO_TARGET_DIR: target-installer
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer
+          path: target-installer/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+          if-no-files-found: error
+  draft:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: installer
+      - name: Make a draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mv *-setup.exe Brushwork-Editor-setup.exe
+          sha256sum Brushwork-Editor-setup.exe > SHA256.txt
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --prerelease --title "Brushwork Editor ${GITHUB_REF_NAME#v}" --notes "Fill in what is new." Brushwork-Editor-setup.exe SHA256.txt

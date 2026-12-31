@@ -8,6 +8,7 @@ mod guide;
 pub mod link;
 mod look;
 mod make;
+mod moved;
 mod title;
 
 use content::Content;
@@ -20,10 +21,11 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock};
 
 pub use guide::INTRODUCTION;
+pub use moved::bring_old;
 pub use title::{title, Title};
 
-/// The name the editor uses for its folders.
-pub const APP: &str = "local.brushwork";
+/// The name the editor uses for its folders. The same as `identifier` in `tauri.conf.json`.
+pub const APP: &str = "io.github.impto-dev.brushwork-editor";
 
 /// Where things are on this computer.
 #[derive(Debug, Clone, Default)]

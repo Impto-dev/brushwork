@@ -145,6 +145,12 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    for root in [dirs::config_dir(), dirs::data_local_dir()]
+        .into_iter()
+        .flatten()
+    {
+        desk::bring_old(&root);
+    }
     let maps = maps.or_else(|| Some(dirs::document_dir()?.join("Brushwork")));
     let data = data.or_else(|| Some(dirs::config_dir()?.join(APP)));
     let (Some(maps), Some(data), Some(cache)) = (maps, data, dirs::data_local_dir()) else {
