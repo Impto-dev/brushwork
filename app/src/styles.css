@@ -514,3 +514,39 @@ dialog .bring-needs p:not(.muted) { color: var(--text); }
 .bring-fix ul { list-style: none; margin: 0; padding: 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; user-select: text; }
 .status button.warn { min-height: 20px; background: none; padding: 0 6px; text-decoration: underline; text-underline-offset: 2px; }
 .status button.warn:hover { background: #444; }
+
+/* How full the map is */
+.status .room-chip { min-height: 20px; padding: 0 8px; background: none; color: inherit; font-variant-numeric: tabular-nums; }
+.status .room-chip:hover { background: #444; }
+.status .room-chip.mid { border: 1px solid #f0b06a; color: #f0b06a; }
+.status .room-chip.hot { border: 1px solid #f08a78; color: #f08a78; }
+.status .room-chip[aria-pressed="true"] { background: #444; }
+.room > * { min-width: 0; }
+.room .primary { min-height: 34px; }
+.room .limits { display: grid; gap: 2px; margin: 0 -6px; }
+.room .limit { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; min-height: 0; padding: 0; background: none; text-align: left; font-variant-numeric: tabular-nums; }
+.room button.limit { padding: 5px 6px 7px; }
+.room button.limit:hover { background: #3c3c3c; }
+.room button.limit[aria-pressed="true"] { background: #454545; }
+.room .mid { color: #f0b06a; }
+.room .hot { color: #f08a78; }
+.meter { grid-column: 1 / -1; height: 6px; border-radius: 3px; background: #1f1f1f; overflow: hidden; }
+.meter i { display: block; height: 100%; min-width: 2px; background: #6f9a7c; }
+.meter i.mid { background: #f0b06a; }
+.meter i.hot { background: #e06c5a; }
+.room .users { display: grid; gap: 4px; border-top: 1px solid #444; padding-top: 12px; }
+.room .users .head { display: flex; justify-content: space-between; align-items: center; min-height: 26px; }
+.room .users .with-fix { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; }
+.room .users .with-fix > button { min-height: 0; }
+.room .user { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 10px; padding: 5px 9px 5px 5px; background: #383838; text-align: left; font-variant-numeric: tabular-nums; }
+.room .user:hover:enabled { background: #434343; }
+.room .user[aria-pressed="true"] { background: #3e5a8a; }
+.room .user[aria-pressed="true"] :is(small, .muted) { color: #d5deec; }
+.room .user > .icon { justify-self: center; }
+.room .user .pic { width: 34px; height: 34px; border-radius: 3px; overflow: hidden; background: #222; font-size: 0; }
+.room .user .pic canvas { width: 100%; height: 100%; object-fit: cover; display: block; }
+.room .user .pic canvas[hidden] { display: none; }
+.room .user small { display: block; color: var(--muted); font-size: 12px; }
+.room .user :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
+.settings-menu { z-index: 2; }
+.settings-menu .setting { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

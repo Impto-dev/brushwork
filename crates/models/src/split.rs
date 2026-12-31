@@ -449,6 +449,12 @@ fn best(part: &Part, whole: &[Tri]) -> Option<[Part; 2]> {
     found.map(|f| f.1)
 }
 
+/// The shape around closed triangles, when it has no dents to speak of.
+pub fn whole(tris: &[Tri]) -> Option<Hull> {
+    let part = Part::new(tris.to_vec(), tris)?;
+    (!part.empty && part.dent < 0.05).then_some(part.hull)
+}
+
 pub struct Limits {
     /// Dents up to this deep are filled up.
     pub dent: f64,

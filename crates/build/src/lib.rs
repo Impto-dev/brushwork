@@ -5,6 +5,7 @@ mod extra;
 pub mod game;
 pub mod install;
 pub mod log;
+pub mod room;
 
 use check::{Level, Problem};
 use content::Content;
@@ -50,6 +51,8 @@ pub struct Outcome {
     pub leak: Vec<[f64; 3]>,
     /// Workshop files the compilers needed. They are inside the finished map.
     pub packed: usize,
+    /// How full the finished map is, as the game counts it.
+    pub counted: Vec<room::Count>,
     pub log: String,
 }
 
@@ -116,6 +119,9 @@ pub fn build(
     out.leak = fs::read_to_string(file("lin"))
         .map(|t| log::line(&t))
         .unwrap_or_default();
+    if ok {
+        out.counted = room::counted(s.gmod, s.folder, s.name);
+    }
     let leaks = out.problems.iter().any(|p| p.leak);
     if !ok || (leaks && !s.anyway) {
         return Ok(out);

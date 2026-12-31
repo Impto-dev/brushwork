@@ -407,6 +407,66 @@ fn restore_work(folder: PathBuf, editor: State<Editor>) -> Result<Response, Stri
     Ok(reply)
 }
 
+/// How full the map is, before it is built.
+#[tauri::command(async)]
+fn map_room(editor: State<Editor>) -> Result<build::room::Room, String> {
+    let map = lock(&editor.desk.map).as_ref().ok_or(NO_MAP)?.map().clone();
+    let mut room = build::room::look(&map);
+    let content = content_of(&editor);
+    // Only models made to stand still can.
+    let mut still = std::collections::HashMap::new();
+    room.idle.retain(|key| {
+        let model = map.find(*key).and_then(|e| e.get("model"));
+        model.is_some_and(|m| {
+            *still
+                .entry(m.to_lowercase())
+                .or_insert_with(|| Model::load(&content, &m, 0).is_some_and(|m| m.still))
+        })
+    });
+    Ok(room)
+}
+
+/// Small brushes become detail, so they no longer cut up what is visible from where. Each group
+/// becomes a thing of its own, so a click still selects only that.
+#[tauri::command(async)]
+fn make_detail(groups: Vec<Vec<u32>>, editor: State<Editor>) -> Result<Response, String> {
+    let class = "func_detail".to_string();
+    let ties = groups.into_iter().map(|keys| Command::Tie {
+        keys,
+        class: class.clone(),
+    });
+    make_room("Make small brushes detail", ties, &editor)
+}
+
+/// Props that nothing moves become part of the map.
+#[tauri::command(async)]
+fn make_still(keys: Vec<u32>, editor: State<Editor>) -> Result<Response, String> {
+    let list = keys.into_iter().map(|key| edit::Step {
+        key,
+        matrix: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+        class: Some("prop_static".into()),
+    });
+    let each = Command::Each {
+        list: list.collect(),
+    };
+    make_room("Make props static", [each], &editor)
+}
+
+fn make_room(
+    name: &'static str,
+    all: impl IntoIterator<Item = Command>,
+    editor: &Editor,
+) -> Result<Response, String> {
+    let mut map = lock(&editor.desk.map);
+    let s = map.as_mut().ok_or(NO_MAP)?;
+    let mut batch = edit::Batch::new(s.map());
+    for c in all {
+        batch.run(&c)?;
+    }
+    s.put(name, &batch.finish());
+    Ok(whole(s, None))
+}
+
 /// How the texture lies on one side.
 #[tauri::command]
 fn face_texture(face: edit::FaceId, editor: State<Editor>) -> Option<serde_json::Value> {
@@ -817,6 +877,9 @@ fn main() {
             found_work,
             forget_work,
             restore_work,
+            map_room,
+            make_detail,
+            make_still,
             face_texture,
             quit,
             list_assets,
@@ -843,6 +906,7 @@ fn main() {
             models::follow_file,
             models::open_in_blender,
             models::place_model,
+            models::brushes_to_props,
             workshop_maps::look_at_map,
             workshop_maps::bring_map,
             workshop_maps::stop_bring,

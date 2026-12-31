@@ -313,3 +313,41 @@ pub fn place_model(
     s.put(&format!("Add {}", card.name.replace('_', " ")), &done);
     Ok(whole(s, done.select))
 }
+
+/// Turns brushes into props that look the same, as one change.
+#[tauri::command(async)]
+pub fn brushes_to_props(keys: Vec<u32>, name: String, app: AppHandle) -> Result<Response, String> {
+    first(&app, || {
+        let editor = app.state::<Editor>();
+        let gmod = found_gmod(&editor)?;
+        let content = crate::content_of(&editor);
+        // It works on a copy, because each prop takes a few seconds.
+        let (map, number) = {
+            let map = lock(&editor.desk.map);
+            let s = map.as_ref().ok_or(NO_MAP)?;
+            (s.map().clone(), s.number())
+        };
+        let library = library(&editor);
+        let with = With {
+            gmod: &gmod,
+            content: &content,
+            work: &work(&app)?.join("make"),
+            stop: &editor.own.stop,
+        };
+        let made = models::brushes::props(&map, &keys, &name, &library, &with)?;
+        let mut open = lock(&editor.desk.map);
+        let s = open
+            .as_mut()
+            .ok_or(NO_MAP)
+            .inspect_err(|_| made.forget(&library))?;
+        if s.number() != number {
+            made.forget(&library);
+            return Err("The map changed in the meantime. Try again.".into());
+        }
+        s.put("Turn brushes into a prop", &made.map);
+        let reply = whole(s, made.map.select.clone());
+        drop(open);
+        forget(&editor);
+        Ok(reply)
+    })
+}

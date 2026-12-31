@@ -4,6 +4,7 @@
 //! into a folder of ours. The game never looks there: maps carry the models they use inside.
 
 pub mod blender;
+pub mod brushes;
 mod gltf;
 mod library;
 mod make;

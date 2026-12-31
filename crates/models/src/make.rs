@@ -2,7 +2,7 @@
 
 use crate::blender::{quiet, wait};
 use crate::mesh::*;
-use crate::split::{split, Hull, Limits, Part};
+use crate::split::{split, whole, Hull, Limits, Part};
 use crate::texture;
 use content::Content;
 use edit::NewSide;
@@ -75,6 +75,9 @@ pub const SOUNDS: [&str; 12] = [
     "default", "wood", "metal", "concrete", "brick", "glass", "plastic", "tile", "dirt", "grass",
     "rubber", "carpet",
 ];
+
+/// Sides with this are not shown.
+pub const NOTHING: &str = "tools/toolsnodraw";
 
 /// The game keeps corners in 16 bits.
 const MOST: usize = 60_000;
@@ -170,6 +173,14 @@ pub fn bumps(all: &[(Use, Object)], how: Bump) -> Vec<Hull> {
         return Hull::around(tris.iter().flat_map(|t| t.at))
             .into_iter()
             .collect();
+    }
+    // Objects without dents stay as they are, even where they touch.
+    let each = || all.iter().filter(|(u, _)| solid(u));
+    if each().count() <= MOST_BUMPS {
+        let plain: Option<Vec<Hull>> = each().map(|(_, o)| whole(&o.tris)).collect();
+        if let Some(plain) = plain {
+            return plain;
+        }
     }
     let (low, high) = bounds(tris.iter().flat_map(|t| t.at)).unwrap_or_default();
     let long = (0..3).map(|i| high[i] - low[i]).fold(0.0, f64::max);
@@ -465,18 +476,39 @@ fn materials(
                 .trim()
                 .trim_end_matches(".vtf")
                 .to_string();
+            // Glass and fences stay the way they are.
+            let keep = ["$alphatest", "$translucent", "$nocull", "$additive"];
+            let keep: String = keep
+                .iter()
+                .filter(|k| look.on(k))
+                .map(|k| format!("\t\"{k}\" \"1\"\n"))
+                .collect();
             Some((
                 m.clone(),
                 texture,
+                keep,
                 [found.width as f64, found.height as f64],
             ))
         });
-        let look = if let Some((material, texture, size)) = swap {
+        let gone = s.swaps.get(&paint.name).is_some_and(|m| m == NOTHING);
+        let look = if gone {
+            vmt(
+                format!("models/{own}/{name}.vmt"),
+                "VertexLitGeneric",
+                NOTHING,
+                "\t\"$model\" \"1\"\n\t\"$no_draw\" \"1\"\n",
+            )?;
+            Look {
+                model: name,
+                block: NOTHING.into(),
+                size: [64.0; 2],
+            }
+        } else if let Some((material, texture, keep, size)) = swap {
             vmt(
                 format!("models/{own}/{name}.vmt"),
                 "VertexLitGeneric",
                 &texture,
-                "\t\"$model\" \"1\"\n",
+                &format!("\t\"$model\" \"1\"\n{keep}"),
             )?;
             Look {
                 model: name,

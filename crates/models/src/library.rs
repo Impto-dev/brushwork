@@ -322,6 +322,22 @@ impl Library {
         Ok(card)
     }
 
+    /// Takes a model out again, such as when the rest of a job failed.
+    pub fn remove(&self, name: &str) {
+        let Some(home) = self.home().ok() else {
+            return;
+        };
+        for f in self.files(&home, name) {
+            let f = self.folder.join(f);
+            let _ = if f.is_dir() {
+                fs::remove_dir_all(f)
+            } else {
+                fs::remove_file(f)
+            };
+        }
+        let _ = fs::remove_file(self.card_file(name));
+    }
+
     pub fn keep(&self, card: &Card) -> Result<(), String> {
         let file = self.card_file(&card.name);
         let data = serde_json::to_vec(card).map_err(|e| e.to_string())?;

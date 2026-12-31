@@ -20,6 +20,8 @@ import { fileName, listAssets, loadModel, type About, type EntityClass, type Gam
 import { askModel, cardOf, counted, followFile, followModels, inParts, isModelFile, modelBack, needsBlender, openInBlender, ownModels, pathOf, placeModel, type Card, type Own } from "./models";
 import { FromFilePanel, ImportWindow, MyModelPanel, useBring } from "./OwnPanels";
 import { forgetPictures, picture } from "./pictures";
+import { DONE, makeRoom, readShown, warningIn, type Fix } from "./room";
+import { FullPanel, RoomChip, RoomPanel, SettingsMenu, useRoom } from "./RoomPanels";
 import { nextProp, readBrush, readMixes } from "./mixes";
 import { Outliner } from "./Outliner";
 import { clampSize, DEFAULT_SIZES, readSizes, type PanelSizes } from "./panels";
@@ -310,6 +312,7 @@ export function App() {
       share.close();
       setShowHelper(false);
       setShowFix(false);
+      setShowRoom(false);
       setSelection(NOTHING);
       if (easy) {
         setMine(true);
@@ -553,10 +556,66 @@ export function App() {
       clearTimeout(timer);
     };
   }, [lostKey, openPath]);
-  const fix = () => (share.close(), setShowHelper(false), setShowFix(true));
+  const fix = () => (share.close(), setShowHelper(false), setShowRoom(false), setShowFix(true));
   const fixPanel = showFix && !!lost?.length && (
     <FixPanel missing={lost} offer={offer} searching={searching} onDone={() => setMessage({ text: "Added. The map shows them now.", bad: false })} onClose={() => setShowFix(false)} />
   );
+
+  // How full the map is
+
+  const mapRoom = useRoom(shown, building);
+  const full = mapRoom && warningIn(mapRoom.now);
+  const [showRoom, setShowRoom] = useState(false);
+  const [roomAs, setRoomAs] = useState(readShown);
+  const [showSettings, setShowSettings] = useState(false);
+  const closeSettings = useCallback(() => setShowSettings(false), []);
+  const [making, setMaking] = useState(false);
+  /** The fix you are looking at, and the version of the map it made. */
+  const [roomFix, setRoomFix] = useState<{ fix: Fix["do"]; version: number } | null>(null);
+  const openRoom = () => (share.close(), setShowHelper(false), setShowFix(false), setRoomFix(null), setShowRoom(!showRoom));
+  /** Where to look once the view has the changed map. */
+  const flyTo = useRef<number[] | null>(null);
+  useEffect(() => {
+    if (flyTo.current?.length) view.current?.frame(flyTo.current);
+    flyTo.current = null;
+  }, [shown]);
+  const onRoomFix = (fix: Fix) => {
+    setMaking(true);
+    void run(fix.do === "props" ? "Making the prop" : "Making room", async () => {
+      const opened = await makeRoom(fix);
+      if (fix.do === "props") flyTo.current = opened.about.select ?? null;
+      show(opened, false);
+      if (fix.do === "props") {
+        setAssets((n) => n + 1);
+        void readOwn().catch(() => {});
+      }
+      if (easy) setRoomFix({ fix: fix.do, version: opened.about.versions.at(-1)?.[0] ?? 0 });
+      else setMessage({ text: DONE[fix.do], bad: false, undo: () => undo(false) });
+    }).finally(() => setMaking(false));
+  };
+  const roomParts = mapRoom && {
+    ...mapRoom,
+    as: roomAs,
+    busy: making,
+    onShow: (keys: number[]) => goTo({ keys, leak: false }),
+    onFix: onRoomFix,
+    onClose: () => setShowRoom(false),
+  };
+  const roomPanel =
+    showRoom &&
+    map &&
+    roomParts &&
+    (easy ? (
+      <FullPanel
+        {...roomParts}
+        // After another change one undo would take back that instead.
+        tried={roomFix?.version === about?.versions.at(-1)?.[0] ? (roomFix?.fix ?? null) : null}
+        onKeep={() => setRoomFix(null)}
+        onBack={() => (setRoomFix(null), undo(false))}
+      />
+    ) : (
+      <RoomPanel {...roomParts} />
+    ));
 
   // An AI helper
 
@@ -608,7 +667,7 @@ export function App() {
   const helperPanel = showHelper ? (
     <HelperPanel {...helperParts} onSwitch={(on) => void run("", () => invoke("helper_on", { on }))} onClose={() => setShowHelper(false)} />
   ) : (
-    fixPanel
+    fixPanel || roomPanel
   );
 
   // Scripts
@@ -913,6 +972,7 @@ export function App() {
     if (share.open) return share.close();
     setShowHelper(false);
     setShowFix(false);
+    setShowRoom(false);
     setCoding(false);
     if (about?.path) return share.start();
     setQuestion({
@@ -1101,15 +1161,18 @@ export function App() {
         </span>
         {about?.changed && <span className="dirty">Not saved</span>}
         <span className="space" />
-        <button aria-pressed={showHelper} onClick={() => (share.close(), setShowHelper(!showHelper))} title="Let an AI build in this map while you watch">
+        <button aria-pressed={showHelper} onClick={() => (share.close(), setShowRoom(false), setShowHelper(!showHelper))} title="Let an AI build in this map while you watch">
           {helper.on ? <i className={`live ${helper.stopped ? "stopped" : ""}`} /> : <Icon name="ai" size={14} />}
           {!helper.on ? "AI" : helper.stopped ? "AI is stopped" : atWork ? "AI is building" : "AI is on"}
         </button>
         {!easy && (
-          <button aria-pressed={showKeys} onClick={() => (setShowLooks(false), setShowKeys(!showKeys))} title="Choose Blender keys, Hammer keys or your own">
+          <button aria-pressed={showKeys} onClick={() => (setShowLooks(false), setShowSettings(false), setShowKeys(!showKeys))} title="Choose Blender keys, Hammer keys or your own">
             <Icon name="keys" size={14} /> Keys
           </button>
         )}
+        <button className="settings" aria-pressed={showSettings} aria-label="Settings" title="Settings" onClick={() => (setShowKeys(false), setShowLooks(false), setShowSettings(!showSettings))}>
+          <Icon name="cog" />
+        </button>
         <div className="group" role="group" aria-label="Mode">
           <button aria-pressed={easy} onClick={() => switchMode("beginner")} title="Named tools, a guide, and the settings people change most">
             Beginner
@@ -1281,6 +1344,7 @@ export function App() {
             )}
             {fitting && <FittingCard fitting={fitting} />}
             {placing && <PlaceCard placing={placing} onAim={(to) => view.current?.aimPlace(to)} onPlace={() => view.current?.endPlace()} onStop={() => view.current?.cancel()} />}
+            {showSettings && <SettingsMenu as={roomAs} onAs={(as) => (localStorage.setItem("room as", as), setRoomAs(as))} onClose={closeSettings} />}
             {showKeys && !easy && <KeysPanel settings={keySettings} onChange={setKeySettings} onClose={() => setShowKeys(false)} />}
             {!easy && !share.photo && (
               <div className="tools" role="toolbar" aria-label="Tools" aria-orientation="vertical" onMouseDown={(e) => e.preventDefault()}>
@@ -1358,7 +1422,7 @@ export function App() {
               ))}
             </div>
             <div className="stack">
-              {!showHelper && <HelperCard {...helperParts} busy={atWork} onOpen={() => setShowHelper(true)} />}
+              {!showHelper && <HelperCard {...helperParts} busy={atWork} onOpen={() => (setShowRoom(false), setShowHelper(true))} />}
               <BuildCard build={building} onGoTo={goTo} onAdd={addFor} onPlayAnyway={() => void building.start(easy ? "quick" : quality, true)} showLog={!easy} />
             </div>
             {!map && !busy && (
@@ -1559,7 +1623,8 @@ export function App() {
         <span className="pointer">{pointer}</span>
         {map && <Needs needs={needs} onShow={(keys) => (setSelection({ keys, faces: [] }), view.current?.frame(keys))} />}
         {map && <Loading game={game} loaded={missing} onFix={fix} />}
-        {map && <Counts map={map} />}
+        {full && <RoomChip count={full} as={roomAs} open={showRoom} onOpen={openRoom} />}
+        {map && <Counts map={map} open={showRoom} onOpen={easy ? undefined : openRoom} />}
         <span>{version && `Version ${version}`}</span>
       </footer>
       {!easy && bring.file && <ImportWindow bring={bring} used={bringUsed} onAsk={() => importFile()} />}
@@ -1626,11 +1691,14 @@ function Loading({ game, loaded, onFix }: { game: GameStatus | null; loaded: Ret
   );
 }
 
-function Counts({ map }: { map: MapData }) {
+function Counts({ map, open, onOpen }: { map: MapData; open: boolean; onOpen?: () => void }) {
   const brushes = map.items.filter((i) => i.kind === "brush").length;
-  return (
-    <span>
-      {brushes} brushes, {map.items.length - brushes} entities
-    </span>
+  const text = `${brushes} brushes, ${map.items.length - brushes} entities`;
+  return onOpen ? (
+    <button className="room-chip" aria-pressed={open} title="See how much room is left in the map" onClick={onOpen}>
+      {text}
+    </button>
+  ) : (
+    <span>{text}</span>
   );
 }

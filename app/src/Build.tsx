@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Question } from "./Ask";
 import { Icon } from "./Icon";
 import type { Vec3 } from "./map";
+import type { Count } from "./room";
 
 export type Quality = "quick" | "best";
 export const readQuality = (): Quality => (localStorage.getItem("quality") === "best" ? "best" : "quick");
@@ -25,6 +26,8 @@ interface Result {
   problems: Problem[];
   leak: Vec3[];
   packed: number;
+  /** What the game counted in the finished map. */
+  counted: Count[];
   log: string;
 }
 
