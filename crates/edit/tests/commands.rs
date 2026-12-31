@@ -801,3 +801,36 @@ fn cutting_out_a_box_goes_through_every_wall() {
     assert!(apply(&map, &cut([100.0; 3], [120.0; 3])).is_err());
     assert!(apply(&map, &cut([0.0; 3], [0.0, 64.0, 64.0])).is_err());
 }
+
+#[test]
+fn many_things_are_made_and_moved_at_once() {
+    let (map, brush) = cube();
+    let one = |x: f64| edit::NewEntity {
+        class: "prop_physics".into(),
+        origin: [x, 0.0, 100.0],
+        values: vec![("model".into(), "models/a.mdl".into())],
+    };
+    let list = vec![one(0.0), one(50.0)];
+    let (map, keys) = run(&map, Command::AddEntities { list });
+    assert_eq!(keys.len(), 2);
+    let down = |key, by, class: Option<&str>| {
+        let mut matrix = turn_z(0.0, [0.0; 3]);
+        matrix[11] = by;
+        let class = class.map(String::from);
+        edit::Step { key, matrix, class }
+    };
+    let list = vec![
+        down(keys[0], -36.0, Some("prop_dynamic_override")),
+        down(keys[1], -40.0, None),
+        down(brush, 8.0, None),
+    ];
+    let (map, _) = run(&map, Command::Each { list });
+    let s = build(&map);
+    let item = |key| s.items.iter().find(|i| i.key == key).unwrap();
+    assert_eq!(item(keys[0]).origin, Some([0.0, 0.0, 64.0]));
+    assert_eq!(item(keys[0]).label, "prop_dynamic_override");
+    assert!(item(keys[0]).values.contains(&("solid".into(), "6".into())));
+    assert_eq!(item(keys[1]).origin, Some([50.0, 0.0, 60.0]));
+    assert_eq!(item(keys[1]).label, "prop_physics");
+    assert_eq!(item(brush).low, [0.0, 0.0, 8.0]);
+}

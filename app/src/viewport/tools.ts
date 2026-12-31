@@ -9,6 +9,7 @@ import type { Place, Values } from "../scripts";
 import { hang, joinRooms, openingAt, WALL } from "./building";
 import { about, alongLine, AXIS, mainAxis, onPlane, rectangle, rows, snapOn, snapTo, tidy, vec } from "./geometry";
 import type { Pane } from "./layout";
+import { BRUSH, MOST_PAINTED, PLACING, SIZES, roomFor, spread, stand, type Box, type Brush, type PropPlacing, type Spread } from "./props";
 import { lineUp, meeting, SNAP, type SnapTo, type Spot } from "./snap";
 import type { Hit, World } from "./world";
 import { distanceToLine } from "./world";
@@ -19,6 +20,8 @@ export type ToolName =
   | ("room" | "wall" | "door" | "window" | "stairs" | "ramp" | "paint" | "light" | "player")
   // Puts part of a texture on a side.
   | "part"
+  // Paints with many props.
+  | "brush"
   // One of the scripts. Which one is in the settings.
   | "script";
 
@@ -45,8 +48,10 @@ export interface ToolSettings {
   faces: boolean;
   textureLock: boolean;
   material: string;
-  /** `lift` is how far a prop reaches below its own origin. */
-  entity: { class: string; values: [string, string][]; lift?: number };
+  /** `box` is around the model of a prop. */
+  entity: { class: string; values: [string, string][]; box?: Box };
+  placing: PropPlacing;
+  brush: Brush;
   /** `version` goes up when its code changed. */
   script: { id: string; place: Place; values: Values; version: number } | null;
 }
@@ -94,10 +99,13 @@ export interface Views {
   onPlacing(placing: Placing | null): void;
   /** The parts of a texture. Undefined while they load, and then the tools are asked again. */
   sheet(material: string): Sheet | null | undefined;
+  /** Scrolling asks for another prop like this one. */
+  onNext(by: number): void;
+  onBrush(some: Partial<Brush>): void;
   onFitting(fitting: Fitting | null): void;
 }
 
-type Color = "x" | "y" | "z" | "main" | "face" | "leak" | "snap";
+type Color = "x" | "y" | "z" | "main" | "face" | "leak" | "snap" | "before";
 export type Mark =
   | { kind: "line"; points: THREE.Vector3[]; color: Color; closed?: boolean; fill?: boolean; wide?: boolean; dash?: boolean }
   | { kind: "dot"; point: THREE.Vector3; color: Color; square?: boolean }
@@ -136,7 +144,7 @@ const REACH = 9;
 const NONE = new Set<number>();
 
 export class Tools {
-  settings: ToolSettings = { tool: "select", grid: 16, snap: true, snapTo: SNAP, faces: false, textureLock: true, material: "", entity: { class: "", values: [] }, script: null };
+  settings: ToolSettings = { tool: "select", grid: 16, snap: true, snapTo: SNAP, faces: false, textureLock: true, material: "", entity: { class: "", values: [] }, placing: PLACING, brush: BRUSH, script: null };
   selection: Selection = NOTHING;
   private action: Action | null = null;
   private press: { at: At; shift: boolean; moved: boolean } | null = null;
@@ -154,8 +162,16 @@ export class Tools {
   /** Where point to point goes when it was typed. */
   private exact: Vec3 | null = null;
   private placing = false;
+  /** The mouse is in the views. */
+  private over = false;
   /** Which part of the texture the scroll wheel picked, for one side. */
   private part = { face: "", at: 0, of: 0 };
+  /** How far a new prop is turned: standing free, and with its back to a wall. */
+  private turned = { free: 0, wall: 0 };
+  /** The prop you are placing has its back to a wall. */
+  private against = false;
+  /** Makes each prop a bit different. */
+  private chance = 0;
 
   constructor(private views: Views) {}
 
@@ -177,6 +193,7 @@ export class Tools {
     if (other) {
       this.cancel();
       this.unpin();
+      this.turned = { free: 0, wall: 0 };
     }
     this.dropAim();
     this.settings = settings;
@@ -262,6 +279,7 @@ export class Tools {
 
   move(at: At, shift: boolean) {
     this.last = at;
+    this.over = true;
     this.caught = null;
     if (this.action) return this.run(at, shift);
     const p = this.press;
@@ -276,6 +294,7 @@ export class Tools {
       return;
     }
     if (this.pin) return;
+    if (this.settings.tool === "brush") return this.views.redraw();
     if (this.aims) {
       const old = this.aimed?.command ?? null;
       this.aimed = this.aim(at, shift);
@@ -298,6 +317,7 @@ export class Tools {
   }
 
   leave() {
+    this.over = false;
     if (!this.press) this.dropAim();
     if (this.hover) this.views.redraw();
     this.hover = null;
@@ -328,7 +348,7 @@ export class Tools {
   key(e: { code: string; key: string; shiftKey: boolean; ctrlKey: boolean }): boolean {
     const a = this.action;
     if (!a) {
-      if (["ArrowLeft", "ArrowRight"].includes(e.code) && this.scroll(e.code === "ArrowLeft" ? -1 : 1)) return true;
+      if (["ArrowLeft", "ArrowRight"].includes(e.code) && this.scroll(e.code === "ArrowLeft" ? -1 : 1, e.shiftKey)) return true;
       if (!this.pin || e.ctrlKey) return false;
       if (e.code === "Escape") return this.settings.script?.place !== "selection" && this.unpin();
       if (e.code !== "Enter" && e.code !== "NumpadEnter") return false;
@@ -347,8 +367,21 @@ export class Tools {
     return true;
   }
 
-  /** Another part of the texture. Says whether there was one to go to. */
-  scroll(by: number): boolean {
+  /** The next part of a texture, another turn, or a bigger brush. Says whether the wheel did something. */
+  scroll(by: number, shift = false): boolean {
+    const { tool, entity, brush } = this.settings;
+    if (tool === "brush" && this.last?.pane.id === "3d") {
+      const size = Math.round(brush.size * (by < 0 ? 1.15 : 1 / 1.15));
+      this.views.onBrush({ size: Math.min(SIZES[1], Math.max(SIZES[0], size)) });
+      return true;
+    }
+    if (tool === "entity" && entity.box && this.aimed && this.last && !this.action) {
+      if (shift) this.views.onNext(by);
+      else if (this.against) this.turned.wall = (this.turned.wall + by * 90) % 360;
+      else this.turned.free = (this.turned.free + by * (this.snaps ? this.settings.snapTo.turn : 5)) % 360;
+      if (!shift) this.aimAgain();
+      return true;
+    }
     if (this.settings.tool !== "part" || !this.aimed || !this.last || this.part.of < 2) return false;
     this.part.at = (this.part.at + by + this.part.of) % this.part.of;
     this.aimAgain();
@@ -442,6 +475,7 @@ export class Tools {
     if (tool === "wall") return this.drawWall(at);
     if (tool === "stairs" || tool === "ramp") return this.drawClimb(at, tool);
     if (tool === "cut") return this.drawCut(at);
+    if (tool === "brush") return shift ? this.rubOut(at) : this.paintProps(at);
     if (tool === "script" && (this.settings.script?.place === "line" || this.settings.script?.place === "area")) return this.drawSpan(at, this.settings.script.place);
     if (tool === "extrude") {
       const hit = at.pane.id === "3d" ? this.views.world?.pick(this.views.ray(at)) : null;
@@ -496,6 +530,7 @@ export class Tools {
         return this.hold(command.at);
       }
       this.dropAim();
+      this.chance = Math.random() * 2 - 1;
       return command ? this.views.commit(command) : undefined;
     }
     if (!this.picks && this.settings.tool !== "extrude") return;
@@ -587,14 +622,87 @@ export class Tools {
     const spot = this.surface(at);
     if (!spot || !entity.class) return null;
     const on = this.snapSpot(spot, at);
+    if (entity.box) return this.aimProp({ ...spot, point: on }, entity.box);
     const point = on.clone();
-    // Props and players stand on the surface. Other things float just off it, where you can see them.
-    const floor = spot.normal.z > 0.7;
-    const prop = entity.values.some(([k]) => k === "model");
-    if (floor && prop) point.z += entity.lift ?? 0;
-    else if (!prop && !(floor && entity.class.startsWith("info_player"))) point.addScaledVector(spot.normal, 16);
+    // Players stand on the surface. Other things float just off it, where you can see them.
+    if (!entity.values.some(([k]) => k === "model") && !(spot.normal.z > 0.7 && entity.class.startsWith("info_player"))) point.addScaledVector(spot.normal, 16);
     const command: Command = { do: "addEntity", class: entity.class, origin: vec(point), values: entity.values };
     return { command, label: "", marks: [{ kind: "dot", point: on, color: "main" }] };
+  }
+
+  private aimProp(spot: { point: THREE.Vector3; normal: THREE.Vector3; hit: Hit | null }, box: Box): Aim {
+    const { entity, placing } = this.settings;
+    const free = this.turned.free + (placing.vary ? this.chance * 25 : 0);
+    const s = stand(this.views.world!, box, spot, placing, { free, wall: this.turned.wall + (placing.vary ? this.chance * 3 : 0) });
+    this.against = s.against;
+    const values = entity.values.map(([k, v]): [string, string] => [k, k === "angles" ? s.angles.join(" ") : v]);
+    const marks: Mark[] = [{ kind: "dot", point: spot.point, color: "main" }];
+    if (s.drop) marks.push({ kind: "line", points: s.drop, color: "snap", dash: true });
+    return { command: { do: "addEntity", class: entity.class, origin: vec(s.origin), values }, label: s.label, marks };
+  }
+
+  // The prop brush
+
+  /** The spot under the brush. It works on blocks and terrain, not on other props. */
+  private ground3d(at: At): Hit | null {
+    if (at.pane.id !== "3d") return null;
+    const ray = this.views.ray(at);
+    return this.views.world?.cast(ray.origin, ray.direction) ?? null;
+  }
+
+  private circle({ point, normal }: Hit): Mark {
+    const turn = new THREE.Quaternion().setFromUnitVectors(AXIS[2], normal);
+    const radius = this.settings.brush.size / 2;
+    const points = Array.from({ length: 48 }, (_, i) => {
+      const t = (i / 48) * Math.PI * 2;
+      return new THREE.Vector3(Math.cos(t) * radius, Math.sin(t) * radius, 1).applyQuaternion(turn).add(point);
+    });
+    return { kind: "line", points, color: "face", closed: true, fill: true, wide: true };
+  }
+
+  private paintProps(start: At): Action | null {
+    const first = this.ground3d(start);
+    const { brush } = this.settings;
+    if (!first) return start.pane.id === "3d" ? null : this.notHere("Do this in the 3D view");
+    if (!brush.mix.length) return this.notHere("Pick a prop below first");
+    const world = this.views.world!;
+    const taken = world.props().map((p) => roomFor(p.box));
+    const made: Spread[] = [];
+    let last: THREE.Vector3 | null = null;
+    return this.make("Paint", (at, a) => {
+      const hit = this.ground3d(at);
+      if (hit) {
+        a.marks.push(this.circle(hit));
+        // Holding still does not keep adding.
+        const moved = !last || last.distanceTo(hit.point) > Math.max(4, brush.size / 16);
+        if (moved && made.length < MOST_PAINTED) {
+          last = hit.point;
+          made.push(...spread(world, brush, first, hit, [...taken, ...made]).slice(0, MOST_PAINTED - made.length));
+        }
+      }
+      a.label = made.length >= MOST_PAINTED ? `${made.length} props. That is the most in one go` : made.length === 1 ? "1 prop" : `${made.length} props`;
+      const list = made.map((m) => ({ class: m.model.class, origin: vec(m.origin), values: propValues(m.model.model, m.angles.join(" "), m.model.class) }));
+      return list.length ? { do: "addEntities", list } : null;
+    });
+  }
+
+  /** Takes away props that are in the mix. Others stay, so furniture is safe. */
+  private rubOut(start: At): Action | null {
+    const world = this.views.world;
+    if (!world || !this.ground3d(start)) return null;
+    const { brush } = this.settings;
+    const mix = new Set(brush.mix.map((m) => m.model.toLowerCase()));
+    const props = world.props().filter((p) => mix.has(p.model.toLowerCase()));
+    const gone = new Set<number>();
+    return this.make("Rub out", (at, a) => {
+      const hit = this.ground3d(at);
+      if (hit) {
+        a.marks.push(this.circle(hit));
+        for (const p of props) if (p.box.distanceToPoint(hit.point) < brush.size / 2) gone.add(p.key);
+      }
+      a.label = gone.size ? `${gone.size} gone` : "Rubs out props from your list";
+      return gone.size ? { do: "delete", keys: [...gone] } : null;
+    });
   }
 
   // Finding places
@@ -1348,6 +1456,10 @@ export class Tools {
       return h.tip ? [line, { kind: "dot", point: h.tip, color, square: this.settings.tool === "scale" }] : [line];
     });
     const { hover, settings, aimed, pin } = this;
+    if (settings.tool === "brush" && this.last && this.last.pane.id === pane.id) {
+      const hit = this.over ? this.ground3d(this.last) : null;
+      if (hit) out.push(this.circle(hit), { kind: "text", text: settings.brush.mix.length ? "Paint here" : "Pick a prop below first", at: this.last });
+    }
     if (pin?.length) {
       const points = pin.map((p) => new THREE.Vector3(...p));
       if (points.length > 1) out.push({ kind: "line", points: settings.script?.place === "area" ? rectangle(points[0], points[1], AXIS[2]) : points, color: "main", closed: settings.script?.place === "area" });
@@ -1368,6 +1480,8 @@ export class Tools {
     return out;
   }
 }
+
+export const propValues = (model: string, angles: string, kind: string): [string, string][] => [["model", model], ["angles", angles], ["skin", "0"], ...(kind === "prop_physics" ? [] : ([["solid", "6"]] as [string, string][]))];
 
 const isCorner = (box: THREE.Box3, p: THREE.Vector3) => [0, 1, 2].every((i) => [box.min, box.max].some((end) => Math.abs(end.getComponent(i) - p.getComponent(i)) < 0.01));
 

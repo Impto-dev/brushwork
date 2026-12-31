@@ -9,10 +9,19 @@ export interface FaceId {
   side: number;
 }
 
+/** Moves or turns one thing. A class also makes it another kind of entity. */
+export interface Step {
+  key: number;
+  matrix: number[];
+  class?: string | null;
+}
+
 /** Every change to a map. The Rust side checks each one before it touches the map. */
 export type Command =
   | { do: "addBlock"; low: Vec3; high: Vec3; material: string }
   | { do: "addEntity"; class: string; origin: Vec3; values: [string, string][] }
+  | { do: "addEntities"; list: { class: string; origin: Vec3; values: [string, string][] }[] }
+  | { do: "each"; list: Step[] }
   | { do: "delete"; keys: number[] }
   | { do: "duplicate"; keys: number[]; by: Vec3 }
   | { do: "transform"; keys: number[]; matrix: number[]; textureLock: boolean }

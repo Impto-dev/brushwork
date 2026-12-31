@@ -144,7 +144,37 @@ pub struct Game {
     pub texture: Lookup<Shown>,
     /// Named parts of a texture, such as one window of a wall.
     pub parts: Lookup<Vec<(String, Shown)>>,
+    pub settle: Settler,
 }
+
+/// How things come to rest.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Settle {
+    /// Straight one way until it touches something.
+    Rest { way: Toward, lean: bool },
+    /// Falls and tumbles.
+    Drop {
+        bounce: f32,
+        push: f32,
+        /// Players can push it afterwards.
+        pushed: bool,
+        /// Another number gives another fall.
+        again: u32,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Toward {
+    Down,
+    Up,
+    /// The nearest wall.
+    Wall,
+}
+
+/// What to change in the map, and how many things had nothing under them.
+pub type Settled = Result<(Vec<edit::Step>, usize), String>;
+
+pub type Settler = Rc<dyn Fn(&Document, &[u32], &Settle) -> Settled>;
 
 pub struct Outcome {
     pub applied: Applied,
@@ -229,14 +259,15 @@ fn start(code: &str, run: Option<Shared>) -> Result<(Lua, Tool, Function), Probl
             }
         }
         settings::add(&lua, &reader)?;
-        map::install(&lua, run)?;
+        map::install(&lua, run.clone())?;
         // The same numbers every time, so what you saw is what you get.
         let math: mlua::Table = globals.get("math")?;
         math.get::<Function>("randomseed")?.call::<()>(1)?;
         lua.sandbox(true)?;
-        let end = Instant::now() + LONGEST;
+        let begun = Instant::now();
+        let falling = run.map(|r| r.borrow().falling.clone()).unwrap_or_default();
         lua.set_interrupt(move |_| {
-            if Instant::now() > end {
+            if begun.elapsed() > LONGEST + falling.get() {
                 return Err(Error::runtime(
                     "This takes too long. Is there a loop that never ends?",
                 ));

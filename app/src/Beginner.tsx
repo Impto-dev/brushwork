@@ -127,6 +127,8 @@ interface EasyProps {
   /** The texture whose parts you last looked at. */
   fitted: string;
   onPart: () => void;
+  /** Lets the selected props fall. */
+  onFall: () => void;
 }
 
 const NO_FACES: FaceId[] = [];
@@ -138,7 +140,7 @@ const NAMES: [RegExp, string, IconName][] = [
 ];
 
 export function EasyPanel(p: EasyProps) {
-  const { map, selection, onCommand, onTexture, tool, fitted, material, onPart } = p;
+  const { map, selection, onCommand, onTexture, tool, fitted, material, onPart, onFall } = p;
   const [all, setAll] = useState(false);
   const { keys } = selection;
   const chosen = new Set(keys);
@@ -193,6 +195,11 @@ export function EasyPanel(p: EasyProps) {
           </div>
         )}
         <div className="buttons">
+          {items.some((i) => i.label.startsWith("prop_") && i.model) && (
+            <button className="primary" onClick={onFall} title="Lets it fall until it lies still, like in the game">
+              Drop
+            </button>
+          )}
           <button onClick={() => onCommand({ do: "duplicate", keys, by: [64, 0, 0] })}>Copy</button>
           <button onClick={() => onCommand({ do: "delete", keys })}>Delete</button>
         </div>

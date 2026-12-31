@@ -1,7 +1,7 @@
 //! Where scripts are kept. The ready-made ones are part of the program and never change.
 //! The user's own are plain `.lua` files in one folder.
 
-use crate::write_safely;
+use crate::{props, write_safely};
 use content::{look, model, Content};
 use script::{Tool, BUILT_IN, NEW};
 use serde::Serialize;
@@ -9,11 +9,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, RwLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// In front of the name of a ready-made script. A file name cannot have a colon.
 const OURS: &str = "ready:";
 const BIGGEST: u64 = 1 << 20;
+const LONGEST_FALL: Duration = Duration::from_secs(20);
 
 /// One script for the shelf.
 #[derive(Debug, Serialize)]
@@ -143,7 +144,7 @@ pub fn run(
 
 /// What a script may learn from the game's files.
 fn game(content: &Arc<RwLock<Content>>, own: PathBuf) -> script::Game {
-    let (a, b, c) = (content.clone(), content.clone(), content.clone());
+    let [a, b, c, d] = [(); 4].map(|_| content.clone());
     let model = move |path: &str| {
         let content = a.read().unwrap_or_else(|e| e.into_inner());
         let m = model::Model::load(&content, path, 0)?;
@@ -179,7 +180,37 @@ fn game(content: &Arc<RwLock<Content>>, own: PathBuf) -> script::Game {
         };
         Some(found.map(part).collect())
     };
+    let shapes = props::Shapes::default();
+    let settle = move |map: &vmf::Document, keys: &[u32], how: &script::Settle| match *how {
+        script::Settle::Rest { way, lean } => {
+            let way = match way {
+                script::Toward::Down => fall::Way::Down,
+                script::Toward::Up => fall::Way::Up,
+                script::Toward::Wall => fall::Way::Wall,
+            };
+            Ok(props::rest(map, &d, &shapes, keys, way, lean))
+        }
+        script::Settle::Drop {
+            bounce,
+            push,
+            pushed,
+            again,
+        } => {
+            let ask = fall::Ask {
+                keys: keys.to_vec(),
+                bounce,
+                push,
+                others: false,
+                seed: again,
+            };
+            let start = Instant::now();
+            let stop = || start.elapsed() > LONGEST_FALL;
+            let done = props::drop(map, &d, &shapes, &ask, &stop)?;
+            Ok((done.steps(pushed), done.fall.lost))
+        }
+    };
     script::Game {
+        settle: Rc::new(settle),
         model: Rc::new(model),
         texture: Rc::new(texture),
         parts: Rc::new(parts),

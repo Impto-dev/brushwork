@@ -2,6 +2,7 @@
 export type ActionId =
   | ("move" | "rotate" | "scale" | "copy" | "place" | "delete")
   | ("select" | "block" | "pull" | "cut" | "entity" | "faces" | "part")
+  | ("rest" | "restUp" | "restWall" | "fall" | "brush")
   | ("detail" | "untie" | "hollow")
   | ("frame" | "fit" | "views" | "inside" | "look" | "snap" | "finer" | "coarser")
   | ("undo" | "redo" | "play");
@@ -20,6 +21,11 @@ export const ACTIONS: [ActionId, string][] = [
   ["entity", "Entity tool"],
   ["faces", "Switch objects and faces"],
   ["part", "Fit part of a texture"],
+  ["rest", "Down to the floor"],
+  ["restUp", "Up to the ceiling"],
+  ["restWall", "Against the nearest wall"],
+  ["fall", "Let props fall"],
+  ["brush", "Prop brush"],
   ["detail", "Make detail"],
   ["untie", "Back to brushes"],
   ["hollow", "Make room from block"],
@@ -51,6 +57,11 @@ const BOTH = {
   look: ["KeyZ"],
   place: ["KeyV"],
   part: ["KeyT"],
+  rest: ["End"],
+  restUp: ["Shift+End"],
+  restWall: ["Alt+End"],
+  fall: ["Ctrl+End"],
+  brush: ["Shift+KeyP"],
 };
 
 export const PRESETS: Record<Exclude<PresetName, "own">, Keys> = {
@@ -108,8 +119,8 @@ export interface KeyEventLike {
 
 /** Nothing while only Ctrl, Shift or Alt is down. */
 export function chord(e: KeyEventLike): string | null {
-  if (e.altKey || !e.code || /^(Control|Shift|Alt|Meta)/.test(e.code)) return null;
-  return `${e.ctrlKey ? "Ctrl+" : ""}${e.shiftKey ? "Shift+" : ""}${e.code}`;
+  if (!e.code || /^(Control|Shift|Alt|Meta)/.test(e.code)) return null;
+  return `${e.ctrlKey ? "Ctrl+" : ""}${e.altKey ? "Alt+" : ""}${e.shiftKey ? "Shift+" : ""}${e.code}`;
 }
 
 export function find(keys: Keys, e: KeyEventLike): ActionId | null {

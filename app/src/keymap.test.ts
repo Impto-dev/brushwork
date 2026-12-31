@@ -18,6 +18,7 @@ it("finds what a key does", () => {
   expect(find(PRESETS.blender, press("KeyG", "a"))).toBeNull();
   expect(find(PRESETS.blender, press("ShiftLeft", "s"))).toBeNull();
   expect(find(PRESETS.hammer, press("KeyX", "s"))).toBe("cut");
+  expect(["", "s", "a", "c"].map((held) => find(PRESETS.hammer, press("End", held)))).toEqual(["rest", "restUp", "restWall", "fall"]);
 });
 
 it("moves a key from one action to another", () => {

@@ -94,6 +94,8 @@ A map must be closed like a box: no gap may lead from inside to the empty space 
 - Break up big flat walls: trim along the floor, a frame around each doorway, pillars, beams, a change of height.
 - Group props the way people leave them: a table with chairs, crates in a corner, a lamp on a desk. Leave walking paths of 64 free. Turn them a little.
 - Props stand on the floor when you use `map.prop` with the floor's height. A prop's size is in `find_assets`.
+- To put a prop on a table or a shelf, place it above and use `map.rest(prop)`. `map.rest(prop, "wall")` pushes it flat against the nearest wall.
+- For piles, rubble and knocked over things, place props in the air with a gap between them and use `map.drop(props)`. Look at the picture: another `again` gives another fall.
 - Make small blocks into detail with `map.detail()`. Never do that to outer walls.
 
 ## Things players use

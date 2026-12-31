@@ -1,13 +1,16 @@
 //! What a script can do to a map. Each function is one of the editor's own commands.
 
-use crate::{Call, Game, Model, Outcome, Shared};
+use crate::{Call, Game, Model, Outcome, Settle, Shared, Toward};
 use edit::{Batch, Command, FaceId, Way};
 use mlua::{
     Error, FromLua, FromLuaMulti, Function, IntoLuaMulti, Lua, MultiValue, Result, Table, UserData,
     Value, Variadic, Vector,
 };
 use scene::math::*;
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 use vmf::{Block, Document};
 
 /// More than this at once is a mistake far more often than a plan.
@@ -29,6 +32,8 @@ pub struct Run {
     known: HashMap<String, Option<Model>>,
     ground: Option<Vec<[Vec3; 3]>>,
     count: usize,
+    /// Time spent on falling things. That is not the script's fault.
+    pub falling: Rc<Cell<Duration>>,
     /// Whether `build` is running. Before that a script may only describe itself.
     pub open: bool,
     pub broken: Option<String>,
@@ -62,6 +67,7 @@ impl Run {
             known: HashMap::new(),
             ground: None,
             count: 0,
+            falling: Rc::default(),
             open: false,
             broken: None,
         }
@@ -99,6 +105,18 @@ impl Run {
             self.broken = Some(text.clone());
             fail(text)
         })
+    }
+
+    /// Gives back how many had nothing to land on.
+    fn settle(&mut self, keys: &[u32], how: Settle) -> Result<usize> {
+        let keys = self.whole(keys)?;
+        let start = Instant::now();
+        let settle = self.game.settle.clone();
+        let done = settle(self.map()?, &keys, &how);
+        self.falling.set(self.falling.get() + start.elapsed());
+        let (list, lost) = done.map_err(Error::runtime)?;
+        self.run(Command::Each { list })?;
+        Ok(lost)
     }
 
     fn make(&mut self, command: Command) -> Result<Vec<u32>> {
@@ -446,8 +464,8 @@ fn counted<A: FromLuaMulti, R: IntoLuaMulti>(
 ) -> Result<Function> {
     let most = match name {
         "made" | "selected" | "all" => 0,
-        "move" | "copy" | "set" | "tie" => 2,
-        "fit" | "paint" | "swap" | "turn" => 3,
+        "move" | "copy" | "set" | "tie" | "drop" => 2,
+        "fit" | "rest" | "paint" | "swap" | "turn" => 3,
         _ => 1,
     };
     lua.create_function(move |lua, given: MultiValue| {
@@ -808,6 +826,38 @@ pub fn install(lua: &Lua, run: Option<Shared>) -> Result<()> {
             1.0, 0.0, 0.0, by[0], 0.0, 1.0, 0.0, by[1], 0.0, 0.0, 1.0, by[2],
         ];
         transform(lua, keys(&what)?, m)
+    });
+    give!("rest", |lua,
+                   (what, way, lean): (
+        Value,
+        Option<String>,
+        Option<bool>
+    )| {
+        let way = match way.as_deref() {
+            None | Some("down") => Toward::Down,
+            Some("up") => Toward::Up,
+            Some("wall") => Toward::Wall,
+            _ => return fail("map.rest goes \"down\", \"up\" or to the nearest \"wall\"."),
+        };
+        let lean = lean.unwrap_or(false);
+        let run = shared(lua)?;
+        let lost = run
+            .borrow_mut()
+            .settle(&keys(&what)?, Settle::Rest { way, lean })?;
+        Ok(lost)
+    });
+    give!("drop", |lua, (what, how): (Value, Option<Value>)| {
+        let how = how.unwrap_or(Value::Table(lua.create_table()?));
+        let g = Given::read(how, "map.drop", &["bounce", "push", "pushed", "again"])?;
+        let how = Settle::Drop {
+            bounce: g.number("bounce", Some(0.1))? as f32,
+            push: g.number("push", Some(0.0))? as f32,
+            pushed: g.table.get::<Option<bool>>("pushed")?.unwrap_or(false),
+            again: g.number("again", Some(0.0))? as u32,
+        };
+        let run = shared(lua)?;
+        let lost = run.borrow_mut().settle(&keys(&what)?, how)?;
+        Ok(lost)
     });
     give!("turn", |lua,
                    (what, degrees, around): (

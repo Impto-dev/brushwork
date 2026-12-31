@@ -72,6 +72,13 @@ pub fn picture(content: &Content, name: &str, large: bool) -> Vec<u8> {
     join(&head, &[small.data])
 }
 
+/// A fall: what each thing becomes, and where it is at every moment, 7 numbers each.
+pub fn fall(d: &session::props::Dropped) -> Vec<u8> {
+    let f = &d.fall;
+    let head = json!({ "keys": f.keys, "moments": f.moments, "lost": f.lost, "stays": d.stays, "pushed": d.pushed, "heavy": d.heavy });
+    join(&head, &[floats(&f.poses)])
+}
+
 /// The start of the JSON is `null` when the game has no such model.
 pub fn model(m: Option<&Model>) -> Vec<u8> {
     let Some(m) = m else {

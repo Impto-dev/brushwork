@@ -49,6 +49,7 @@ const PATHS = {
   spiral: "M8 1v14M8 4h5v2H8M8 6h6v2H8M8 8h5v2H8M8 10H3v2h5M8 12H4v2h4",
   arch: "M2 15V8a6 6 0 0 1 12 0v7h-3V8a3 3 0 0 0-6 0v7z",
   fence: "M1 6h14M1 11h14M3 3v11M8 3v11M13 3v11",
+  drop: "M8 1v9M5 7l3 3 3-3M2 14h12",
   scatter: "M3 4h2v2H3zM10 2h2v2h-2zM7 7h2v2H7zM12 9h2v2h-2zM3 11h2v2H3zM9 12h2v2H9z",
   swap: "M2 5h10L9 2M14 11H4l3 3",
   plus: "M8 3v10M3 8h10",

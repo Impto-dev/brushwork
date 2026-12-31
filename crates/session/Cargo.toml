@@ -9,6 +9,7 @@ publish = false
 [dependencies]
 content = { path = "../content" }
 edit = { path = "../edit" }
+fall = { path = "../fall" }
 script = { path = "../script" }
 serde = { version = "1", features = ["derive"] }
 vmf = { path = "../vmf" }

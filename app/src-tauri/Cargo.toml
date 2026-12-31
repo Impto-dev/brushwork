@@ -15,6 +15,7 @@ content = { path = "../../crates/content" }
 desk = { path = "../../crates/desk" }
 dirs = "6"
 edit = { path = "../../crates/edit" }
+fall = { path = "../../crates/fall" }
 picture = { path = "../../crates/picture" }
 rfd = "0.18"
 scene = { path = "../../crates/scene" }

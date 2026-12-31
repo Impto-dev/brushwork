@@ -1,0 +1,15 @@
+[package]
+name = "fall"
+description = "Lets props fall, tumble and come to rest on what is under them"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+content = { path = "../content" }
+edit = { path = "../edit" }
+rapier3d = "0.36.1"
+scene = { path = "../scene" }
+serde = { version = "1", features = ["derive"] }
+vmf = { path = "../vmf" }

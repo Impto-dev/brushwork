@@ -4,12 +4,14 @@ import * as THREE from "three";
 import { previewMap, type Command } from "../commands";
 import type { Fitting } from "../PartsPanel";
 import { sheetNow } from "../parts";
+import { poseAt, type Fall } from "../fall";
 import type { Report } from "../scripts";
 import { loadLight, type MapData, type Vec3 } from "../map";
 import { Assets } from "./assets";
 import { gridStep, paneAt, panesFor, type Pane, type PaneId, type ViewLayout } from "./layout";
 import { LOOK, type Look } from "./light";
 import { Tools, type Act, type At, type Mark, type Placing, type Selection, type ToolSettings, type Views } from "./tools";
+import type { Brush } from "./props";
 import { World } from "./world";
 
 /** Source maps end 16384 units from the centre. */
@@ -18,7 +20,7 @@ const BACK_3D = 0x393939;
 const BACK_FLAT = 0x262626;
 const MINOR = 0x333333;
 const MAJOR = 0x454545;
-const MARKS = { x: "#ec4b5e", y: "#86c232", z: "#4a8ff0", main: "#ffd23f", face: "#ff9a3c", leak: "#ff3b30", snap: "#62d98b" };
+const MARKS = { x: "#ec4b5e", y: "#86c232", z: "#4a8ff0", main: "#ffd23f", face: "#ff9a3c", leak: "#ff3b30", snap: "#62d98b", before: "#ffffff" };
 const AXES = [0x9c3b4a, 0x5f8a2b, 0x35659f];
 
 /** Right, forward and up for each key while looking around. */
@@ -47,6 +49,8 @@ export class Viewport implements Views {
   onPin: (pinned: boolean) => void = () => {};
   onPlacing: (placing: Placing | null) => void = () => {};
   onFitting: (fitting: Fitting | null) => void = () => {};
+  onNext: (by: number) => void = () => {};
+  onBrush: (some: Partial<Brush>) => void = () => {};
   /** What a script would do, or why it cannot. */
   onReport: (report: Report | string | null) => void = () => {};
   /** How many lamps there are, when that is known, and whether better light is on its way. */
@@ -75,6 +79,11 @@ export class Viewport implements Views {
   private overlay: CanvasRenderingContext2D;
   /** The way out of a map with a hole, from outside to the thing that can be reached. */
   private leak: THREE.Vector3[] = [];
+  /** Props that are falling, and the boxes they started in. Nothing else can be done meanwhile. */
+  private falling: { fall: Fall; starts: THREE.Vector3[][] } | null = null;
+  /** Where things were before they came to rest, for a moment. */
+  private trail: { key: number; box: THREE.Vector3[] }[] = [];
+  private trailTimer = 0;
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private flatScene = new THREE.Scene();
@@ -158,6 +167,7 @@ export class Viewport implements Views {
   /** Shows a map. `fresh` means another map than before, so the views start over. */
   setMap(map: MapData | null, fresh: boolean) {
     this.dropPreview();
+    this.falling = null;
     if (this.world) {
       this.scene.remove(this.world.solid);
       this.flatScene.remove(this.world.flat);
@@ -310,14 +320,75 @@ export class Viewport implements Views {
     this.redraw();
   }
 
+  /** Shows a fall at one moment. */
+  showFall(fall: Fall, moment: number) {
+    const { world } = this;
+    if (!world) return;
+    if (this.falling?.fall !== fall) {
+      this.tools.cancel();
+      this.tools.leave();
+      world.pose(null);
+      this.falling = { fall, starts: fall.keys.map((k) => world.corners(k)) };
+    }
+    const one = new THREE.Vector3(1, 1, 1);
+    const at = fall.keys.map((key, i): [number, THREE.Matrix4] => {
+      const { place, turn } = poseAt(fall, i, moment);
+      return [key, new THREE.Matrix4().compose(place, turn, one.clone().multiplyScalar(world.item(key)?.scale ?? 1))];
+    });
+    world.pose(new Map(at));
+    this.redraw();
+  }
+
+  /** Puts everything that fell back. */
+  endFall() {
+    if (!this.falling) return;
+    this.falling = null;
+    this.world?.pose(null);
+    this.redraw();
+  }
+
+  /** Shows for a moment where these things were, after the next change. */
+  remember(keys: number[]) {
+    const { world } = this;
+    if (!world) return;
+    const box = (key: number) => {
+      const own = world.corners(key);
+      return own.length ? own : boxEdges(world.bounds([key]));
+    };
+    this.trail = keys.slice(0, 40).map((key) => ({ key, box: box(key) }));
+    clearTimeout(this.trailTimer);
+    this.trailTimer = window.setTimeout(() => {
+      this.trail = [];
+      this.redraw();
+    }, 2500);
+  }
+
+  /** Lines from where things were to where they are now. */
+  private before(): Mark[] {
+    const { world, falling } = this;
+    if (!world) return [];
+    const list = falling ? falling.fall.keys.map((key, i) => ({ key, box: falling.starts[i] })) : this.trail;
+    // Many at once would hide what you want to see.
+    return list.slice(0, 40).flatMap(({ key, box }): Mark[] => {
+      const from = new THREE.Box3().setFromPoints(box);
+      const to = world.bounds([key]);
+      if (from.isEmpty() || to.isEmpty()) return [];
+      const [a, b] = [from, to].map((b) => b.getCenter(new THREE.Vector3()));
+      if (a.distanceTo(b) < 1) return [];
+      const color = falling ? "before" : "snap";
+      const lines = list.length > 12 ? [] : Array.from({ length: box.length / 2 }, (_, i): Mark => ({ kind: "line", points: [box[i * 2], box[i * 2 + 1]], color: "before", dash: true }));
+      return [...lines, { kind: "line", points: [a, b], color, wide: true }, { kind: "dot", point: b, color: falling ? "before" : "main" }];
+    });
+  }
+
   /** Lets the tools use a key first. Says whether they did. */
   key(e: KeyboardEvent): boolean {
-    return this.drag === null && this.tools.key(e);
+    return this.drag === null && !this.falling && this.tools.key(e);
   }
 
   /** Whether you are in the middle of drawing, dragging or picking. */
   get busy() {
-    return this.drag?.does === "pick" || this.tools.busy;
+    return this.drag?.does === "pick" || this.tools.busy || !!this.falling;
   }
 
   /** Whether the keys are flying you around right now. */
@@ -327,7 +398,7 @@ export class Viewport implements Views {
 
   /** Starts a tool where the mouse is, as its key does. Says whether it could. */
   act(name: Act): boolean {
-    return this.drag === null && this.tools.act(name);
+    return this.drag === null && !this.falling && this.tools.act(name);
   }
 
   /** Puts what a script shows in the map. */
@@ -510,6 +581,7 @@ export class Viewport implements Views {
     cancelAnimationFrame(this.queued);
     this.dropPreview();
     clearTimeout(this.better);
+    clearTimeout(this.trailTimer);
     this.world?.dispose();
     this.world = null;
     this.assets.dispose();
@@ -560,7 +632,7 @@ export class Viewport implements Views {
       c.beginPath();
       c.rect(pane.x, pane.y, pane.w, pane.h);
       c.clip();
-      const marks = this.tools.marks(pane);
+      const marks = [...(this.falling ? [] : this.tools.marks(pane)), ...this.before()];
       if (this.leak.length) marks.push({ kind: "line", points: this.leak, color: "leak", wide: true }, { kind: "dot", point: this.leak[0], color: "leak" });
       // Words go last, so nothing covers them.
       for (const m of [...marks.filter((m) => m.kind !== "text"), ...marks.filter((m) => m.kind === "text")]) this.drawMark(c, pane, m);
@@ -733,14 +805,14 @@ export class Viewport implements Views {
     const flat = pane.id !== "3d";
     const does = e.button === 0 ? "pick" : flat || (e.button === 1 && e.shiftKey) ? "slide" : e.button === 1 ? "turn" : "look";
     this.drag = { pane, does, x: e.offsetX, y: e.offsetY };
-    if (does === "pick") this.tools.down(at, e.shiftKey);
+    if (does === "pick" && !this.falling) this.tools.down(at, e.shiftKey);
   }
 
   private pointerUp(e: PointerEvent) {
     const d = this.drag;
     const at = this.at(e);
     this.endDrag();
-    if (d?.does === "pick" && at) this.tools.up(at, e.shiftKey);
+    if (d?.does === "pick" && at && !this.falling) this.tools.up(at, e.shiftKey);
   }
 
   private pointerMove(e: PointerEvent) {
@@ -748,7 +820,7 @@ export class Viewport implements Views {
     const d = this.drag;
     if (!d || d.does === "pick") {
       const at = this.at(e);
-      if (at) this.tools.move(at, e.shiftKey);
+      if (at && !this.falling) this.tools.move(at, e.shiftKey);
       return;
     }
     const dx = e.offsetX - d.x;
@@ -779,8 +851,10 @@ export class Viewport implements Views {
     e.preventDefault();
     const pane = paneAt(this.panes, e.offsetX, e.offsetY);
     if (!pane) return;
-    if (!this.drag && e.deltaY && this.tools.scroll(Math.sign(e.deltaY))) return;
-    const by = Math.exp(THREE.MathUtils.clamp(e.deltaY, -200, 200) * 0.0015);
+    // With Shift the wheel counts as sideways. With Ctrl it always zooms.
+    const wheel = e.deltaY || e.deltaX;
+    if (!this.drag && !this.falling && wheel && !e.ctrlKey && this.tools.scroll(Math.sign(wheel), e.shiftKey)) return;
+    const by = Math.exp(THREE.MathUtils.clamp(wheel, -200, 200) * 0.0015);
     if (pane.id === "3d") this.distance = THREE.MathUtils.clamp(this.distance * by, 16, WORLD * 2);
     else {
       // Keep the point under the mouse where it is.
@@ -823,6 +897,12 @@ function lines(points: number[], color: number): Lines {
 function free(l: Lines) {
   l.geometry.dispose();
   l.material.dispose();
+}
+
+/** The twelve edges of a box, two ends each. */
+function boxEdges({ min, max }: THREE.Box3): THREE.Vector3[] {
+  const corner = (i: number) => new THREE.Vector3(i & 1 ? max.x : min.x, i & 2 ? max.y : min.y, i & 4 ? max.z : min.z);
+  return Array.from({ length: 8 }, (_, i) => [1, 2, 4].filter((n) => !(i & n)).flatMap((n) => [corner(i), corner(i | n)])).flat();
 }
 
 /** Lines on the ground every `step` units. Leaves out the axes and every `skip`, which other lines draw. */

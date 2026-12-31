@@ -1,5 +1,6 @@
 //! The open map: changing it, undo, and saving it without ever losing work.
 
+pub mod props;
 pub mod scripts;
 
 use edit::{Applied, Command};

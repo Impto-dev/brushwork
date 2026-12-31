@@ -12,7 +12,7 @@ use recovery::{Found, Recovery};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use session::scripts::{self, Report};
-use session::Session;
+use session::{props, Session};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -32,6 +32,10 @@ struct Editor {
     trying: Mutex<Option<vmf::Document>>,
     /// Models read for the light.
     models: Mutex<picture::Store>,
+    /// What props are made of when they bump into things.
+    shapes: props::Shapes,
+    /// Goes up when another fall is asked for, and then the older one stops.
+    falling: AtomicUsize,
     /// Goes up when newer light is asked for, and then older light stops.
     light: AtomicUsize,
 }
@@ -51,6 +55,8 @@ impl Editor {
             stop_building: AtomicBool::default(),
             trying: Mutex::default(),
             models: Mutex::default(),
+            shapes: Default::default(),
+            falling: AtomicUsize::default(),
             light: AtomicUsize::default(),
         }
     }
@@ -237,6 +243,30 @@ fn edit_map(change: Change, app: AppHandle, editor: State<Editor>) -> Result<Res
     }
     s.put(&report.name, &done);
     Ok(whole(s, done.select))
+}
+
+/// How to get things onto the floor, the ceiling or a wall. The window makes the change.
+#[tauri::command(async)]
+fn rest_things(
+    keys: Vec<u32>,
+    way: fall::Way,
+    lean: bool,
+    editor: State<Editor>,
+) -> Result<serde_json::Value, String> {
+    let map = lock(&editor.desk.map).as_ref().ok_or(NO_MAP)?.map().clone();
+    let content = &editor.desk.content;
+    let (list, lost) = props::rest(&map, content, &editor.shapes, &keys, way, lean);
+    Ok(json!({ "list": list, "lost": lost }))
+}
+
+/// Works out how props fall, for the window to show.
+#[tauri::command(async)]
+fn drop_props(ask: fall::Ask, editor: State<Editor>) -> Result<Response, String> {
+    let mine = editor.falling.fetch_add(1, Ordering::Relaxed) + 1;
+    let map = lock(&editor.desk.map).as_ref().ok_or(NO_MAP)?.map().clone();
+    let stop = || editor.falling.load(Ordering::Relaxed) != mine;
+    let done = props::drop(&map, &editor.desk.content, &editor.shapes, &ask, &stop)?;
+    Ok(Response::new(reply::fall(&done)))
 }
 
 fn scripts_folder(app: &AppHandle) -> Result<PathBuf, String> {
@@ -583,6 +613,7 @@ fn load_game(app: &AppHandle, gmod: Option<PathBuf>) {
         .write()
         .unwrap_or_else(|e| e.into_inner()) = game;
     lock(&editor.models).clear();
+    editor.shapes.clear();
     let status = GameStatus {
         workshop_loading: gmod.is_some(),
         gmod: gmod.clone(),
@@ -620,6 +651,7 @@ fn load_game(app: &AppHandle, gmod: Option<PathBuf>) {
         packs.into_iter().for_each(|p| content.add_pack(p));
         drop(content);
         lock(&editor.models).clear();
+        editor.shapes.clear();
         editor.desk.tell(Game::Ready {
             gmod,
             addons: Some(status.addons),
@@ -683,6 +715,8 @@ fn main() {
             preview,
             light_map,
             edit_map,
+            rest_things,
+            drop_props,
             list_scripts,
             read_script,
             save_script,

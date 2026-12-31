@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { beforeEach, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import type { Command } from "../commands";
 import { AXIS } from "./geometry";
 import { LAMP, Tools, type Placing, type Selection, type ToolSettings, type Views } from "./tools";
@@ -34,6 +34,7 @@ let shown: (Command | null)[];
 let picked: Selection[];
 let pinned: boolean[];
 let placed: (Placing | null)[];
+let nexts: number[];
 let tools: Tools;
 const views: Views = {
   world,
@@ -49,6 +50,8 @@ const views: Views = {
   onPlacing: (p) => void placed.push(p),
   onFitting: () => {},
   sheet: () => null,
+  onNext: (by) => void nexts.push(by),
+  onBrush: (b) => use({ brush: { ...tools.settings.brush, ...b } }),
   onSelect: (s) => void picked.push(s),
 };
 const at = (x: number, y: number) => ({ pane, x, y });
@@ -63,7 +66,7 @@ const use = (some: Partial<ToolSettings>) => tools.set({ ...tools.settings, ...s
 const moved = (c: Command) => (c.do === "transform" ? [c.matrix[3], c.matrix[7], c.matrix[11]] : null);
 
 beforeEach(() => {
-  [done, shown, picked, pinned, placed] = [[], [], [], [], []];
+  [done, shown, picked, pinned, placed, nexts] = [[], [], [], [], [], []];
   tools = new Tools(views);
 });
 
@@ -282,4 +285,55 @@ it("gives a new lamp a fade, or it would shine just as strong at any distance", 
   const set = Object.fromEntries(LAMP);
   expect(Number(set._fifty_percent_distance)).toBeGreaterThan(0);
   expect(Number(set._zero_percent_distance)).toBeGreaterThan(Number(set._fifty_percent_distance));
+});
+
+it("stands a prop up, turns it with the wheel, and asks for the next one", () => {
+  const box = { low: [-10, -10, -5] as [number, number, number], high: [10, 10, 30] as [number, number, number] };
+  use({ tool: "entity", entity: { class: "prop_static", values: [["model", "models/a.mdl"], ["angles", "0 0 0"]], box } });
+  tools.move(at(400, 400), false);
+  tools.scroll(1);
+  expect(shown.at(-1)).toMatchObject({ do: "addEntity", origin: [400, 400, 5], values: [["model", "models/a.mdl"], ["angles", "0 15 0"]] });
+  expect(tools.scroll(-1, true)).toBe(true);
+  expect(nexts).toEqual([-1]);
+  drag(400, 400, 400, 400);
+  drag(432, 400, 432, 400);
+  // It keeps going, turned the same way.
+  expect(done.map((c) => c.do === "addEntity" && [c.origin[0], c.values[1][1]])).toEqual([[400, "0 15 0"], [432, "0 15 0"]]);
+});
+
+describe("the prop brush", () => {
+  const view = { ...pane, id: "3d" as const };
+  const here = (x: number, y: number) => ({ pane: view, x, y });
+  const box = { low: [-4, -4, 0] as [number, number, number], high: [4, 4, 8] as [number, number, number] };
+  const stroke = (shift: boolean) => {
+    tools.down(here(200, 200), shift);
+    for (let x = 200; x <= 300; x += 20) tools.move(here(x, 200), shift);
+    tools.up(here(300, 200), shift);
+  };
+  beforeEach(() => {
+    const ground = (from: THREE.Vector3, way: THREE.Vector3) => (way.z < -0.9 ? { item: 0, side: 0, point: from.clone().setZ(0), normal: AXIS[2].clone(), distance: from.z } : null);
+    const props = () => [
+      { key: 20, model: "models/A.mdl", box: new THREE.Box3(new THREE.Vector3(250, 200, 0), new THREE.Vector3(258, 208, 8)) },
+      { key: 21, model: "models/table.mdl", box: new THREE.Box3(new THREE.Vector3(250, 210, 0), new THREE.Vector3(258, 218, 8)) },
+    ];
+    tools = new Tools({ ...views, world: { ...world, cast: ground, props } as unknown as World });
+    use({ tool: "brush", brush: { ...tools.settings.brush, gap: 2, mix: [{ model: "models/a.mdl", share: 1, class: "prop_static", box }] } });
+  });
+  it("paints many props in one go", () => {
+    stroke(false);
+    const [c] = done;
+    expect(done.length).toBe(1);
+    if (c.do !== "addEntities") throw c.do;
+    expect(c.list.length).toBeGreaterThan(20);
+    expect(c.list[0]).toMatchObject({ class: "prop_static", values: [["model", "models/a.mdl"], expect.anything(), ["skin", "0"], ["solid", "6"]] });
+  });
+  it("rubs out only props from the list", () => {
+    stroke(true);
+    expect(done).toEqual([{ do: "delete", keys: [20] }]);
+  });
+  it("changes size with the wheel", () => {
+    tools.move(here(200, 200), false);
+    tools.scroll(-1);
+    expect(tools.settings.brush.size).toBe(147);
+  });
 });

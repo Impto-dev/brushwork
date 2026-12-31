@@ -9,22 +9,26 @@ import { currentMap, editMap, newMap, openMap, restoreWork, undoMap, undoTo, typ
 import { steps, type Step } from "./guide";
 import { HelperCard, HelperPanel, useAtWork } from "./HelperPanels";
 import { NOBODY, ownLost, type HelperState } from "./helper";
+import { dropProps, FALLING, restThings, stepsAt, type Fall, type Falling, type Toward } from "./fall";
 import { Icon, type IconName } from "./Icon";
 import { active, find, label, readKeys, type ActionId } from "./keymap";
 import { KeysPanel } from "./KeysPanel";
 import { LookButtons, LookMenu } from "./LookMenu";
-import { fileName, loadModel, type About, type EntityClass, type GameStatus, type MapData } from "./map";
+import { fileName, listAssets, loadModel, type About, type EntityClass, type GameStatus, type MapData } from "./map";
+import { nextProp, readBrush, readMixes } from "./mixes";
 import { Outliner } from "./Outliner";
 import { clampSize, DEFAULT_SIZES, readSizes, type PanelSizes } from "./panels";
 import { FittingCard, type Fitting } from "./PartsPanel";
 import { forgetSheets } from "./parts";
 import { Properties } from "./Properties";
+import { BrushPanel, DropCard, DropPanel, PlacingPanel, RestMenu } from "./PropPanels";
 import { PlaceCard, SnapMenu } from "./Snapping";
 import { CodePanel, ScriptPanel } from "./ScriptPanels";
 import { listScripts, newScript, readScript, saveScript, valuesFor, type Report, type Script, type Setting, type Values } from "./scripts";
 import { Shelf } from "./Shelf";
 import type { ViewLayout } from "./viewport/layout";
 import { LOOK, type Look } from "./viewport/light";
+import { PLACING, type Box, type Brush } from "./viewport/props";
 import type { Viewport } from "./viewport/scene";
 import { EASY_SNAP, readSnap, type SnapTo } from "./viewport/snap";
 import { NOTHING, type Placing, type Selection, type ToolName, type ToolSettings } from "./viewport/tools";
@@ -45,6 +49,7 @@ const TOOLS: { icon: IconName; name: string; tool?: ToolName; key?: ActionId; ga
   { icon: "cut", name: "Cut", tool: "cut", key: "cut", gap: true },
   { icon: "terrain", name: "Terrain" },
   { icon: "entity", name: "Entity", tool: "entity", key: "entity" },
+  { icon: "scatter", name: "Prop brush", tool: "brush", key: "brush" },
 ];
 
 const TIPS: Partial<Record<ToolName, string>> = {
@@ -56,6 +61,7 @@ const TIPS: Partial<Record<ToolName, string>> = {
   extrude: "Drag a face. Hold Shift for a new block.",
   cut: "Drag a line across a block to cut it in two.",
   entity: "Click where it should go.",
+  brush: "Drag to paint with props. Shift rubs them out, scroll changes the size.",
   part: "Point at a side, scroll to the part you want, then click. Hold Shift to mirror it.",
 };
 
@@ -64,7 +70,9 @@ const NEW_BLOCK = "dev/dev_measuregeneric01b";
 /** Working out what is behind each wall takes too long above this. */
 const MOST_WALLS = 1500;
 /** Beginner mode has no buttons for the rest, so their keys would only confuse. */
-const EASY_KEYS: ActionId[] = ["move", "rotate", "scale", "copy", "place", "delete", "select", "part", "frame", "fit", "views", "inside", "look", "undo", "redo", "play"];
+const EASY_KEYS: ActionId[] = ["move", "rotate", "scale", "copy", "place", "delete", "select", "part", "frame", "fit", "views", "inside", "look", "undo", "redo", "play", "fall"];
+/** What still works while props fall. */
+const LOOKING: ActionId[] = ["frame", "fit", "views", "inside", "look"];
 
 export type Mode = "beginner" | "advanced";
 
@@ -85,6 +93,8 @@ export function App() {
     textureLock: true,
     material: NEW_BLOCK,
     entity: { class: "info_player_start", values: [["angles", "0 0 0"]] },
+    placing: PLACING,
+    brush: readBrush(localStorage.getItem("brush")),
     script: null,
   });
   const [mode, setMode] = useState<Mode>(() => (localStorage.getItem("mode") === "advanced" ? "advanced" : "beginner"));
@@ -114,6 +124,13 @@ export function App() {
   useEffect(() => {
     if (fitting) setFitted(fitting.sheet.material);
   }, [fitting]);
+  const [fall, setFall] = useState<Fall | null>(null);
+  const [falling, setFalling] = useState<Falling>(FALLING);
+  /** Things lie flat on slopes when they come down. */
+  const [lean, setLean] = useState(false);
+  const [showRest, setShowRest] = useState(false);
+  const closeRest = useCallback(() => setShowRest(false), []);
+  const [mixes, setMixes] = useState(() => readMixes(localStorage.getItem("mixes")));
   const [showLooks, setShowLooks] = useState(false);
   const closeLooks = useCallback(() => setShowLooks(false), []);
   const [pictures, setPictures] = useState<{ plain: string; lit: string } | null>(null);
@@ -198,6 +215,7 @@ export function App() {
           // The last thing you saw did work, so do that.
           if (fallback && c.do !== "script" && JSON.stringify(fallback) !== JSON.stringify(c)) return show(await editMap(fallback), false);
           view.current?.dropPreview();
+          view.current?.endFall();
           throw e;
         }
         setMessage((m) => (m?.bad ? null : m));
@@ -274,6 +292,8 @@ export function App() {
   useEffect(() => localStorage.setItem("snap to", JSON.stringify(snapTo)), [snapTo]);
   useEffect(() => change(easy ? { snap: true, snapTo: EASY_SNAP } : { snapTo }), [easy, snapTo, change]);
   useEffect(() => localStorage.setItem("mode", mode), [mode]);
+  useEffect(() => localStorage.setItem("brush", JSON.stringify(settings.brush)), [settings.brush]);
+  useEffect(() => localStorage.setItem("mixes", JSON.stringify(mixes)), [mixes]);
   useEffect(() => localStorage.setItem("keys", JSON.stringify(keySettings)), [keySettings]);
   useEffect(() => {
     localStorage.setItem("inside beginner", inside.beginner ? "yes" : "no");
@@ -435,11 +455,63 @@ export function App() {
   }, [settings.tool]);
 
   const play = useCallback(() => void startBuild(easy ? "quick" : quality, false), [startBuild, easy, quality]);
+  const changeBrush = useCallback((some: Partial<Brush>) => setSettings((s) => ({ ...s, brush: { ...s.brush, ...some } })), []);
   const usePart = () => {
     setSelection(NOTHING);
     setFitted("");
     change({ tool: "part", faces: false });
   };
+
+  // Props that come to rest
+
+  const rest = (way: Toward) =>
+    void run("", async () => {
+      const { keys } = selection;
+      if (!keys.length) return;
+      const { list, lost } = await restThings(keys, way, lean);
+      const nothing = { down: "under", up: "above", wall: "next to" }[way];
+      if (list.length) {
+        view.current?.remember(list.map((s) => s.key));
+        show(await editMap({ do: "each", list }), false);
+      }
+      if (lost) setMessage({ text: `There is nothing ${nothing} ${lost === 1 ? (keys.length === 1 ? "it" : "one of them") : `${lost} of them`}.`, bad: false });
+      else if (!list.length) setMessage({ text: "It is already there.", bad: false });
+    });
+  const letFall = useCallback(
+    (keys: number[], how: Falling, seed: number) =>
+      void run("", async () => {
+        setShowRest(false);
+        const next = await dropProps(keys, how, seed);
+        setFall(next);
+      }),
+    [run],
+  );
+  const putBack = () => {
+    setFall(null);
+    view.current?.endFall();
+  };
+  // Another map, or a change to it. The fall no longer fits.
+  useEffect(() => setFall(null), [shown]);
+  const { bounce, push, others } = falling;
+  const tried = useRef({ bounce, push, others });
+  useEffect(() => {
+    if (!fall || (tried.current.bounce === bounce && tried.current.push === push && tried.current.others === others)) return;
+    const timer = setTimeout(() => {
+      tried.current = { bounce, push, others };
+      letFall(fall.asked, { ...FALLING, bounce, push, others }, fall.seed);
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [fall, bounce, push, others, letFall]);
+  const startFall = () => {
+    const props = map?.items.filter((i) => selection.keys.includes(i.key) && i.kind === "entity" && i.model).map((i) => i.key) ?? [];
+    if (!props.length) return setMessage({ text: "Select one or more props first.", bad: false });
+    // Beginner has no panel for the rest, so it always starts the same.
+    const how = easy ? FALLING : falling;
+    if (easy) setFalling(FALLING);
+    tried.current = { bounce: how.bounce, push: how.push, others: how.others };
+    letFall(props, how, 0);
+  };
+
   /** Everything a key can be set to. */
   const act = (action: ActionId) => {
     if (action === "views") return setLayout((l) => (l === "one" ? "four" : "one"));
@@ -473,6 +545,16 @@ export function App() {
         return change({ faces: !settings.faces, tool: "select" });
       case "part":
         return usePart();
+      case "rest":
+        return rest("down");
+      case "restUp":
+        return rest("up");
+      case "restWall":
+        return rest("wall");
+      case "fall":
+        return startFall();
+      case "brush":
+        return change({ tool: "brush", faces: false });
       case "detail":
         return keys.length ? command({ do: "tie", keys, class: "func_detail" }) : undefined;
       case "untie":
@@ -510,12 +592,15 @@ export function App() {
       }
       const action = find(keymap, e);
       if (action === "play") return used(e.repeat || !map ? undefined : play());
-      if (letters || e.altKey) return;
+      if (letters) return;
+      if (on?.matches("input[type=range]") && ["Home", "End"].includes(code)) return;
+      if (fall && (!action || !LOOKING.includes(action))) return;
       // Enter on a button presses it.
       const button = on?.closest("button, [role=separator], input") && ["Space", "Enter", "Tab"].includes(code);
-      if (!(button && settings.tool === "script") && map && view.current?.key(e)) return e.preventDefault();
+      if (!(button && settings.tool === "script") && map && !e.altKey && view.current?.key(e)) return e.preventDefault();
       if (code === "Escape" && !e.repeat) {
-        if (selection.keys.length || selection.faces.length) setSelection(NOTHING);
+        if (tool === "entity" || tool === "brush") change({ tool: "select" });
+        else if (selection.keys.length || selection.faces.length) setSelection(NOTHING);
         else change({ tool: "select" });
         return;
       }
@@ -549,10 +634,26 @@ export function App() {
     if (picking?.kind === "model") return setValue(picking.name, path), setPicking(null);
     const model = await loadModel(path, 0).catch(() => null);
     const values: [string, string][] = [["model", path], ["angles", "0 0 0"], ["skin", "0"], ...(model?.still ? ([["solid", "6"]] as [string, string][]) : [])];
-    let low = 0;
-    for (let i = 2; model && i < model.vertices.length; i += 8) low = Math.min(low, model.vertices[i]);
-    change({ tool: "entity", faces: false, entity: { class: model?.still ? "prop_static" : "prop_physics", values, lift: -low } });
+    const box = model ? boxOf(model.vertices) : undefined;
+    if (settings.tool === "brush") {
+      if (!model || !box) return setMessage({ text: "Your game does not have that prop.", bad: true });
+      const { mix } = settings.brush;
+      if (mix.some((m) => m.model === path)) return;
+      return changeBrush({ mix: [...mix, { model: path, share: 50, class: model.still ? "prop_static" : "prop_dynamic_override", box }] });
+    }
+    // Without its own weight the game removes a `prop_physics`.
+    const kind = model?.still ? "prop_static" : !model || model.moves ? "prop_physics" : "prop_dynamic_override";
+    if (kind === "prop_dynamic_override") values.push(["solid", "6"]);
+    change({ tool: "entity", faces: false, entity: { class: kind, values, box } });
   };
+  // The views keep these, so they may never change. What they do can.
+  const next = useRef((_by: number) => {});
+  next.current = (by) =>
+    void listAssets(true).then((all) => {
+      const other = nextProp(all, prop, by);
+      if (other) void useProp(other);
+    }, () => {});
+  const onNext = useCallback((by: number) => next.current(by), []);
   const useEntity = (c: EntityClass) => {
     if (!c.solid) {
       // Settings the game needs from the start.
@@ -613,7 +714,7 @@ export function App() {
   const { tool } = settings;
   const walls = useMemo(() => map?.items.filter((i) => i.kind === "brush" && i.parent === null).length ?? 0, [map]);
   const keyFor = (id: ActionId) => (label(keymap, id) ? ` (${label(keymap, id)})` : "");
-  const shelf = picking ? (picking.kind === "model" ? ("Props" as const) : ("Materials" as const)) : !easy ? "all" : !map ? null : tool === "paint" || tool === "part" ? ("Materials" as const) : tool === "entity" ? ("Props" as const) : null;
+  const shelf = picking ? (picking.kind === "model" ? ("Props" as const) : ("Materials" as const)) : tool === "brush" ? ("Props" as const) : !easy ? "all" : !map ? null : tool === "paint" || tool === "part" ? ("Materials" as const) : tool === "entity" ? ("Props" as const) : null;
   const viewButtons = (
     <div className="group" role="group" aria-label="View layout">
       <button aria-pressed={layout === "one"} onClick={() => setLayout("one")} title={`One 3D view${keyFor("views")}`}>
@@ -759,6 +860,14 @@ export function App() {
                   </option>
                 ))}
               </select>
+              <div className="group drops" role="group" aria-label="Put down">
+                <button disabled={!selection.keys.length || !!fall} onClick={() => rest("down")} title={`Straight down onto what is below${keyFor("rest")}`}>
+                  <Icon name="drop" /> Drop
+                </button>
+                <button aria-pressed={showRest} disabled={!selection.keys.length || !!fall} aria-label="Other ways to put it down" title="Ceiling, wall, or fall like in the game" onClick={() => setShowRest(!showRest)}>
+                  <Icon name="down" size={11} />
+                </button>
+              </div>
               {map && ["move", "rotate", "scale"].includes(tool) && (
                 <button aria-pressed={settings.textureLock} onClick={() => change({ textureLock: !settings.textureLock })} title="Textures move and stretch along with the brush">
                   Texture lock
@@ -766,7 +875,7 @@ export function App() {
               )}
               {map && tool === "entity" && prop && (
                 <select value={settings.entity.class} aria-label="Kind of prop" onChange={(e) => change({ entity: { ...settings.entity, class: e.target.value } })}>
-                  {["prop_static", "prop_physics", "prop_dynamic"].map((c) => (
+                  {["prop_static", "prop_physics", "prop_dynamic_override"].map((c) => (
                     <option key={c}>{c}</option>
                   ))}
                 </select>
@@ -781,7 +890,9 @@ export function App() {
               </button>
               {lookButtons}
               {insideButton}
-              {fitButton}
+              <button disabled={!map} aria-label="Fit map" onClick={() => view.current?.frame(null)} title={`See the whole map${keyFor("fit")}`}>
+                <Icon name="fit" />
+              </button>
             </div>
           )}
           <div className={`stage ${layout}`}>
@@ -805,6 +916,8 @@ export function App() {
               onPlacing={setPlacing}
               onFitting={setFitting}
               onReport={setReport}
+              onNext={onNext}
+              onBrush={changeBrush}
             />
             {map && tool === "script" && scriptTip && <p className="say">{scriptTip}</p>}
             {easy && map && tool !== "script" && <p className="say">{tool === "entity" && prop ? `Click where the ${fileName(prop).replace(/\.mdl$/, "").replaceAll("_", " ")} should go` : (easyTool(tool)?.tip ?? TIPS[tool])}</p>}
@@ -836,6 +949,25 @@ export function App() {
                 onChange={(some) => setSnapTo({ ...snapTo, ...some })}
                 onPoint={selection.keys.length ? () => (setShowSnaps(false), view.current?.act("place")) : undefined}
                 onClose={closeSnaps}
+              />
+            )}
+            {showRest && !easy && map && !fall && (
+              <RestMenu
+                lean={lean}
+                keys={{ down: label(keymap, "rest"), up: label(keymap, "restUp"), wall: label(keymap, "restWall"), fall: label(keymap, "fall") }}
+                onLean={setLean}
+                onRest={rest}
+                onFall={startFall}
+                onClose={closeRest}
+              />
+            )}
+            {fall && (
+              <DropCard
+                fall={fall}
+                onShow={(moment) => view.current?.showFall(fall, moment)}
+                onBack={putBack}
+                onAgain={() => letFall(fall.asked, falling, fall.seed + 1)}
+                onKeep={(moment) => (setFall(null), command({ do: "each", list: stepsAt(fall, moment, falling.pushed) }))}
               />
             )}
             {fitting && <FittingCard fitting={fitting} />}
@@ -961,7 +1093,10 @@ export function App() {
           {helperPanel}
           {!helperPanel && guide && <Guide steps={steps(map, about?.done ?? [], begun, played)} onShow={showMe} onHide={() => (localStorage.setItem("guide", "off"), setGuide(false))} />}
           {map && !helperPanel && scriptPanel}
-          {map && !helperPanel && !scriptPanel && <EasyPanel map={map} selection={selection} classes={classes} material={settings.material} onCommand={command} onTexture={() => pickTool("paint")} tool={tool} fitted={fitted} onPart={usePart} />}
+          {map && !helperPanel && !scriptPanel && !fall && tool === "entity" && settings.entity.box && (
+            <PlacingPanel prop={prop} placing={settings.placing} onChange={(some) => change({ placing: { ...settings.placing, ...some } })} />
+          )}
+          {map && !helperPanel && !scriptPanel && !(tool === "entity" && settings.entity.box) && <EasyPanel map={map} selection={selection} classes={classes} material={settings.material} onCommand={command} onTexture={() => pickTool("paint")} tool={tool} fitted={fitted} onPart={usePart} onFall={startFall} />}
         </aside>
       ) : (
         <>
@@ -991,7 +1126,13 @@ export function App() {
                 {map ? <Outliner map={map} selected={selection.keys} onSelect={pickOne} onFrame={frame} /> : <p className="empty">Everything in the map will be listed here.</p>}
               </section>
               <Splitter name="outliner" axis="y" value={sizes.outliner} dir={1} reset={DEFAULT_SIZES.outliner} onChange={(v) => resize("outliner", v)} />
-              {scriptPanel ?? (
+              {fall ? (
+                <DropPanel fall={fall} how={falling} onChange={(some) => setFalling({ ...falling, ...some })} />
+              ) : map && tool === "brush" ? (
+                <BrushPanel brush={settings.brush} mixes={mixes} onChange={changeBrush} onMixes={setMixes} onAdd={() => document.querySelector<HTMLElement>(".shelf-search")?.focus()} />
+              ) : map && tool === "entity" && settings.entity.box ? (
+                <PlacingPanel prop={prop} placing={settings.placing} onChange={(some) => change({ placing: { ...settings.placing, ...some } })} />
+              ) : scriptPanel ?? (
                 <section className="panel grow" aria-label="Properties">
                   <div className="bar title">
                     <Icon name="box" /> Properties
@@ -1011,7 +1152,28 @@ export function App() {
       <footer className="status">
         <span><b>Hold right mouse + WASD</b> Fly</span>
         <span><b>Middle mouse</b> Turn</span>
-        {tool === "script" && map ? (
+        {fall ? (
+          <>
+            <span><b>Drag the slider</b> Stop halfway</span>
+            <span><b>Enter</b> Keep</span>
+            <span><b>Esc</b> Put back</span>
+          </>
+        ) : tool === "brush" && map ? (
+          <>
+            <span><b>Drag</b> Paint props</span>
+            <span><b>Hold Shift</b> Rub them out</span>
+            <span><b>Scroll</b> Brush size</span>
+            <span><b>Esc</b> Stop</span>
+          </>
+        ) : tool === "entity" && settings.entity.box && map ? (
+          <>
+            <span><b>Click</b> Place it</span>
+            <span><b>Scroll</b> Turn it</span>
+            <span><b>Shift+Scroll</b> Next prop like this</span>
+            <span><b>Ctrl+Scroll</b> Zoom</span>
+            <span><b>Esc</b> Stop</span>
+          </>
+        ) : tool === "script" && map ? (
           <>
             <span><b>Enter</b> Put it in the map</span>
             <span><b>Esc</b> {pinned && settings.script?.place !== "selection" ? "Pick another spot" : "Stop"}</span>
@@ -1039,6 +1201,17 @@ export function App() {
       {question && <Ask question={question} onClose={() => setQuestion(null)} />}
     </div>
   );
+}
+
+/** The box around a model. Each point has eight numbers, and the first three are its place. */
+function boxOf(vertices: Float32Array): Box | undefined {
+  const [low, high] = [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]] as [Box["low"], Box["high"]];
+  for (let i = 0; i < vertices.length; i += 8)
+    for (let n = 0; n < 3; n++) {
+      low[n] = Math.min(low[n], vertices[i + n]);
+      high[n] = Math.max(high[n], vertices[i + n]);
+    }
+  return low[0] <= high[0] ? { low, high } : undefined;
 }
 
 /** A bar you drag to resize a panel. Arrow keys work too, and a double click resets it. */

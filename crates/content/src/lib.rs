@@ -6,6 +6,7 @@ pub mod look;
 pub mod model;
 mod pack;
 pub mod parts;
+pub mod solid;
 pub mod vmt;
 pub mod vtf;
 

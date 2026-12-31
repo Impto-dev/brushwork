@@ -1,5 +1,7 @@
 use scene::math::*;
-use script::{read, run, Call, Game, Model, Outcome, Place, Setting, BUILT_IN, NEW};
+use script::{
+    read, run, Call, Game, Model, Outcome, Place, Setting, Settle, Toward, BUILT_IN, NEW,
+};
 use serde_json::json;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -24,6 +26,27 @@ fn game() -> Game {
             let (start, size) = ([64.0, 32.0], [128.0, 256.0]);
             let window = ("Window".into(), script::Shown { start, size });
             name.contains("wall").then(|| vec![window])
+        }),
+        // Everything goes down by 10 and what falls ends up as something else.
+        settle: Rc::new(|_, keys, how| {
+            let class = match how {
+                Settle::Rest { way, .. } if *way == Toward::Wall => {
+                    return Ok((vec![], keys.len()))
+                }
+                Settle::Rest { .. } => None,
+                Settle::Drop { pushed: true, .. } => Some("prop_physics"),
+                Settle::Drop { .. } => Some("prop_static"),
+            };
+            let mut matrix = [0.0; 12];
+            [0, 5, 10].iter().for_each(|i| matrix[*i] = 1.0);
+            matrix[11] = -10.0;
+            let class = class.map(String::from);
+            let one = |key: &u32| edit::Step {
+                key: *key,
+                matrix,
+                class: class.clone(),
+            };
+            Ok((keys.iter().map(one).collect(), 0))
         }),
     }
 }
@@ -443,4 +466,21 @@ fn a_filter_that_would_be_ignored_is_refused() {
     );
     let bad = wrong(&build("map.detail(map.made(), 1)"), &call(&HERE));
     assert!(bad.contains("map.detail takes at most 1, not 2"), "{bad}");
+}
+
+#[test]
+fn props_come_to_rest() {
+    let make = "local p = map.prop { model = 'models/crate.mdl', at = at + up * 100 }\n";
+    let body = "assert(map.rest(p) == 0 and p.at.z == 110) assert(map.rest(p, 'wall') == 1)";
+    go(&build(&format!("{make}{body}")), &floor(), &call(&HERE));
+    let body = "map.drop(p) assert(p.class == 'prop_static')
+        map.drop({p}, { pushed = true, push = 20 }) assert(p.class == 'prop_physics')";
+    go(&build(&format!("{make}{body}")), &floor(), &call(&HERE));
+    let bad = wrong(&build(&format!("{make}map.rest(p, 'left')")), &call(&HERE));
+    assert!(bad.contains("nearest"), "{bad}");
+    let bad = wrong(
+        &build(&format!("{make}map.drop(p, {{ speed = 2 }})")),
+        &call(&HERE),
+    );
+    assert!(bad.contains("no speed"), "{bad}");
 }

@@ -10,6 +10,7 @@ const SELECTED = 0xff9a3c;
 const MARK = 16;
 /** Looking inside rooms is worked out again after every change, so very big maps go without. */
 const MOST_WALLS = 1500;
+const NONE = new Set<number>();
 const HIDDEN = new THREE.Matrix4().makeScale(0, 0, 0);
 const FAR_AWAY: [number, number, number] = [1e7, 1e7, 1e7];
 
@@ -49,7 +50,9 @@ export class World {
   private places = new Map<number, number>();
   private hidden = new Set<number>();
   private spotList: Spots | null = null;
-  private blockList: Map<number, { box: THREE.Box3; faces: { start: number; end: number; material: number }[] }> | null = null;
+  private blockList: Map<number, { box: THREE.Box3; faces: { start: number; end: number; side: number; material: number }[] }> | null = null;
+  /** Props that are shown somewhere else than in the map, while they fall. */
+  private posed = new Map<number, THREE.Matrix4>();
   private picked: { keys: number[]; faces: FaceId[] } = { keys: [], faces: [] };
 
   constructor(
@@ -163,7 +166,8 @@ export class World {
         middle.divideScalar(count);
         normal.fromArray(vertices, indices[start] * 9 + 3);
         if (isInside(all, p.copy(middle).add(normal))) {
-          if (isSolid(all, p)) this.joints.push(f);
+          // The box around a ramp also has the air above its slope.
+          if (isSolid(all, p, item)) this.joints.push(f);
           else ofRooms.add(faces[f]);
           continue;
         }
@@ -193,11 +197,32 @@ export class World {
 
   /** The first brush in some direction. */
   cast(from: THREE.Vector3, way: THREE.Vector3): (Hit & { distance: number }) | null {
-    const caster = new THREE.Raycaster(from, way.clone().normalize());
-    const hit = caster.intersectObject(this.solidParts, false).find((h) => this.brushes.material[h.face!.materialIndex].visible);
-    if (!hit) return null;
-    const [item, side] = this.faceAt(hit.faceIndex! * 3);
-    return { item, side, point: hit.point, normal: hit.face!.normal.clone(), distance: hit.distance };
+    const ray = new THREE.Ray(from, way.clone().normalize());
+    let best: (Hit & { distance: number }) | null = null;
+    for (const hit of this.through(ray, NONE)) if (!best || hit.distance < best.distance) best = hit;
+    return best;
+  }
+
+  /** Every triangle on a ray, in no order. `skip` are items to look through. */
+  private *through(ray: THREE.Ray, skip: Set<number>, far = Infinity): Iterable<Hit & { distance: number }> {
+    const solid = this.solidParts.geometry.index!.array;
+    const { vertices } = this.map;
+    const [a, b, c, hit] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    // Asking the box around each brush first is many times faster than trying every triangle of the map.
+    for (const [item, { box, faces }] of this.blocks()) {
+      if (skip.has(item) || !(box.containsPoint(ray.origin) || (ray.intersectBox(box, hit) && hit.distanceTo(ray.origin) < far))) continue;
+      for (const { start, end, side, material } of faces) {
+        const look = this.brushes.material[material];
+        for (let i = start; look.visible && i < end; i += 3) {
+          a.fromArray(vertices, solid[i] * 9);
+          b.fromArray(vertices, solid[i + 1] * 9);
+          c.fromArray(vertices, solid[i + 2] * 9);
+          if (!ray.intersectTriangle(a, b, c, look.side === THREE.FrontSide, hit)) continue;
+          const distance = hit.distanceTo(ray.origin);
+          if (distance < far) yield { item, side, point: hit.clone(), normal: b.clone().sub(a).cross(c.clone().sub(a)).normalize(), distance };
+        }
+      }
+    }
   }
 
   /** Corners, middles and origins to click onto. */
@@ -228,24 +253,42 @@ export class World {
     const way = to.clone().sub(from);
     const far = way.length() - 1;
     if (far <= 0) return true;
-    const ray = new THREE.Ray(from, way.normalize());
-    const solid = this.solidParts.geometry.index!.array;
-    const { vertices } = this.map;
-    const [a, b, c, hit] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
-    // Asking the box around each brush first is many times faster than trying every triangle of the map.
-    for (const [item, { box, faces }] of this.blocks()) {
-      if (skip.has(item) || !(box.containsPoint(from) || (ray.intersectBox(box, hit) && hit.distanceTo(from) < far))) continue;
-      for (const { start, end, material } of faces) {
-        const { visible, side } = this.brushes.material[material];
-        for (let i = start; visible && i < end; i += 3) {
-          a.fromArray(vertices, solid[i] * 9);
-          b.fromArray(vertices, solid[i + 1] * 9);
-          c.fromArray(vertices, solid[i + 2] * 9);
-          if (ray.intersectTriangle(a, b, c, side === THREE.FrontSide, hit) && hit.distanceTo(from) < far) return false;
-        }
-      }
-    }
+    for (const _ of this.through(new THREE.Ray(from, way.normalize()), skip, far)) return false;
     return true;
+  }
+
+  /** Shows props somewhere else for now, or everything back in its place. */
+  pose(at: Map<number, THREE.Matrix4> | null) {
+    const moved = new Set(this.posed.keys());
+    this.posed = new Map();
+    for (const [key, matrix] of at ?? []) {
+      const item = this.places.get(key);
+      if (item !== undefined) this.posed.set(item, matrix);
+    }
+    const other = [...this.posed.keys()].some((i) => !moved.has(i)) || this.posed.size !== moved.size;
+    for (const [mesh, list] of this.models) {
+      if (!list.some((i) => moved.has(i) || this.posed.has(i))) continue;
+      for (const i of list) if (this.modelLines.has(i)) this.modelLines.set(i, boxLines(mesh.geometry.boundingBox!, this.placeOf(i)));
+      this.placeModels(mesh, list);
+    }
+    if (other) this.fillLines(this.lines.geometry);
+    if (!at) this.spotList = null;
+    this.drawHighlight();
+  }
+
+  private placeOf(item: number): THREE.Matrix4 {
+    return this.posed.get(item) ?? placement(this.map.items[item]);
+  }
+
+  /** Corners of the box around a prop. */
+  corners(key: number): THREE.Vector3[] {
+    const lines = this.modelLines.get(this.places.get(key) ?? -1);
+    return lines ? Array.from({ length: lines.length / 3 }, (_, i) => new THREE.Vector3().fromArray(lines, i * 3)) : [];
+  }
+
+  /** Every prop, with the box around it. */
+  props(): { key: number; model: string; box: THREE.Box3 }[] {
+    return [...this.modelLines].map(([i, lines]) => ({ key: this.map.items[i].key, model: this.map.items[i].model, box: new THREE.Box3().setFromArray(lines) }));
   }
 
   /** The faces of every brush, with a box around them. */
@@ -257,10 +300,10 @@ export class World {
     const p = new THREE.Vector3();
     let group = 0;
     for (let f = 0; f < faces.length; f += 4) {
-      const [item, start, end] = [faces[f], faces[f + 1], faces[f + 1] + faces[f + 2]];
+      const [item, start, end, side] = [faces[f], faces[f + 1], faces[f + 1] + faces[f + 2], faces[f + 3]];
       while (group < groups.length - 1 && groups[group + 1].start <= start) group++;
       const block = out.get(item) ?? { box: new THREE.Box3(), faces: [] };
-      block.faces.push({ start, end, material: groups[group].materialIndex! });
+      block.faces.push({ start, end, side, material: groups[group].materialIndex! });
       for (let i = start; i < end; i++) block.box.expandByPoint(p.fromArray(vertices, indices[i] * 9));
       out.set(item, block);
     }
@@ -272,23 +315,18 @@ export class World {
     this.drawHighlight();
   }
 
-  /** Everything the ray goes through, nearest first. */
+  /** The first thing the ray goes through. */
   pick(ray: THREE.Ray): Hit | null {
-    const caster = new THREE.Raycaster(ray.origin, ray.direction);
-    for (const hit of caster.intersectObjects([this.solidParts, ...this.marks.keys(), ...this.models.keys()], false)) {
-      const normal = hit.face?.normal.clone() ?? new THREE.Vector3(0, 0, 1);
-      if (hit.object === this.solidParts) {
-        if (!this.brushes.material[hit.face!.materialIndex].visible) continue;
-        const [item, side] = this.faceAt(hit.faceIndex! * 3);
-        return { item, side, point: hit.point, normal };
-      }
-      const mesh = hit.object as THREE.InstancedMesh;
-      const list = this.marks.get(mesh) ?? this.models.get(mesh)!;
-      const at = new THREE.Matrix4();
-      mesh.getMatrixAt(hit.instanceId!, at);
-      return { item: list[hit.instanceId!], side: -1, point: hit.point, normal: normal.transformDirection(at) };
-    }
-    return null;
+    const wall = this.cast(ray.origin, ray.direction);
+    const caster = new THREE.Raycaster(ray.origin, ray.direction, 0, wall?.distance);
+    const [hit] = caster.intersectObjects([...this.marks.keys(), ...this.models.keys()], false);
+    if (!hit) return wall;
+    const normal = hit.face?.normal.clone() ?? new THREE.Vector3(0, 0, 1);
+    const mesh = hit.object as THREE.InstancedMesh;
+    const list = this.marks.get(mesh) ?? this.models.get(mesh)!;
+    const at = new THREE.Matrix4();
+    mesh.getMatrixAt(hit.instanceId!, at);
+    return { item: list[hit.instanceId!], side: -1, point: hit.point, normal: normal.transformDirection(at) };
   }
 
   /** The nearest line in a flat view. `a` and `b` are the axes it shows. */
@@ -372,19 +410,6 @@ export class World {
 
   private grow(box: THREE.Box3, item: Item) {
     box.expandByPoint(new THREE.Vector3(...item.low)).expandByPoint(new THREE.Vector3(...item.high));
-  }
-
-  /** Sides are in index order, so halve the list until the right one is left. */
-  private faceAt(index: number): [item: number, side: number] {
-    const f = this.map.faces;
-    let low = 0;
-    let high = f.length / 4 - 1;
-    while (low < high) {
-      const mid = (low + high + 1) >> 1;
-      if (f[mid * 4 + 1] <= index) low = mid;
-      else high = mid - 1;
-    }
-    return [f[low * 4], f[low * 4 + 3]];
   }
 
   private clearHighlight() {
@@ -506,7 +531,7 @@ export class World {
   }
 
   private placeModels(mesh: THREE.InstancedMesh, list: number[]) {
-    list.forEach((item, i) => mesh.setMatrixAt(i, this.hidden.has(item) ? HIDDEN : placement(this.map.items[item])));
+    list.forEach((item, i) => mesh.setMatrixAt(i, this.hidden.has(item) ? HIDDEN : this.placeOf(item)));
     mesh.instanceMatrix.needsUpdate = true;
     mesh.boundingSphere = null;
   }
@@ -534,7 +559,7 @@ export class World {
     const index = g.index!;
     let count = 0;
     this.map.items.forEach((item, i) => {
-      if (item.hidden || this.hidden.has(i)) return;
+      if (item.hidden || this.hidden.has(i) || this.posed.has(i)) return;
       for (let v = item.edges[0] * 2; v < (item.edges[0] + item.edges[1]) * 2; v++) index.array[count++] = v;
     });
     index.needsUpdate = true;
@@ -559,8 +584,11 @@ export function normalOf(map: MapData, face: FaceId): THREE.Vector3 {
 
 type Box = Pick<Item, "low" | "high">;
 
-function isSolid(walls: Iterable<Box>, { x, y, z }: THREE.Vector3): boolean {
-  for (const { low, high } of walls) if (x > low[0] && x < high[0] && y > low[1] && y < high[1] && z > low[2] && z < high[2]) return true;
+function isSolid(walls: Iterable<Box>, { x, y, z }: THREE.Vector3, but?: Box): boolean {
+  for (const wall of walls) {
+    const { low, high } = wall;
+    if (wall !== but && x > low[0] && x < high[0] && y > low[1] && y < high[1] && z > low[2] && z < high[2]) return true;
+  }
   return false;
 }
 

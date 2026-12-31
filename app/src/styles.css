@@ -83,9 +83,10 @@ button[aria-pressed="true"] { background: var(--active); color: #fff; }
 .props dd { margin: 0; background: #1f1f1f; border-radius: 3px; padding: 3px 8px; overflow-wrap: anywhere; }
 .props .path { overflow-wrap: anywhere; padding: 1px 0; }
 
-.options { gap: 6px; overflow-x: auto; scrollbar-width: none; }
+.options { container-type: inline-size; gap: 6px; overflow-x: auto; scrollbar-width: none; }
 .options > * { flex: none; }
 .options .tip { color: var(--muted); flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@container (max-width: 1340px) { .options .tip { display: none; } }
 .options label, .field label { display: flex; align-items: center; gap: 6px; }
 select, input:not([type="checkbox"]) { font: inherit; color: inherit; background: #1f1f1f; border: 1px solid #454545; border-radius: 4px; padding: 3px 6px; min-width: 0; min-height: 26px; }
 input:focus-visible, select:focus-visible { outline-offset: -1px; }
@@ -273,6 +274,23 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top
 .place-card .x { color: #ff7a75; }
 .place-card .y { color: #8fd16a; }
 .place-card .z { color: #7fa8ff; }
+
+.rest-menu { left: 56px; right: auto; top: auto; bottom: 14px; width: 236px; gap: 4px; }
+.rest-menu h3 { margin: 4px 4px 2px; }
+.rest-menu button { display: flex; justify-content: space-between; background: none; padding: 0 8px; min-height: 30px; }
+.rest-menu button:hover { background: #3e5a8a; }
+.rest-menu .check { padding: 4px 8px; }
+kbd { font: inherit; color: var(--muted); }
+.drop-card { width: min(520px, calc(100% - 24px)); }
+.drop-card b { color: #f0b06a; font-weight: 600; }
+.drop-card input[type="range"] { flex: 1; width: auto; accent-color: var(--active); padding: 0; border: 0; background: none; }
+.mix { display: grid; gap: 6px; }
+.mix > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(60px, 38%) 34px 24px; gap: 8px; align-items: center; }
+.mix > div span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mix i { font-style: normal; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+.mix .quiet { padding: 0; min-width: 24px; justify-content: center; }
+.mix-name { display: flex; gap: 6px; }
+.mix-name input, .mix-name select { flex: 1; }
 
 .parts { display: grid; gap: 8px; }
 .parts .buttons { margin: 0; display: flex; flex-wrap: wrap; gap: 4px; }

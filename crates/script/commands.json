@@ -135,6 +135,14 @@
         "Turns them around a place."
       ],
       [
+        "map.rest(props, \"down\")",
+        "Moves each one until it touches something: \"down\", \"up\" or the nearest \"wall\". Add true to lean with slopes. Gives back how many found nothing."
+      ],
+      [
+        "map.drop(props, { push = 40, bounce = 0.2 })",
+        "Lets props fall and tumble, for piles and mess. They stay put after that, or can be pushed with pushed = true. again = 2 gives another fall. Put them in the air first, not inside each other."
+      ],
+      [
         "map.copy(things, vec(128, 0, 0))",
         "Gives back the copies."
       ],

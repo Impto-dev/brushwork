@@ -23,6 +23,22 @@ pub struct FaceId {
     pub side: usize,
 }
 
+/// Moves or turns one thing. `class` also makes it another kind of entity.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Step {
+    pub key: u32,
+    pub matrix: [f64; 12],
+    #[serde(default)]
+    pub class: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewEntity {
+    pub class: String,
+    pub origin: Vec3,
+    pub values: Vec<(String, String)>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Command {
@@ -37,6 +53,10 @@ pub enum Command {
         origin: Vec3,
         values: Vec<(String, String)>,
     },
+    /// Many at once, such as props from the brush.
+    AddEntities {
+        list: Vec<NewEntity>,
+    },
     Delete {
         keys: Vec<u32>,
     },
@@ -49,6 +69,10 @@ pub enum Command {
         keys: Vec<u32>,
         matrix: [f64; 12],
         texture_lock: bool,
+    },
+    /// Moves each thing its own way, such as props that fell.
+    Each {
+        list: Vec<Step>,
     },
     /// Moves one side in or out. The sides around it follow.
     PushFace {
@@ -180,6 +204,8 @@ impl Command {
         match self {
             Command::AddBlock { .. } => "Add block",
             Command::AddEntity { .. } => "Add entity",
+            Command::AddEntities { .. } => "Paint props",
+            Command::Each { .. } => "Drop",
             Command::Delete { .. } => "Delete",
             Command::Duplicate { .. } => "Duplicate",
             Command::Transform { .. } => "Move",
@@ -284,7 +310,7 @@ impl Batch {
             let own = b.name().eq_ignore_ascii_case("solid").then_some(b);
             // Changing a setting or a texture must still work on brushes that were already odd.
             if own.is_some() && command.moves_sides()
-                || matches!(command, Command::Transform { .. })
+                || matches!(command, Command::Transform { .. } | Command::Each { .. })
             {
                 let parts = b.blocks("hidden").flat_map(|h| h.blocks("solid"));
                 for solid in own.into_iter().chain(b.blocks("solid")).chain(parts) {
@@ -336,14 +362,30 @@ impl Edit {
                 origin,
                 values,
             } => {
-                let mut e = Block::new("entity", 0, self.line);
-                e.set("id", &self.ids.next());
-                e.set("classname", class);
-                values.iter().for_each(|(k, v)| e.set(k, v));
-                e.set("origin", &spaced(*origin));
-                let key = e.key();
-                self.out.map.add_entity(e);
+                let key = self.entity(class, *origin, values);
                 self.made(vec![key]);
+                Ok(())
+            }
+            Command::AddEntities { list } => {
+                let made = list.iter();
+                let made = made.map(|e| self.entity(&e.class, e.origin, &e.values));
+                let made = made.collect();
+                self.made(made);
+                Ok(())
+            }
+            Command::Each { list } => {
+                for step in list {
+                    let b = self.out.map.find_mut(step.key).ok_or(GONE)?;
+                    turn::block(b, &step.matrix, true)?;
+                    if let Some(class) = &step.class {
+                        b.set("classname", class);
+                        // Without this it has no shape to bump into.
+                        if class.starts_with("prop_dynamic") {
+                            b.set("solid", "6");
+                        }
+                    }
+                    self.out.changed.insert(step.key);
+                }
                 Ok(())
             }
             Command::Delete { keys } => {
@@ -517,6 +559,17 @@ impl Edit {
             Command::Tie { keys, class } => self.tie(keys, class),
             Command::Untie { keys } => self.untie(keys),
         }
+    }
+
+    fn entity(&mut self, class: &str, origin: Vec3, values: &[(String, String)]) -> u32 {
+        let mut e = Block::new("entity", 0, self.line);
+        e.set("id", &self.ids.next());
+        e.set("classname", class);
+        values.iter().for_each(|(k, v)| e.set(k, v));
+        e.set("origin", &spaced(origin));
+        let key = e.key();
+        self.out.map.add_entity(e);
+        key
     }
 
     fn made(&mut self, keys: Vec<u32>) {
