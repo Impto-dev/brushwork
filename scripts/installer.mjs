@@ -12,6 +12,8 @@ const pathKey = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PAT
 env[pathKey] = [join(homedir(), ".cargo", "bin"), env[pathKey]].join(delimiter);
 env.CARGO_BUILD_JOBS ??= "4";
 const target = resolve(env.CARGO_TARGET_DIR ?? "target");
+// The packager works in another folder, so it needs the whole path too.
+env.CARGO_TARGET_DIR = target;
 // A fresh Windows misses the Visual C++ files, so they go inside. And nobody needs to know the
 // folders of the computer this was built on.
 env.CARGO_ENCODED_RUSTFLAGS = ["-Ctarget-feature=+crt-static", `--remap-path-prefix=${homedir()}=~`, `--remap-path-prefix=${root}=.`].join("\x1f");
