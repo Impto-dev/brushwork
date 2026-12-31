@@ -1,5 +1,5 @@
 [package]
-name = "gmod-map-editor"
+name = "brushwork"
 description = "A free, open source map editor for Garry's Mod"
 version.workspace = true
 edition.workspace = true

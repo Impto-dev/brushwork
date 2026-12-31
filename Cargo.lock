@@ -167,6 +167,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "brushwork"
+version = "0.0.1"
+dependencies = [
+ "build",
+ "content",
+ "edit",
+ "rfd",
+ "scene",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "vmf",
+]
+
+[[package]]
 name = "build"
 version = "0.0.1"
 dependencies = [
@@ -1069,22 +1085,6 @@ name = "glob"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
-
-[[package]]
-name = "gmod-map-editor"
-version = "0.0.1"
-dependencies = [
- "build",
- "content",
- "edit",
- "rfd",
- "scene",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "vmf",
-]
 
 [[package]]
 name = "gobject-sys"

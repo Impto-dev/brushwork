@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "GMod Map Editor",
-  "identifier": "local.gmod-map-editor",
+  "productName": "Brushwork",
+  "identifier": "local.brushwork",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:1430",
@@ -10,7 +10,7 @@
   },
   "app": {
     "windows": [
-      { "title": "GMod Map Editor", "width": 1440, "height": 860, "minWidth": 900, "minHeight": 560, "center": true, "backgroundColor": "#181818" }
+      { "title": "Brushwork", "width": 1440, "height": 860, "minWidth": 900, "minHeight": 560, "center": true, "backgroundColor": "#181818" }
     ],
     "security": {
       "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src ipc: http://ipc.localhost",
