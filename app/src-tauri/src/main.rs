@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod helper;
+mod models;
 mod recovery;
 mod reply;
 mod sharing;
@@ -41,6 +42,8 @@ struct Editor {
     sharing: Mutex<Option<sharing::Ready>>,
     /// Goes up when newer light is asked for, and then older light stops.
     light: AtomicUsize,
+    /// Models from Blender and the like.
+    own: models::Models,
 }
 
 impl Editor {
@@ -62,6 +65,7 @@ impl Editor {
             falling: AtomicUsize::default(),
             sharing: Mutex::default(),
             light: AtomicUsize::default(),
+            own: Default::default(),
         }
     }
 }
@@ -673,7 +677,8 @@ fn gmod_setting(app: &AppHandle) -> Option<PathBuf> {
 /// The game's own files are ready when this returns. Workshop addons follow in the background.
 fn load_game(app: &AppHandle, gmod: Option<PathBuf>) {
     let editor = app.state::<Editor>();
-    let game = gmod.as_deref().map(Content::game).unwrap_or_default();
+    let mut game = gmod.as_deref().map(Content::game).unwrap_or_default();
+    game.add_models(editor.desk.models());
     let idle = game.idle_games().iter();
     let idle = idle.map(|g| content::game_name(g)).collect();
     *editor
@@ -773,6 +778,7 @@ fn main() {
             }
             helper::close(&editor);
             sharing::clean(window.app_handle());
+            models::clean(window.app_handle());
             if let Some(r) = lock(&editor.recovery).as_mut() {
                 r.clear();
             };
@@ -818,6 +824,18 @@ fn main() {
             game_status,
             load_material,
             load_model,
+            models::own_models,
+            models::ask_model,
+            models::has_blender,
+            models::read_model,
+            models::model_parts,
+            models::make_model,
+            models::stop_model,
+            models::follow_models,
+            models::model_back,
+            models::follow_file,
+            models::open_in_blender,
+            models::place_model,
             choose_gmod,
             build_map,
             stop_build,

@@ -20,6 +20,14 @@ pub fn shift(by: Vec3) -> [f64; 12] {
     ]
 }
 
+/// Turns by these angles, then moves.
+pub fn placed(angles: Vec3, by: Vec3) -> [f64; 12] {
+    let [a, b, c] = from_angles(angles);
+    [
+        a[0], a[1], a[2], by[0], b[0], b[1], b[2], by[1], c[0], c[1], c[2], by[2],
+    ]
+}
+
 fn times(a: &Rows, v: Vec3) -> Vec3 {
     a.map(|row| dot(row, v))
 }
@@ -62,6 +70,16 @@ pub fn block(b: &mut Block, m: &[f64; 12], texture_lock: bool) -> Result<(), Str
             return Err("That would go past the edge of the map.".into());
         }
         b.set("origin", &spaced(to));
+    }
+    // A ladder says where its ends are.
+    if b.get("classname")
+        .is_some_and(|c| c.eq_ignore_ascii_case("func_useableladder"))
+    {
+        for key in ["point0", "point1"] {
+            if let Some(p) = b.get(key).and_then(|t| vec3(&t)) {
+                b.set(key, &spaced(add(times(&a, p), by)));
+            }
+        }
     }
     // Angles only make sense for a pure turn, not for resizing.
     let square = |r: usize, c: usize| (dot(a[r], a[c]) - f64::from(r == c)).abs() < 1e-6;

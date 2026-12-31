@@ -54,9 +54,8 @@ pub fn clean(app: &AppHandle) {
     }
 }
 
-/// Editors that crashed leave their maps behind. No build takes two days.
-fn clean_old(app: &AppHandle) {
-    let mine = folder(app).ok();
+/// Editors that crashed leave their files behind. No job takes two days.
+pub fn clean_old(mine: Option<PathBuf>) {
     let all = mine.as_deref().and_then(Path::parent).map(fs::read_dir);
     let Some(Ok(all)) = all else { return };
     for f in all.flatten().filter(|f| Some(f.path()) != mine) {
@@ -114,7 +113,7 @@ pub fn share_build(app: AppHandle, editor: State<Editor>) -> Result<build::Outco
         let s = map.as_ref().ok_or(NO_MAP)?;
         (s.path.clone(), s.number())
     };
-    clean_old(&app);
+    clean_old(folder(&app).ok());
     let folder = folder(&app)?;
     let (outcome, file) = compile(true, false, &app, |built, _, name| {
         let to = folder.join(format!("{name}.bsp"));

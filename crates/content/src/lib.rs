@@ -43,6 +43,8 @@ pub enum Origin {
     Game,
     /// Loose in the game's folder: the player put it there.
     Own,
+    /// Made by Brushwork from somebody's own model. The game does not have it: maps carry it.
+    Model,
     /// A folder or file in `addons`, by its name.
     Folder(String),
     /// A Workshop addon, by its number.
@@ -67,6 +69,13 @@ pub fn tidy(path: &str) -> Option<String> {
 impl Content {
     pub fn add_folder(&mut self, folder: PathBuf) {
         self.folder(folder, Origin::Own);
+    }
+
+    /// The models Brushwork made. They go first, because nobody else has files with those names.
+    pub fn add_models(&mut self, folder: PathBuf) {
+        let place = Place::Folder(folder);
+        let origin = Origin::Model;
+        self.layers.insert(0, Arc::new(Layer { place, origin }));
     }
 
     fn folder(&mut self, folder: PathBuf, origin: Origin) {
@@ -156,6 +165,7 @@ impl Content {
         match &layer.place {
             _ if matches!(layer.origin, Origin::Game | Origin::Mounted(_)) => None,
             Place::Pack(p) => p.read(&path),
+            Place::Folder(f) if layer.origin == Origin::Model => fs::read(f.join(&path)).ok(),
             Place::Folder(_) => None,
         }
     }
@@ -414,7 +424,7 @@ pub fn is_gmod(folder: &Path) -> bool {
 }
 
 /// Every folder Steam installs games in.
-fn libraries() -> Vec<PathBuf> {
+pub fn libraries() -> Vec<PathBuf> {
     let Some(steam) = steam_folder() else {
         return Vec::new();
     };

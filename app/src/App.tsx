@@ -15,6 +15,9 @@ import { active, find, label, readKeys, type ActionId } from "./keymap";
 import { KeysPanel } from "./KeysPanel";
 import { LookButtons, LookMenu } from "./LookMenu";
 import { fileName, listAssets, loadModel, type About, type EntityClass, type GameStatus, type MapData } from "./map";
+import { askModel, cardOf, counted, followFile, followModels, inParts, isModelFile, modelBack, needsBlender, openInBlender, ownModels, pathOf, placeModel, type Card, type Own } from "./models";
+import { FromFilePanel, ImportWindow, MyModelPanel, useBring } from "./OwnPanels";
+import { forgetPictures, picture } from "./pictures";
 import { nextProp, readBrush, readMixes } from "./mixes";
 import { Outliner } from "./Outliner";
 import { clampSize, DEFAULT_SIZES, readSizes, type PanelSizes } from "./panels";
@@ -53,7 +56,7 @@ const TOOLS: { icon: IconName; name: string; tool?: ToolName; key?: ActionId; ga
   { icon: "cut", name: "Cut", tool: "cut", key: "cut", gap: true },
   { icon: "terrain", name: "Terrain", tool: "terrain", key: "terrain" },
   { icon: "entity", name: "Entity", tool: "entity", key: "entity" },
-  { icon: "scatter", name: "Prop brush", tool: "brush", key: "brush" },
+  { icon: "scatter", name: "Prop brush", tool: "brush", key: "brush", gap: true },
 ];
 
 const TIPS: Partial<Record<ToolName, string>> = {
@@ -82,7 +85,7 @@ const NEW_BLOCK = "dev/dev_measuregeneric01b";
 /** Working out what is behind each wall takes too long above this. */
 const MOST_WALLS = 1500;
 /** Beginner mode has no buttons for the rest, so their keys would only confuse. */
-const EASY_KEYS: ActionId[] = ["move", "rotate", "scale", "copy", "place", "delete", "select", "part", "frame", "fit", "views", "inside", "look", "undo", "redo", "play", "fall", "terrain"];
+const EASY_KEYS: ActionId[] = ["move", "rotate", "scale", "copy", "place", "delete", "select", "part", "frame", "fit", "views", "inside", "look", "undo", "redo", "play", "fall", "terrain", "import"];
 /** What still works while props fall. */
 const LOOKING: ActionId[] = ["frame", "fit", "views", "inside", "look"];
 
@@ -158,7 +161,7 @@ export function App() {
   const [toolSurfaces, setToolSurfaces] = useState(false);
   const [floor, setFloor] = useState(true);
   const [busy, setBusy] = useState("");
-  const [message, setMessage] = useState<{ text: string; bad: boolean } | null>(null);
+  const [message, setMessage] = useState<{ text: string; bad: boolean; undo?: () => void } | null>(null);
   const [question, setQuestion] = useState<Question | null>(null);
   const [game, setGame] = useState<GameStatus | null>(null);
   const [assets, setAssets] = useState(0);
@@ -224,7 +227,11 @@ export function App() {
     (c: Command, fallback: Command | null = null) =>
       void run("", async () => {
         try {
-          show(await editMap(c), false);
+          const own = c.do === "addEntity" ? ownNow.current : null;
+          const card = own && cardOf(own, c.do === "addEntity" ? (c.values.find(([k]) => k === "model")?.[1] ?? "") : "");
+          // Its blocks and ladders go along with it.
+          if (card && inParts(card) && c.do === "addEntity") show(await placeModel({ name: card.name, class: c.class, origin: c.origin, values: c.values }), false);
+          else show(await editMap(c), false);
         } catch (e) {
           // The last thing you saw did work, so do that.
           if (fallback && c.do !== "script" && JSON.stringify(fallback) !== JSON.stringify(c)) return show(await editMap(fallback), false);
@@ -245,6 +252,116 @@ export function App() {
       }),
     [run, show, change],
   );
+
+  // Your own models
+
+  const [own, setOwn] = useState<Own>({ home: "", cards: [] });
+  const ownNow = useRef(own);
+  ownNow.current = own;
+  /** The prop tool has a model of yours, not one from the shelf. Only Beginner shows the difference. */
+  const [mine, setMine] = useState(false);
+  /** What each one looked like before it changed. */
+  const [olds, setOlds] = useState<Record<string, ImageBitmap | null>>({});
+  const readOwn = useCallback(async () => {
+    const now = await ownModels();
+    ownNow.current = now;
+    setOwn(now);
+    return now;
+  }, []);
+  useEffect(() => void readOwn().catch(() => {}), [readOwn]);
+  const ownUsed = useMemo(() => counted(own, map), [own, map]);
+  const usedNow = useRef(ownUsed);
+  usedNow.current = ownUsed;
+  /** Shows the new version of a model, wherever it is. */
+  const renewed = useCallback(
+    async (card: Card, version: boolean) => {
+      const known = ownNow.current.cards.some((c) => c.name === card.name);
+      const { home } = await readOwn();
+      const path = pathOf(home, card.name);
+      if (version) {
+        const old = await picture("prop", path, () => true);
+        setOlds((o) => ({ ...o, [card.name]: old }));
+      }
+      const inside = [`models/${home}/${card.name}/`, `${home}/${card.name}/`];
+      forgetPictures((n) => n === path || inside.some((f) => n.startsWith(f)));
+      await view.current?.assets.renew([path, pathOf(home, `${card.name}_prop`)], inside);
+      // The shelf has one more.
+      if (!known) setAssets((n) => n + 1);
+      if (!usedNow.current.get(card.name)) return;
+      await run("", async () => show(await currentMap(), false));
+      view.current?.relight();
+    },
+    [readOwn, run, show],
+  );
+  const takeUp = useRef((_path: string) => Promise.resolve());
+  const bring = useBring(easy, async (card) => {
+    await renewed(card, false);
+    // Those in the map changed, and that is what you came for.
+    if (!easy && usedNow.current.get(card.name)) return setMessage({ text: `${fileName(card.file)} is up to date in the map.`, bad: false });
+    await takeUp.current(pathOf(ownNow.current.home, card.name));
+  });
+  const importFile = (given?: string) =>
+    void (async () => {
+      const path = given ?? (await askModel());
+      if (!path) return;
+      if (!map) await load(newMap, true);
+      share.close();
+      setShowHelper(false);
+      setSelection(NOTHING);
+      if (easy) {
+        setMine(true);
+        change({ tool: "entity", faces: false, entity: { class: "", values: [] } });
+      }
+      bring.open(path);
+    })();
+  const useMine = () => {
+    setSelection(NOTHING);
+    setMine(true);
+    const card = own.cards.find((c) => c.file === bring.file);
+    if (card) return void takeUp.current(pathOf(own.home, card.name));
+    change({ tool: "entity", faces: false, entity: { class: "", values: [] } });
+  };
+  const goBackTo = useCallback(
+    (name: string) =>
+      void (async () => {
+        try {
+          const card = await modelBack(name);
+          await renewed(card, true);
+          setMessage({ text: `The older ${fileName(card.file)} is back.`, bad: false, undo: () => goBackTo(name) });
+        } catch (e) {
+          setMessage({ text: String(e), bad: true });
+        }
+      })(),
+    [renewed],
+  );
+  const followed = [...ownUsed.keys()].sort().join(" ");
+  useEffect(() => {
+    if (!followed) return;
+    const names = followed.split(" ");
+    // Pictures to look back at later.
+    for (const n of names) void picture("prop", pathOf(ownNow.current.home, n), () => true);
+    let here = true;
+    let timer = 0;
+    const look = async () => {
+      const list = await followModels(names).catch(() => []);
+      for (const { card, error, name } of list) {
+        const file = fileName(ownNow.current.cards.find((c) => c.name === name)?.file ?? name);
+        if (!card) {
+          setMessage({ text: `You saved ${file}, but it can't be used like this. ${error}`, bad: true });
+          continue;
+        }
+        await renewed(card, true);
+        setMessage({ text: `You saved ${file}. The map shows the new one.`, bad: false, undo: () => goBackTo(name) });
+      }
+      if (here) timer = window.setTimeout(look, 1500);
+    };
+    timer = window.setTimeout(look, 1500);
+    return () => {
+      here = false;
+      clearTimeout(timer);
+    };
+  }, [followed, renewed, goBackTo]);
+
   const undo = useCallback((redo: boolean) => void run("", async () => show(await undoMap(redo), false)), [run, show]);
 
   const save = useCallback(
@@ -306,6 +423,8 @@ export function App() {
       }),
     [leave, load],
   );
+  const dropped = useRef(importFile);
+  dropped.current = importFile;
   const create = useCallback(() => leave(() => void load(newMap, true).then(() => change({ tool: easy ? "room" : "block" }))), [leave, load, change, easy]);
 
   useEffect(() => localStorage.setItem("view", layout), [layout]);
@@ -341,7 +460,7 @@ export function App() {
   useEffect(() => localStorage.setItem("panels", JSON.stringify(sizes)), [sizes]);
   useEffect(() => {
     if (message && !message.bad) {
-      const timer = setTimeout(() => setMessage(null), 3000);
+      const timer = setTimeout(() => setMessage(null), message.undo ? 10000 : 3000);
       return () => clearTimeout(timer);
     }
   }, [message]);
@@ -350,7 +469,10 @@ export function App() {
     invoke<typeof left>("found_work").then(setLeft, () => {});
     invoke<string | null>("start_file").then((p) => (p ? open(p) : undefined), () => {});
     const drops = getCurrentWebview().onDragDropEvent((e) => {
-      if (e.payload.type === "drop" && e.payload.paths[0]) open(e.payload.paths[0]);
+      const [path] = e.payload.type === "drop" ? e.payload.paths : [];
+      if (!path || document.querySelector("dialog[open]:not(.import)")) return;
+      if (isModelFile(path)) dropped.current(path);
+      else open(path);
     });
     const closing = listen("close-asked", () => leave(() => void invoke("quit")));
     return () => {
@@ -596,6 +718,8 @@ export function App() {
         return change({ tool: "brush", faces: false });
       case "terrain":
         return pickTool("terrain");
+      case "import":
+        return easy && !(tool === "entity" && mine) ? useMine() : importFile();
       case "detail":
         return keys.length ? command({ do: "tie", keys, class: "func_detail" }) : undefined;
       case "untie":
@@ -690,6 +814,7 @@ export function App() {
     if (kind === "prop_dynamic_override") values.push(["solid", "6"]);
     change({ tool: "entity", faces: false, entity: { class: kind, values, box } });
   };
+  takeUp.current = useProp;
   // The views keep these, so they may never change. What they do can.
   const next = useRef((_by: number) => {});
   next.current = (by) =>
@@ -738,7 +863,13 @@ export function App() {
     setShareNext(false);
     share.start();
   }, [shareNext, about?.path, share]);
-  const pickTool = (tool: ToolName) => {
+  const pickTool = (tool: ToolName, own = false) => {
+    if (own) return useMine();
+    if (tool === "entity" && mine) {
+      setMine(false);
+      setSelection(NOTHING);
+      return change({ tool, faces: false, entity: { class: "", values: [] } });
+    }
     // Until you pick a prop there is nothing to place.
     if (tool !== "room" && !["select", "move", "rotate", "scale"].includes(tool)) setSelection(NOTHING);
     if (tool === "entity" && !prop) return change({ tool, faces: false, entity: { class: "", values: [] } });
@@ -750,6 +881,8 @@ export function App() {
   const switchMode = (next: Mode) => {
     if (next === mode) return;
     setMode(next);
+    bring.close();
+    setMine(false);
     setShowKeys(false);
     setShowLooks(false);
     setShowSnaps(false);
@@ -779,7 +912,7 @@ export function App() {
   const { tool } = settings;
   const walls = useMemo(() => map?.items.filter((i) => i.kind === "brush" && i.parent === null).length ?? 0, [map]);
   const keyFor = (id: ActionId) => (label(keymap, id) ? ` (${label(keymap, id)})` : "");
-  const shelf = picking ? (picking.kind === "model" ? ("Props" as const) : ("Materials" as const)) : tool === "brush" ? ("Props" as const) : !easy ? "all" : !map ? null : tool === "paint" || tool === "part" ? ("Materials" as const) : tool === "entity" ? ("Props" as const) : null;
+  const shelf = picking ? (picking.kind === "model" ? ("Props" as const) : ("Materials" as const)) : tool === "brush" ? ("Props" as const) : !easy ? "all" : !map ? null : tool === "paint" || tool === "part" ? ("Materials" as const) : tool === "entity" && !mine ? ("Props" as const) : null;
   const viewButtons = (
     <div className="group" role="group" aria-label="View layout">
       <button aria-pressed={layout === "one"} onClick={() => setLayout("one")} title={`One 3D view${keyFor("views")}`}>
@@ -851,6 +984,27 @@ export function App() {
       onCode={easy ? undefined : () => setCoding(true)}
     />
   );
+  /** What is selected, when that is one of your models. */
+  const pickedCard = useMemo(() => {
+    if (!own.cards.length || !selection.keys.length) return null;
+    const keys = new Set(selection.keys);
+    // Its blocks and ladders may be selected along with it.
+    const found = new Set(map?.items.filter((i) => i.model && keys.has(i.key)).map((i) => cardOf(own, i.model)));
+    return found.size === 1 ? [...found][0] : null;
+  }, [own, map, selection.keys]);
+  const fromFile = pickedCard && tool !== "entity" && (
+    <FromFilePanel
+      key={pickedCard.name}
+      card={pickedCard}
+      used={ownUsed.get(pickedCard.name) ?? 1}
+      before={olds[pickedCard.name] ?? null}
+      onOpen={() => void run(needsBlender(pickedCard.file) ? "Opening Blender" : "", () => openInBlender(pickedCard.name))}
+      onFollow={(on) => void run("", async () => void (await followFile(pickedCard.name, on), await readOwn()))}
+      onBack={() => goBackTo(pickedCard.name)}
+      onSettings={() => importFile(pickedCard.file)}
+    />
+  );
+  const bringUsed = ownUsed.get(own.cards.find((c) => c.file === bring.file)?.name ?? "") ?? 0;
   return (
     <div className={`app ${mode}`} style={{ gridTemplateColumns: easy ? "172px minmax(0, 1fr) 300px" : `minmax(0, 1fr) 4px ${wide}px` }}>
       <header className="top">
@@ -916,7 +1070,7 @@ export function App() {
         </div>
       </header>
 
-      {easy && <Rail tool={tool} disabled={!map} pulse={pulse} onPick={pickTool} scripts={scripts.filter((s) => !s.own && s.tool)} script={settings.script?.id ?? ""} onScript={useScript} />}
+      {easy && <Rail tool={tool} disabled={!map} pulse={pulse} mine={mine} onPick={pickTool} scripts={scripts.filter((s) => !s.own && s.tool)} script={settings.script?.id ?? ""} onScript={useScript} />}
       <main className="left">
         <section className="panel view" aria-label="Map view">
           {/* A mouse click must not leave focus on a button, or Space would press it again. */}
@@ -1011,7 +1165,7 @@ export function App() {
             />
             {share.photo && <PhotoFrame share={share} />}
             {map && !share.photo && tool === "script" && scriptTip && <p className="say">{scriptTip}</p>}
-            {easy && map && !share.photo && tool !== "script" && <p className="say">{tool === "entity" && prop ? `Click where the ${fileName(prop).replace(/\.mdl$/, "").replaceAll("_", " ")} should go` : tool === "terrain" ? LAND_TIPS[settings.land.part] : (easyTool(tool)?.tip ?? TIPS[tool])}</p>}
+            {easy && map && !share.photo && tool !== "script" && <p className="say">{tool === "entity" && prop ? `Click where the ${fileName(prop).replace(/\.mdl$/, "").replaceAll("_", " ")} should go` : tool === "terrain" ? LAND_TIPS[settings.land.part] : tool === "entity" && mine ? "Drop your model here, or choose it on the right" : (easyTool(tool)?.tip ?? TIPS[tool])}</p>}
             {easy && !share.photo && (
               <div className="corner" onMouseDown={(e) => e.preventDefault()}>
                 {viewButtons}
@@ -1079,12 +1233,16 @@ export function App() {
                     <Icon name={t.icon} />
                   </button>
                 ))}
+                <button disabled={!map} aria-label="Bring in your own model" title={`Bring in your own model, from Blender or a file${keyFor("import")}`} onClick={() => importFile()}>
+                  <Icon name="model" />
+                </button>
               </div>
             )}
             <div className="notes">
               {message && (
                 <p className={message.bad ? "note bad" : "note"} role={message.bad ? "alert" : "status"}>
                   {message.text}
+                  {message.undo && <button onClick={() => (setMessage(null), message.undo!())}>Undo</button>}
                   <button aria-label="Close message" onClick={() => setMessage(null)}>
                     <Icon name="close" size={11} />
                   </button>
@@ -1146,7 +1304,7 @@ export function App() {
                 <button onClick={() => open()}>
                   <Icon name="open" /> Open a map
                 </button>
-                <p>or drop a .vmf file here</p>
+                <p>or drop a .vmf file or a model here</p>
               </div>
             )}
           </div>
@@ -1186,12 +1344,25 @@ export function App() {
         <aside className="right">
           {helperPanel}
           {sharePanel}
-          {!helperPanel && !sharePanel && !landPanel && guide && <Guide steps={steps(map, about?.done ?? [], begun, played)} onShow={showMe} onHide={() => (localStorage.setItem("guide", "off"), setGuide(false))} />}
+          {!helperPanel && !sharePanel && !landPanel && !(tool === "entity" && mine) && !fromFile && guide && <Guide steps={steps(map, about?.done ?? [], begun, played)} onShow={showMe} onHide={() => (localStorage.setItem("guide", "off"), setGuide(false))} />}
           {map && !helperPanel && !sharePanel && (scriptPanel || landPanel)}
-          {map && !helperPanel && !sharePanel && !scriptPanel && !fall && tool === "entity" && settings.entity.box && (
+          {map && !helperPanel && !sharePanel && !fall && tool === "entity" && mine && (
+            <MyModelPanel
+              bring={bring}
+              own={own}
+              used={bringUsed}
+              onAsk={() => importFile()}
+              onPick={(c) => {
+                bring.open(c.file);
+                void useProp(pathOf(own.home, c.name));
+              }}
+            />
+          )}
+          {map && !helperPanel && !sharePanel && !fall && fromFile}
+          {map && !helperPanel && !sharePanel && !scriptPanel && !fall && tool === "entity" && !mine && settings.entity.box && (
             <PlacingPanel prop={prop} placing={settings.placing} onChange={(some) => change({ placing: { ...settings.placing, ...some } })} />
           )}
-          {map && !helperPanel && !sharePanel && !scriptPanel && !landPanel && !(tool === "entity" && settings.entity.box) && <EasyPanel map={map} selection={selection} classes={classes} material={settings.material} onCommand={command} onTexture={() => pickTool("paint")} tool={tool} fitted={fitted} onPart={usePart} onFall={startFall} />}
+          {map && !helperPanel && !sharePanel && !scriptPanel && !landPanel && !(tool === "entity" && (mine || settings.entity.box)) && <EasyPanel map={map} selection={selection} classes={classes} material={settings.material} onCommand={command} onTexture={() => pickTool("paint")} tool={tool} fitted={fitted} onPart={usePart} onFall={startFall} />}
         </aside>
       ) : (
         <>
@@ -1232,6 +1403,8 @@ export function App() {
               ) : map && tool === "entity" && settings.entity.box ? (
                 <PlacingPanel prop={prop} placing={settings.placing} onChange={(some) => change({ placing: { ...settings.placing, ...some } })} />
               ) : scriptPanel ?? (
+                <>
+                {fromFile}
                 <section className="panel grow" aria-label="Properties">
                   <div className="bar title">
                     <Icon name="box" /> Properties
@@ -1242,6 +1415,7 @@ export function App() {
                     <p className="empty">Nothing selected.</p>
                   )}
                 </section>
+                </>
               )}
             </aside>
           )}
@@ -1323,6 +1497,7 @@ export function App() {
         {map && <Counts map={map} />}
         <span>{version && `Version ${version}`}</span>
       </footer>
+      {!easy && bring.file && <ImportWindow bring={bring} used={bringUsed} onAsk={() => importFile()} />}
       {question && <Ask question={question} onClose={() => setQuestion(null)} />}
     </div>
   );

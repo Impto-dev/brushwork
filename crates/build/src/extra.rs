@@ -57,6 +57,19 @@ pub fn collect(scene: &Scene, content: &Content, folder: &Path) -> io::Result<us
         let endings = ["mdl", "vvd", "phy", "dx90.vtx", "dx80.vtx", "sw.vtx"];
         files.extend(endings.map(|e| format!("{stem}.{e}")));
     }
+    // Only maps carry models made from somebody's own files, so whatever kind of thing they are.
+    let shown = scene
+        .items
+        .iter()
+        .filter(|i| !i.hidden && !i.model.is_empty());
+    for model in shown
+        .map(|i| i.model.to_lowercase())
+        .collect::<BTreeSet<_>>()
+    {
+        if content.origin(&model) == Some(&content::Origin::Model) {
+            files.extend(content::model::files(content, &model));
+        }
+    }
     let mut n = 0;
     for name in files.iter().filter_map(|f| content::tidy(f)) {
         let Some(data) = content.read_addon(&name) else {

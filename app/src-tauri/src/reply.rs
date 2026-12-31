@@ -32,6 +32,11 @@ fn ints(n: &[u32]) -> Vec<u8> {
     n.iter().flat_map(|n| n.to_le_bytes()).collect()
 }
 
+/// A few facts and one list of numbers.
+pub fn numbers(head: &impl Serialize, list: &[f32]) -> Vec<u8> {
+    join(head, &[floats(list)])
+}
+
 /// A scene with a few extra facts next to it.
 pub fn scene(s: &Scene, about: serde_json::Value) -> Vec<u8> {
     let lengths = [

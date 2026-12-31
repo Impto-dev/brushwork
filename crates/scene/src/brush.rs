@@ -18,7 +18,7 @@ pub struct Side {
 }
 
 /// One direction of a texture: which way it runs, where it starts and how big a pixel is.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Axis {
     pub dir: Vec3,
     pub shift: f64,

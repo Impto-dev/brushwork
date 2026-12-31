@@ -25,6 +25,17 @@ Players need that game too, or they see purple squares and red ERROR signs. The 
 
 Some props and textures are broken in the games themselves, because a texture is missing. The lists leave them out until you tick **Show broken ones**.
 
+## Use your own Blender models
+Drop a `.blend`, `.glb`, `.fbx` or `.obj` file in the window. Beginner makes it one prop, or blocks you can change. In Advanced you choose for each part: a prop, blocks, a ladder players can climb, or only something to bump into. Garry's Mod's own model compiler makes the prop.
+
+Save the file again and the map shows the new version a few seconds later. One click brings the old one back. Blocks and ladders don't follow: place the model again for new ones.
+
+Players download nothing extra, because each map carries the models it uses. Yours are kept in `Documents\Brushwork\models`.
+
+- `.blend` and `.fbx` need [Blender](https://www.blender.org) on your computer. The other kinds don't.
+- Textures come along when they are pictures. Patterns that Blender works out itself become one colour: bake them to a picture first.
+- Shine and bump textures are left out for now, and these props always stand still.
+
 ## Share a map
 **Share** builds the map with the best light, lists what goes along, takes the picture and uploads it with Garry's Mod's own tools. A new upload is hidden until you make it public on Steam. Things from someone else's Workshop addon stay out unless you choose to pack them. An AI can't upload.
 
@@ -57,6 +68,7 @@ Codex stops waiting after a while, so add `tool_timeout_sec = 1800` under `[mcp_
 - `skill/brushwork`: teaches an AI how to map well
 - `crates/build`: checks a map, runs the game's compilers, explains what they say and starts the game
 - `crates/share`: finds what a map uses, packs it and puts it on the Steam Workshop
+- `crates/models`: makes game models and blocks out of Blender files
 - `crates/content`: finds Garry's Mod and reads its textures, models and Workshop addons
 - `app/src`: the interface
 - `app/src-tauri`: the desktop window

@@ -414,3 +414,70 @@ dialog.update h2 { display: flex; align-items: center; gap: 8px; padding: 0 12px
 .textures .list button > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; padding: 0 4px; }
 .both { display: grid; grid-template-columns: 1fr 1fr; height: 56px; }
 .both .pic, .both .pic canvas { width: 100%; height: 56px; border-radius: 0; font-size: 11px; }
+
+/* Your own models */
+.my-model progress, .import-wait progress { width: 100%; height: 6px; accent-color: var(--active); }
+.own-shot { width: 96px; height: 116px; object-fit: contain; background: #4a4f57; border-radius: 4px; }
+.own-name { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.own-name b { min-width: 0; overflow-wrap: anywhere; }
+.own-name button { flex: none; color: var(--text); }
+.own-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.own-list button { flex-direction: column; min-height: 0; padding: 4px; gap: 3px; background: #262626; color: var(--text); }
+.own-list button:hover { background: #3a3a3a; }
+.own-list .pic { width: 100%; height: 62px; overflow: hidden; border-radius: 3px; }
+.own-list .pic canvas { width: 100%; height: 100%; object-fit: contain; }
+.own-list .pic canvas[hidden] { display: none; }
+.own-list button > span:last-child { width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; text-align: center; }
+.own-before { width: 96px; height: 72px; object-fit: contain; background: #4a4f57; border-radius: 4px; }
+.mark { display: flex; gap: 8px; align-items: flex-start; color: #7ddb95; }
+.mark.bad { color: #f0b06a; }
+.mark .icon { flex: none; margin-top: 1px; }
+.mark span { min-width: 0; overflow-wrap: anywhere; user-select: text; }
+.choice { justify-content: flex-start; align-items: flex-start; text-align: left; gap: 8px; padding: 9px; background: none; border: 1px solid #4a4a4a; }
+.choice i { flex: none; width: 13px; height: 13px; margin-top: 2px; border: 1px solid #8a8a8a; border-radius: 50%; }
+.choice[aria-checked="true"] { border-color: #6a94d4; background: #33415c; }
+.choice[aria-checked="true"] i { border: 4px solid #9dc0f5; }
+.choice span { display: grid; gap: 2px; }
+.choice small { color: var(--muted); font-size: 12px; }
+.choice[aria-checked="true"] small { color: #c3cbd8; }
+.from-file { flex: 0 1 auto; margin-bottom: 4px; }
+.from-file .buttons button { flex: 1; }
+.easy > .from-file { margin: 0; }
+
+dialog.import { width: min(1260px, calc(100vw - 60px)); height: min(760px, calc(100vh - 60px)); max-width: none; max-height: none; padding: 0; overflow: hidden; }
+dialog.import[open] { display: flex; flex-direction: column; }
+dialog.import:focus { outline: none; }
+dialog.import h2 { font-size: inherit; margin: 0; }
+.import p { color: inherit; }
+.import .muted { color: var(--muted); }
+.import .mark { color: #7ddb95; }
+.import .mark.bad { color: #f0b06a; }
+.import-wait { flex: 1; display: grid; place-content: center; gap: 10px; width: min(460px, 90%); margin: auto; }
+.import-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(300px, 1.45fr) minmax(200px, 1.8fr) 286px; }
+.import-parts, .import-set { overflow: auto; padding: 10px; }
+.import-parts .own-name { padding: 0 8px 8px; }
+.import-parts ul { list-style: none; margin: 0; padding: 0; }
+.import-parts li { display: grid; grid-template-columns: 16px 62px minmax(0, 1fr) 128px; gap: 10px; align-items: center; padding: 6px 8px; border-radius: 4px; }
+.import-parts li:hover { background: #393939; }
+.import-parts li.on { background: #3d5a8c; }
+.import-parts li img { width: 62px; height: 44px; object-fit: contain; background: #4a4f57; border-radius: 3px; }
+.import-parts li b { font-weight: 400; overflow-wrap: anywhere; }
+.import-parts li small { display: block; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.import-parts li.on small { color: #d5dded; }
+.import-parts select { width: 100%; }
+.import-view { position: relative; overflow: hidden; background: #4a4f57; min-width: 0; }
+.import-view canvas { position: absolute; inset: 0; display: block; touch-action: none; cursor: grab; }
+.import-view canvas:active { cursor: grabbing; }
+.import-view .group { position: absolute; left: 10px; top: 10px; }
+.import-size, .import-none { position: absolute; left: 50%; transform: translateX(-50%); padding: 8px 14px; border-radius: 5px; background: #2b2b2be6; white-space: nowrap; pointer-events: none; }
+.import-size { bottom: 14px; }
+.import-none { top: 45%; }
+.import-set { display: grid; gap: 10px; align-content: start; padding: 14px; }
+.import-set label { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.import-set label > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.import-set select { max-width: 158px; flex: none; }
+.import-set label input { width: 80px; text-align: right; }
+.import-set hr { width: 100%; border: 0; border-top: 1px solid #4a4a4a; margin: 2px 0; }
+.import-set .primary { min-height: 34px; margin-top: 4px; }
+.pick-texture { display: grid; gap: 8px; padding: 8px 0; }
+.pick-texture input { flex: 1; min-width: 0; }
