@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { isTool, loadMaterial, type MaterialData, type TextureData } from "../map";
+import { dress, type Light } from "./light";
 
 const FORMATS = {
   dxt1: THREE.RGBA_S3TC_DXT1_Format,
@@ -51,7 +52,10 @@ export class Materials {
   /** How often new places to look have turned up. */
   private round = 0;
 
-  constructor(private anisotropy: number) {}
+  constructor(
+    private anisotropy: number,
+    private light: Light,
+  ) {}
 
   get(name: string, pixels: boolean): THREE.MeshLambertMaterial {
     const key = `${pixels} ${name}`;
@@ -60,6 +64,7 @@ export class Materials {
       const material = new THREE.MeshLambertMaterial({ color: WAITING, fog: false });
       // Pushed back a little, so the grid and outlines on a surface do not flicker.
       Object.assign(material, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+      dress(material, pixels, this.light, null);
       if (isTool(name)) material.visible = this.tools;
       entry = { name, material, pixels, state: "waiting" };
       this.entries.set(key, entry);
@@ -126,7 +131,8 @@ export class Materials {
     m.transparent = (data.translucent && !data.alphaTest) || data.alpha < 1;
     if (isTool(name)) m.side = THREE.FrontSide;
     m.depthWrite = !m.transparent;
-    if (data.map2) blend(m, this.texture(data.map2, pixels));
+    // Terrain fades between two textures. Each point says how much of the second to show.
+    if (data.map2) dress(m, pixels, this.light, (m.userData.map2 = this.texture(data.map2, pixels)));
   }
 
   /** The pink and black squares every Source player knows. */
@@ -153,21 +159,4 @@ export class Materials {
     texture.needsUpdate = true;
     return texture;
   }
-}
-
-/** Terrain fades between two textures. Each point says how much of the second to show. */
-function blend(m: THREE.MeshLambertMaterial, map2: THREE.Texture) {
-  m.userData.map2 = map2;
-  m.onBeforeCompile = (shader) => {
-    shader.uniforms.map2 = { value: map2 };
-    shader.vertexShader = shader.vertexShader
-      .replace("void main() {", "attribute float blend;\nvarying float vBlend;\nvoid main() {\n\tvBlend = blend;");
-    shader.fragmentShader = shader.fragmentShader
-      .replace("void main() {", "uniform sampler2D map2;\nvarying float vBlend;\nvoid main() {")
-      .replace(
-        "#include <map_fragment>",
-        "diffuseColor *= mix( texture2D( map, vMapUv ), texture2D( map2, vMapUv ), vBlend );",
-      );
-  };
-  m.customProgramCacheKey = () => "blend";
 }

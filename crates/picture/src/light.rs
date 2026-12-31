@@ -2,8 +2,8 @@
 //! for light that bounces. Average brightness in a plain room is close to what the game's
 //! compiler makes, for lamps that fade, that don't, and that name a half distance.
 
-use crate::draw::{threads, Camera, Canvas, Triangle, NOTHING};
-use scene::{math::*, Item};
+use crate::draw::{threads, Camera, Canvas, NOTHING};
+use scene::{math::*, Item, Scene};
 use std::thread;
 
 enum Kind {
@@ -33,7 +33,8 @@ fn color(text: &str) -> [f64; 3] {
 }
 
 impl Light {
-    pub fn read(i: &Item) -> Option<Light> {
+    /// `off` also reads lamps that start switched off.
+    pub fn read(i: &Item, off: bool) -> Option<Light> {
         let get = |key: &str| {
             let found = i.values.iter().find(|(k, _)| k.eq_ignore_ascii_case(key));
             found.map(|(_, v)| v.as_str())
@@ -41,7 +42,8 @@ impl Light {
         let number = |key: &str| get(key).and_then(|v| v.trim().parse::<f64>().ok());
         let class = i.label.to_lowercase();
         // Some start switched off.
-        if number("spawnflags").unwrap_or(0.0) as i64 & 1 == 1 && !i.name.is_empty() {
+        let dark = number("spawnflags").unwrap_or(0.0) as i64 & 1 == 1 && !i.name.is_empty();
+        if dark && !off {
             return None;
         }
         let way = || {
@@ -89,7 +91,33 @@ impl Light {
 /// Boxes in boxes, to find quickly what is in the way of a line.
 pub struct Blockers {
     nodes: Vec<Node>,
-    shapes: Vec<[Vec3; 3]>,
+    shapes: Vec<Shape>,
+}
+
+/// A triangle light cannot go through.
+pub struct Shape {
+    points: [Vec3; 3],
+    item: u32,
+    kind: Side,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Side {
+    /// Part of a brush, which is solid behind it.
+    Brush,
+    Prop,
+    /// Where the map ends and the sun comes from.
+    Sky,
+}
+
+impl Shape {
+    /// `normal` points away from what is solid.
+    pub fn new(mut points: [Vec3; 3], normal: Vec3, item: u32, kind: Side) -> Shape {
+        if dot(facing(points), normal) < 0.0 {
+            points.swap(1, 2);
+        }
+        Shape { points, item, kind }
+    }
 }
 
 struct Node {
@@ -101,8 +129,7 @@ struct Node {
 }
 
 impl Blockers {
-    pub fn new<'a>(all: impl Iterator<Item = &'a Triangle>) -> Blockers {
-        let mut shapes: Vec<[Vec3; 3]> = all.map(|t| t.points.map(|p| p.at)).collect();
+    pub fn new(mut shapes: Vec<Shape>) -> Blockers {
         let mut nodes = Vec::new();
         let count = shapes.len();
         if count > 0 {
@@ -111,8 +138,54 @@ impl Blockers {
         Blockers { nodes, shapes }
     }
 
-    fn blocked(&self, from: Vec3, to: Vec3) -> bool {
+    /// Whether something is in the way. A thing does not get in its own way.
+    fn blocked(&self, from: Vec3, to: Vec3, me: u32) -> bool {
         let ray = sub(to, from);
+        let mut found = false;
+        self.along(from, ray, |shapes| {
+            let hit = |s: &Shape| s.item != me && crosses(&s.points, from, ray).is_some();
+            found = shapes.iter().any(hit);
+            !found
+        });
+        found
+    }
+
+    /// Whether the sky is the first thing in this direction. A map with a hole has none there.
+    fn open(&self, from: Vec3, way: Vec3, me: u32) -> bool {
+        let ray = mul(way, FAR);
+        let (mut near, mut open) = (1.0, true);
+        self.along(from, ray, |shapes| {
+            for s in shapes.iter().filter(|s| s.item != me) {
+                if let Some(at) = crosses(&s.points, from, ray).filter(|at| *at < near) {
+                    (near, open) = (at, s.kind == Side::Sky);
+                }
+            }
+            true
+        });
+        open
+    }
+
+    /// Whether a point is inside a brush: the first thing in any direction is then the back of
+    /// a side.
+    pub fn buried(&self, from: Vec3, way: Vec3, me: u32) -> bool {
+        let ray = mul(way, FAR);
+        let (mut near, mut back) = (1.0, false);
+        self.along(from, ray, |shapes| {
+            for s in shapes
+                .iter()
+                .filter(|s| s.kind != Side::Prop && s.item != me)
+            {
+                if let Some(at) = crosses(&s.points, from, ray).filter(|at| *at < near) {
+                    (near, back) = (at, dot(facing(s.points), ray) > 0.0);
+                }
+            }
+            true
+        });
+        back
+    }
+
+    /// Shows `see` the shapes near a line, until that has seen enough.
+    fn along(&self, from: Vec3, ray: Vec3, mut see: impl FnMut(&[Shape]) -> bool) {
         let over = ray.map(|n| 1.0 / if n.abs() < 1e-9 { 1e-9 } else { n });
         let mut next = vec![0];
         while let Some(i) = next.pop() {
@@ -136,17 +209,16 @@ impl Blockers {
                 continue;
             }
             let shapes = &self.shapes[node.first..node.first + node.count];
-            if shapes.iter().any(|s| crosses(s, from, ray)) {
-                return true;
+            if !see(shapes) {
+                return;
             }
         }
-        false
     }
 }
 
-fn split(shapes: &mut [[Vec3; 3]], first: usize, nodes: &mut Vec<Node>) {
+fn split(shapes: &mut [Shape], first: usize, nodes: &mut Vec<Node>) {
     let (mut low, mut high) = ([f64::MAX; 3], [f64::MIN; 3]);
-    for p in shapes.iter().flatten() {
+    for p in shapes.iter().flat_map(|s| s.points) {
         for n in 0..3 {
             low[n] = low[n].min(p[n] - 0.01);
             high[n] = high[n].max(p[n] + 0.01);
@@ -167,7 +239,7 @@ fn split(shapes: &mut [[Vec3; 3]], first: usize, nodes: &mut Vec<Node>) {
     let axis = (0..3)
         .max_by(|a, b| size[*a].total_cmp(&size[*b]))
         .unwrap_or(0);
-    let middle = |s: &[Vec3; 3]| s[0][axis] + s[1][axis] + s[2][axis];
+    let middle = |s: &Shape| s.points.iter().map(|p| p[axis]).sum::<f64>();
     let half = shapes.len() / 2;
     shapes.select_nth_unstable_by(half, |a, b| middle(a).total_cmp(&middle(b)));
     let (a, b) = shapes.split_at_mut(half);
@@ -176,19 +248,27 @@ fn split(shapes: &mut [[Vec3; 3]], first: usize, nodes: &mut Vec<Node>) {
     split(b, first + half, nodes);
 }
 
-fn crosses(s: &[Vec3; 3], from: Vec3, ray: Vec3) -> bool {
+/// Which way a triangle faces.
+fn facing(p: [Vec3; 3]) -> Vec3 {
+    cross(sub(p[1], p[0]), sub(p[2], p[0]))
+}
+
+/// How far along the line, from 0 to 1.
+fn crosses(s: &[Vec3; 3], from: Vec3, ray: Vec3) -> Option<f64> {
     let (e1, e2) = (sub(s[1], s[0]), sub(s[2], s[0]));
     let p = cross(ray, e2);
     let det = dot(e1, p);
     if det.abs() < 1e-9 {
-        return false;
+        return None;
     }
     let t = sub(from, s[0]);
     let u = dot(t, p) / det;
     let q = cross(t, e1);
     let v = dot(ray, q) / det;
     let at = dot(e2, q) / det;
-    u >= 0.0 && v >= 0.0 && u + v <= 1.0 && at > 1e-4 && at < 0.9999
+    let long = dot(ray, ray).sqrt();
+    let hit = u >= 0.0 && v >= 0.0 && u + v <= 1.0;
+    (hit && at > 0.05 / long && at < 1.0 - 0.05 / long).then_some(at)
 }
 
 const FAR: f64 = 50_000.0;
@@ -203,47 +283,63 @@ const UP: [Vec3; 5] = [
     [0.0, -0.7, 0.7],
 ];
 
-fn at(lights: &[Light], walls: &Blockers, p: Vec3, n: Vec3) -> [f64; 3] {
-    let mut sum = [0.0; 3];
-    let mut give = |c: [f64; 3], k: f64| (0..3).for_each(|i| sum[i] += c[i] * k);
-    let start = add(p, mul(n, 0.5));
-    for l in lights {
-        if let Kind::Sun(way) = l.kind {
-            let facing = -dot(n, way);
-            if facing > 0.0 && !walls.blocked(start, sub(start, mul(way, FAR))) {
-                give(l.color, facing);
-            }
-            let open = UP
-                .iter()
-                .filter(|u| dot(**u, n) > 0.0 && !walls.blocked(start, add(start, mul(**u, FAR))));
-            give(l.sky, open.count() as f64 / UP.len() as f64);
-            continue;
-        }
-        let to = sub(l.at, p);
-        let far = dot(to, to).sqrt().max(1.0);
-        let strong = 1.0 / (l.fade[0] + l.fade[1] * far + l.fade[2] * far * far).max(1e-6);
-        if l.color.iter().all(|c| c * strong < 0.002) {
-            continue;
-        }
-        let to_light = mul(to, 1.0 / far);
-        let part = match l.kind {
-            Kind::Spot(way, inner, outer) => {
-                let c = -dot(to_light, way);
-                ((c - outer) / (inner - outer).max(1e-3)).clamp(0.0, 1.0)
-            }
-            _ => 1.0,
-        };
-        give(l.color, strong.min(2.0) * BOUNCE);
-        let facing = dot(n, to_light) * part;
-        if facing > 0.0 && !walls.blocked(start, l.at) {
-            give(l.color, facing * strong);
-        }
+/// All the light in a map.
+pub struct Lamps {
+    pub all: Vec<Light>,
+    /// Without them lamps shine through walls. The sun never does, or it would light every room.
+    shadows: bool,
+}
+
+impl Lamps {
+    pub fn read(scene: &Scene, shadows: bool, off: bool) -> Lamps {
+        let shown = scene.items.iter().filter(|i| !i.hidden);
+        let all = shown.filter_map(|i| Light::read(i, off)).collect();
+        Lamps { all, shadows }
     }
-    sum
+
+    /// What arrives at a point that faces `n`. The thing it is part of does not block it.
+    pub fn at(&self, walls: &Blockers, p: Vec3, n: Vec3, me: u32) -> [f64; 3] {
+        let mut sum = [0.0; 3];
+        let mut give = |c: [f64; 3], k: f64| (0..3).for_each(|i| sum[i] += c[i] * k);
+        let start = add(p, mul(n, 0.5));
+        for l in &self.all {
+            if let Kind::Sun(way) = l.kind {
+                let facing = -dot(n, way);
+                if facing > 0.0 && walls.open(start, mul(way, -1.0), me) {
+                    give(l.color, facing);
+                }
+                let open = UP
+                    .iter()
+                    .filter(|u| dot(**u, n) > 0.0 && walls.open(start, **u, me));
+                give(l.sky, open.count() as f64 / UP.len() as f64);
+                continue;
+            }
+            let to = sub(l.at, p);
+            let far = dot(to, to).sqrt().max(1.0);
+            let strong = 1.0 / (l.fade[0] + l.fade[1] * far + l.fade[2] * far * far).max(1e-6);
+            if l.color.iter().all(|c| c * strong < 0.002) {
+                continue;
+            }
+            let to_light = mul(to, 1.0 / far);
+            let part = match l.kind {
+                Kind::Spot(way, inner, outer) => {
+                    let c = -dot(to_light, way);
+                    ((c - outer) / (inner - outer).max(1e-3)).clamp(0.0, 1.0)
+                }
+                _ => 1.0,
+            };
+            give(l.color, strong.min(2.0) * BOUNCE);
+            let facing = dot(n, to_light) * part;
+            if facing > 0.0 && !(self.shadows && walls.blocked(start, l.at, me)) {
+                give(l.color, facing * strong);
+            }
+        }
+        sum
+    }
 }
 
 /// Lights the picture. `block` pixels share one answer, because this is slow.
-pub fn shine(canvas: &mut Canvas, camera: &Camera, lights: &[Light], walls: &Blockers) {
+pub fn shine(canvas: &mut Canvas, camera: &Camera, lamps: &Lamps, walls: &Blockers) {
     const BLOCK: usize = 2;
     let (width, height) = (canvas.width, canvas.height);
     let rows = height.div_ceil(threads() * 4).next_multiple_of(BLOCK);
@@ -269,7 +365,7 @@ pub fn shine(canvas: &mut Canvas, camera: &Camera, lights: &[Light], walls: &Blo
                     let known = last.filter(|l| (l.0, l.1) == (item[all], n)).map(|l| l.2);
                     let light = known.unwrap_or_else(|| {
                         let p = camera.place(x as f64 + 0.5, (y + from) as f64 + 0.5, depth[all]);
-                        at(lights, walls, p, way)
+                        lamps.at(walls, p, way, NOTHING)
                     });
                     last = Some((item[all], n, light));
                     for (c, l) in color[y * width + x].iter_mut().zip(light) {

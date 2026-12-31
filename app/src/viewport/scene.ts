@@ -3,9 +3,10 @@
 import * as THREE from "three";
 import { previewMap, type Command } from "../commands";
 import type { Report } from "../scripts";
-import type { MapData, Vec3 } from "../map";
+import { loadLight, type MapData, type Vec3 } from "../map";
 import { Assets } from "./assets";
 import { gridStep, paneAt, panesFor, type Pane, type PaneId, type ViewLayout } from "./layout";
+import { LOOK, type Look } from "./light";
 import { Tools, type Act, type At, type Mark, type Selection, type ToolSettings, type Views } from "./tools";
 import { World } from "./world";
 
@@ -44,6 +45,8 @@ export class Viewport implements Views {
   onPin: (pinned: boolean) => void = () => {};
   /** What a script would do, or why it cannot. */
   onReport: (report: Report | string | null) => void = () => {};
+  /** How many lamps there are, when that is known, and whether better light is on its way. */
+  onLight: (lamps: number | null, working: boolean) => void = () => {};
   /** More of the map has loaded. */
   onLoad: (missing: ReturnType<World["missing"]>) => void = () => {};
   world: World | null = null;
@@ -58,6 +61,13 @@ export class Viewport implements Views {
   /** Why the change under the mouse is not possible. */
   private problem = "";
   private inside = false;
+  private look: Look = LOOK;
+  /** Light is needed for the small pictures in the menu too. */
+  private peek = false;
+  /** The light is older than what is shown. */
+  private unlit = false;
+  private lighting = false;
+  private better = 0;
   private overlay: CanvasRenderingContext2D;
   /** The way out of a map with a hole, from outside to the thing that can be reached. */
   private leak: THREE.Vector3[] = [];
@@ -151,6 +161,8 @@ export class Viewport implements Views {
     }
     this.world = null;
     if (fresh) {
+      this.assets.light.set(null);
+      this.assets.light.show(false);
       this.tools.cancel();
       this.tools.unpin();
     }
@@ -160,6 +172,7 @@ export class Viewport implements Views {
     this.scene.add(this.world.solid);
     this.flatScene.add(this.world.flat);
     if (fresh) this.startView(map);
+    this.relight();
     this.onLoad(this.world.missing());
     this.redraw();
   }
@@ -204,6 +217,88 @@ export class Viewport implements Views {
     this.inside = on;
     this.world?.lookInside(on);
     this.redraw();
+  }
+
+  setLook(look: Look, peek: boolean) {
+    const old = this.look;
+    const { light } = this.assets;
+    const needed = look.lit || peek;
+    const again = needed && (!(old.lit || this.peek) || look.shadows !== old.shadows || look.off !== old.off);
+    [this.look, this.peek] = [look, peek];
+    light.uniforms.exposure.value = 2 ** look.brightness;
+    this.showLight();
+    if (again) this.relight();
+  }
+
+  private showLight() {
+    this.assets.light.show(this.look.lit);
+    this.world?.relight();
+    this.ghost?.relight();
+    this.redraw();
+  }
+
+  /** Something that light depends on is different. */
+  relight() {
+    if (!(this.look.lit || this.peek) || !this.world) return;
+    this.unlit = true;
+    clearTimeout(this.better);
+    if (this.lighting) return;
+    this.lighting = true;
+    // Several reasons at once count as one.
+    setTimeout(() => void this.light());
+  }
+
+  /** Quick light first, one at a time and skipping to the newest. Good light when nothing changes for a moment. */
+  private async light() {
+    while (this.unlit && this.world) {
+      this.unlit = false;
+      this.onLight(this.assets.light.lamps, true);
+      await this.loadLight(false);
+    }
+    this.lighting = false;
+    this.better = window.setTimeout(() => {
+      void this.loadLight(true).then((done) => done && this.onLight(this.assets.light.lamps, false));
+    }, 250);
+  }
+
+  private async loadLight(fine: boolean): Promise<boolean> {
+    const { world } = this;
+    const { shadows, off } = this.look;
+    try {
+      const data = await loadLight({ fine, shadows, off, trying: !!this.ghost });
+      // Another map was opened, or something newer comes after this.
+      if (!data || !this.world || (fine && this.unlit) || (world !== this.world && this.unlit)) return false;
+      this.assets.light.set(data);
+      this.showLight();
+      return true;
+    } catch (e) {
+      console.error(e);
+      return false;
+    }
+  }
+
+  /** The 3D view as a small picture, plain or lit. */
+  snapshot(lit: boolean, width: number, height: number): string {
+    const pane = this.panes.find((p) => p.id === "3d");
+    const { light } = this.assets;
+    if (!pane || (lit && !light.lamps)) return "";
+    light.show(lit);
+    this.world?.relight();
+    this.renderer.setScissorTest(false);
+    const { clientWidth: w, clientHeight: h } = this.canvas;
+    this.renderer.setViewport(0, 0, w, h);
+    this.renderer.setClearColor(BACK_3D);
+    this.renderer.clear();
+    this.draw3d({ ...pane, w, h });
+    const small = document.createElement("canvas");
+    [small.width, small.height] = [width, height];
+    const { width: cw, height: ch } = this.canvas;
+    const k = Math.min(cw / width, ch / height);
+    small.getContext("2d")!.drawImage(this.canvas, (cw - width * k) / 2, (ch - height * k) / 2, width * k, height * k, 0, 0, width, height);
+    light.show(this.look.lit);
+    this.world?.relight();
+    this.draw();
+    return small.toDataURL("image/jpeg", 0.85);
   }
 
   showFloor(show: boolean) {
@@ -268,6 +363,7 @@ export class Viewport implements Views {
     this.ghost = null;
     this.world?.hide([]);
     this.world?.select(this.tools.selection.keys, this.tools.selection.faces);
+    this.relight();
     this.redraw();
   }
 
@@ -298,6 +394,7 @@ export class Viewport implements Views {
         if (this.inside) this.ghost.lookInside(true, this.world);
         this.shown = command;
         this.problem = "";
+        this.relight();
       } catch (e) {
         if (round === this.round && command.do === "script") {
           // Its panel says what is wrong. An old result would only confuse.
@@ -391,7 +488,9 @@ export class Viewport implements Views {
     this.watcher.disconnect();
     cancelAnimationFrame(this.queued);
     this.dropPreview();
+    clearTimeout(this.better);
     this.world?.dispose();
+    this.world = null;
     this.assets.dispose();
     this.floor.children.forEach((o) => free(o as Lines));
     this.renderer.dispose();

@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { loadModel } from "../map";
+import { Light } from "./light";
 import { Materials, Queue } from "./materials";
 
 export interface Model {
@@ -10,6 +11,7 @@ export interface Model {
 
 /** The game's materials and models. They outlive single versions of a map, so edits do not reload them. */
 export class Assets {
+  readonly light = new Light();
   readonly materials: Materials;
   onChange: () => void = () => {};
   /** `null` when the game does not have it. */
@@ -20,7 +22,7 @@ export class Assets {
   private round = 0;
 
   constructor(anisotropy: number) {
-    this.materials = new Materials(anisotropy);
+    this.materials = new Materials(anisotropy, this.light);
     this.materials.onChange = () => this.onChange();
   }
 
@@ -45,6 +47,7 @@ export class Assets {
   dispose() {
     this.stopped = true;
     this.materials.dispose();
+    this.light.dispose();
     for (const m of this.models.values()) m?.geometry.dispose();
   }
 

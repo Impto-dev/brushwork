@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { Item, MapData, Vec3 } from "../map";
 import type { Assets } from "./assets";
+import { Light } from "./light";
 import { hang, joinRooms, openingAt } from "./building";
 import { World } from "./world";
 
@@ -50,7 +51,7 @@ function world(boxes: Box[]): World {
     faces: new Uint32Array(faces),
     edges: new Float32Array(),
   };
-  return new World(map, { materials: { get: () => new THREE.MeshBasicMaterial() }, model: () => null } as unknown as Assets);
+  return new World(map, { materials: { get: () => new THREE.MeshBasicMaterial() }, model: () => null, light: new Light() } as unknown as Assets);
 }
 
 const at = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);

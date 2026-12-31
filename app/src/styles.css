@@ -248,3 +248,17 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top
 .commands p { color: var(--muted); margin-bottom: 8px; }
 .own { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: #3a3a3a; }
 .own span { flex: 1; }
+
+.look-menu { position: absolute; right: 8px; top: 8px; width: 300px; display: grid; gap: 12px; background: #2b2b2bf7; border: 1px solid #4a4a4a; border-radius: 6px; padding: 12px; z-index: 1; }
+.look-menu p { color: var(--muted); }
+.look-menu label { display: grid; gap: 4px; color: var(--muted); }
+.look-menu label b { float: right; color: var(--text); }
+.look-menu label.check { display: flex; align-items: center; gap: 8px; color: var(--text); }
+.look-menu input[type="range"] { width: 100%; accent-color: var(--active); padding: 0; border: 0; background: none; }
+.look-menu .thumbs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.look-menu .thumbs button { display: grid; gap: 5px; justify-items: center; padding: 0 0 5px; overflow: hidden; background: none; border: 2px solid #4a4a4a; border-radius: 5px; }
+.look-menu .thumbs button[aria-pressed="true"] { border-color: var(--active); }
+.look-menu .thumbs img, .look-menu .thumbs .none { display: grid; place-content: center; width: 100%; height: 78px; object-fit: cover; color: var(--muted); }
+.looks .working .icon { animation: turn 2s linear infinite; }
+@keyframes turn { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .looks .working .icon { animation: none; opacity: 0.5; } }

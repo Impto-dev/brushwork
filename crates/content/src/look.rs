@@ -29,6 +29,15 @@ pub fn picture(content: &Content, name: &str, largest: usize) -> Option<Texture>
     keys.iter().find_map(|k| texture(content, &m, k, largest))
 }
 
+/// Whether light goes through it: glass, water, fences and leaves.
+pub fn see_through(content: &Content, name: &str) -> bool {
+    Material::load(content, name).is_some_and(|m| {
+        let on = ["$translucent", "$additive", "$alphatest"];
+        let thin = m.number("$alpha").is_some_and(|a| a < 1.0);
+        thin || m.shader.starts_with("water") || on.iter().any(|k| m.on(k))
+    })
+}
+
 /// Left, top, right and bottom of what a texture shows, in pixels. Doors often fill only a part
 /// of their texture, with plain black around it.
 pub fn shown(t: &Texture) -> [f64; 4] {

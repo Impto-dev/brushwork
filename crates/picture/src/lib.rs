@@ -1,5 +1,6 @@
 //! Draws a map without a window or a graphics card, for tools that have neither.
 
+pub mod bake;
 mod draw;
 mod light;
 mod shot;
@@ -55,13 +56,15 @@ enum Tool {
     None,
     Sky,
     Unseen,
+    /// Unseen, but light does not go through it.
+    Dark,
 }
 
 fn tool(material: &str) -> Tool {
     let Some(name) = material.strip_prefix("tools/tools") else {
         return Tool::None;
     };
-    const UNSEEN: [&str; 14] = [
+    const UNSEEN: [&str; 13] = [
         "trigger",
         "clip",
         "playerclip",
@@ -71,7 +74,6 @@ fn tool(material: &str) -> Tool {
         "invisible",
         "areaportal",
         "occluder",
-        "blocklight",
         "blockbullets",
         "block_los",
         "origin",
@@ -79,6 +81,7 @@ fn tool(material: &str) -> Tool {
     ];
     match name {
         n if n.starts_with("skybox") => Tool::Sky,
+        n if n.starts_with("blocklight") => Tool::Dark,
         n if UNSEEN.iter().any(|u| n.starts_with(u)) => Tool::Unseen,
         _ => Tool::None,
     }
@@ -116,7 +119,8 @@ impl Things {
         for b in &scene.batches {
             let name = &scene.materials[b.material];
             let kind = tool(name);
-            if kind == Tool::Sky || (kind == Tool::Unseen && !labels) {
+            let unseen = matches!(kind, Tool::Unseen | Tool::Dark);
+            if kind == Tool::Sky || (unseen && !labels) {
                 continue;
             }
             let skin = self.skin(content, store, name);
@@ -139,7 +143,7 @@ impl Things {
                         points,
                         skin,
                         item: f[0],
-                        ghost: kind == Tool::Unseen,
+                        ghost: unseen,
                     });
                 }
             }
@@ -300,25 +304,53 @@ pub fn take(
             pick.contains(&i.key) || owner.is_some_and(|o| pick.contains(&o))
         })
         .collect();
-    let lights: Vec<light::Light> = if shot.lit {
-        let shown = scene.items.iter().filter(|i| !i.hidden);
-        shown.filter_map(light::Light::read).collect()
+    let props = if shot.lit {
+        bake::props(scene, content, store)
     } else {
         Vec::new()
     };
-    let mut p = render(&all, shot, ground, &picked, &lights);
+    let light = |canvas: &mut Canvas, camera: &Camera| {
+        let lamps = light::Lamps::read(scene, true, false);
+        light::shine(
+            canvas,
+            camera,
+            &lamps,
+            &bake::blockers(scene, content, &props),
+        );
+    };
+    let mut p = render(&all, shot, ground, &picked, &light);
     if shot.labels {
         text::numbers(scene, &mut p.1, &mut p.0);
     }
     p.0
 }
 
+/// Whether the game's compiler gives something a shadow: walls, detail and props that never move.
+fn casts(scene: &Scene, item: usize) -> bool {
+    let mut i = &scene.items[item];
+    if let Some(parent) = i.parent {
+        i = &scene.items[parent];
+    } else if i.kind == Kind::Brush {
+        return true;
+    }
+    let on = |key: &str| {
+        let mut all = i.values.iter();
+        all.any(|(k, v)| k.eq_ignore_ascii_case(key) && v.trim() == "1")
+    };
+    match i.label.to_lowercase().as_str() {
+        "func_detail" => true,
+        "prop_static" => !on("disableshadows"),
+        _ => on("vrad_brush_cast_shadows"),
+    }
+}
+
+/// `light` lights the picture, when it should be lit.
 fn render(
     all: &Things,
     shot: &Shot,
     ground: [f32; 3],
     picked: &[bool],
-    lights: &[light::Light],
+    light: &dyn Fn(&mut Canvas, &Camera),
 ) -> (Picture, Canvas) {
     let (width, height) = (shot.width * FINE, shot.height * FINE);
     let camera = Camera::new(shot, width, height);
@@ -333,11 +365,7 @@ fn render(
     };
     let between = |canvas: &mut Canvas| {
         if shot.lit {
-            let solid = |t: &&Triangle| {
-                !t.ghost && !all.skins[t.skin].translucent && !all.skins[t.skin].alpha_test
-            };
-            let walls = light::Blockers::new(all.triangles.iter().filter(solid));
-            light::shine(canvas, &camera, lights, &walls);
+            light(canvas, &camera);
         } else {
             shade(canvas);
         }
@@ -424,7 +452,7 @@ pub fn sheet(names: &[String], models: bool, content: &Content, store: &mut Stor
                 let mut all = Things::default();
                 all.model(content, store, &m, 0, &|p| p, &|n| n);
                 let shot = Shot::corner(low, high, 35.0, small, small);
-                let p = render(&all, &shot, [0.33, 0.35, 0.38], &[], &[]).0;
+                let p = render(&all, &shot, [0.33, 0.35, 0.38], &[], &|_, _| {}).0;
                 text::paste(&mut out, x + 2, y + 2, small, &|px, py| {
                     let i = (py * small + px) * 3;
                     [p.data[i], p.data[i + 1], p.data[i + 2]]

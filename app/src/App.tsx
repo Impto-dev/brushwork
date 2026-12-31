@@ -12,6 +12,7 @@ import { NOBODY, ownLost, type HelperState } from "./helper";
 import { Icon, type IconName } from "./Icon";
 import { active, find, label, readKeys, type ActionId } from "./keymap";
 import { KeysPanel } from "./KeysPanel";
+import { LookButtons, LookMenu } from "./LookMenu";
 import { fileName, loadModel, type About, type EntityClass, type GameStatus, type MapData } from "./map";
 import { Outliner } from "./Outliner";
 import { clampSize, DEFAULT_SIZES, readSizes, type PanelSizes } from "./panels";
@@ -20,6 +21,7 @@ import { CodePanel, ScriptPanel } from "./ScriptPanels";
 import { listScripts, newScript, readScript, saveScript, valuesFor, type Report, type Script, type Setting, type Values } from "./scripts";
 import { Shelf } from "./Shelf";
 import type { ViewLayout } from "./viewport/layout";
+import { LOOK, type Look } from "./viewport/light";
 import type { Viewport } from "./viewport/scene";
 import { NOTHING, type Selection, type ToolName, type ToolSettings } from "./viewport/tools";
 import { ViewportPanel } from "./viewport/ViewportPanel";
@@ -57,7 +59,7 @@ const NEW_BLOCK = "dev/dev_measuregeneric01b";
 /** Working out what is behind each wall takes too long above this. */
 const MOST_WALLS = 1500;
 /** Beginner mode has no buttons for the rest, so their keys would only confuse. */
-const EASY_KEYS: ActionId[] = ["move", "rotate", "scale", "copy", "delete", "select", "frame", "fit", "views", "inside", "undo", "redo", "play"];
+const EASY_KEYS: ActionId[] = ["move", "rotate", "scale", "copy", "delete", "select", "frame", "fit", "views", "inside", "look", "undo", "redo", "play"];
 
 export type Mode = "beginner" | "advanced";
 
@@ -85,6 +87,19 @@ export function App() {
     beginner: localStorage.getItem("inside beginner") !== "no",
     advanced: localStorage.getItem("inside advanced") === "yes",
   }));
+  const [lit, setLit] = useState<Record<Mode, boolean>>(() => ({
+    beginner: localStorage.getItem("lit beginner") !== "no",
+    advanced: localStorage.getItem("lit advanced") === "yes",
+  }));
+  /** The rest of the look. It starts the same as the game each time. */
+  const [lookSettings, setLookSettings] = useState<Look>(LOOK);
+  // Beginner has no menu for the rest, so it always is as in the game.
+  const look = useMemo(() => ({ ...(easy ? LOOK : lookSettings), lit: lit[mode] }), [easy, lookSettings, lit, mode]);
+  const [light, setLight] = useState<{ lamps: number | null; working: boolean }>({ lamps: null, working: false });
+  const onLight = useCallback((lamps: number | null, working: boolean) => setLight({ lamps, working }), []);
+  const [showLooks, setShowLooks] = useState(false);
+  const closeLooks = useCallback(() => setShowLooks(false), []);
+  const [pictures, setPictures] = useState<{ plain: string; lit: string } | null>(null);
   const [keySettings, setKeySettings] = useState(() => readKeys(localStorage.getItem("keys")));
   const keymap = active(keySettings);
   const [showKeys, setShowKeys] = useState(false);
@@ -246,6 +261,15 @@ export function App() {
     localStorage.setItem("inside advanced", inside.advanced ? "yes" : "no");
   }, [inside]);
   useEffect(() => {
+    localStorage.setItem("lit beginner", lit.beginner ? "yes" : "no");
+    localStorage.setItem("lit advanced", lit.advanced ? "yes" : "no");
+  }, [lit]);
+  // Small pictures of the view itself, taken again when better light arrives.
+  useEffect(() => {
+    if (!showLooks || !view.current) return;
+    setPictures({ plain: view.current.snapshot(false, 264, 156), lit: view.current.snapshot(true, 264, 156) });
+  }, [showLooks, light, lookSettings.brightness]);
+  useEffect(() => {
     if (!pulse) return;
     const timer = setTimeout(() => setPulse(""), 3000);
     return () => clearTimeout(timer);
@@ -280,6 +304,7 @@ export function App() {
       heard(e.payload);
       // New places to look: the game was found, or its Workshop addons are ready.
       view.current?.assets.retryMissing();
+      view.current?.relight();
     });
     invoke<GameStatus>("game_status").then(heard, () => {});
     return () => void later.then((stop) => stop());
@@ -432,6 +457,8 @@ export function App() {
         return view.current?.frame(null);
       case "inside":
         return setInside((i) => ({ ...i, [mode]: !i[mode] }));
+      case "look":
+        return setLit((l) => ({ ...l, [mode]: !l[mode] }));
       case "snap":
         return change({ snap: !settings.snap });
     }
@@ -530,6 +557,7 @@ export function App() {
     if (next === mode) return;
     setMode(next);
     setShowKeys(false);
+    setShowLooks(false);
     // Both modes show the same map. Only a tool the other one does not have is put away.
     const known = settings.tool === "script" ? next === "advanced" || !script?.own : next === "beginner" ? !!easyTool(settings.tool) : TOOLS.some((t) => t.tool === settings.tool);
     setCoding(false);
@@ -575,6 +603,17 @@ export function App() {
     >
       See inside
     </button>
+  );
+  const lookButtons = (
+    <LookButtons
+      look={look}
+      {...light}
+      hint={keyFor("look")}
+      disabled={!map}
+      open={showLooks}
+      onLit={(on) => setLit({ ...lit, [mode]: on })}
+      onOpen={easy ? undefined : () => (setShowKeys(false), setShowLooks(!showLooks))}
+    />
   );
   const fitButton = (
     <button disabled={!map} onClick={() => view.current?.frame(null)} title={`See the whole map${keyFor("fit")}`}>
@@ -635,7 +674,7 @@ export function App() {
           {!helper.on ? "AI" : helper.stopped ? "AI is stopped" : atWork ? "AI is building" : "AI is on"}
         </button>
         {!easy && (
-          <button aria-pressed={showKeys} onClick={() => setShowKeys(!showKeys)} title="Choose Blender keys, Hammer keys or your own">
+          <button aria-pressed={showKeys} onClick={() => (setShowLooks(false), setShowKeys(!showKeys))} title="Choose Blender keys, Hammer keys or your own">
             <Icon name="keys" size={14} /> Keys
           </button>
         )}
@@ -705,6 +744,7 @@ export function App() {
               <button aria-pressed={toolSurfaces} disabled={!map} onClick={() => setToolSurfaces(!toolSurfaces)} title="Show clips, triggers, sky and other surfaces players never see">
                 Tool surfaces
               </button>
+              {lookButtons}
               {insideButton}
               {fitButton}
             </div>
@@ -718,10 +758,13 @@ export function App() {
               toolSurfaces={toolSurfaces}
               floor={floor}
               inside={inside[mode]}
+              look={look}
+              peek={showLooks}
               view={view}
               onPointer={setPointer}
               onSelect={setSelection}
               onCommand={command}
+              onLight={onLight}
               onLoad={setMissing}
               onPin={onPin}
               onReport={setReport}
@@ -731,10 +774,23 @@ export function App() {
             {easy && (
               <div className="corner" onMouseDown={(e) => e.preventDefault()}>
                 {viewButtons}
+                {lookButtons}
                 {insideButton}
                 {fitButton}
                 {!guide && <button onClick={() => (localStorage.setItem("guide", "on"), setGuide(true))}><Icon name="help" /> Guide</button>}
               </div>
+            )}
+            {showLooks && !easy && map && (
+              <LookMenu
+                look={look}
+                lamps={light.lamps}
+                pictures={pictures}
+                onChange={({ lit: on, ...rest }) => {
+                  if (on !== undefined) setLit({ ...lit, [mode]: on });
+                  setLookSettings({ ...lookSettings, ...rest });
+                }}
+                onClose={closeLooks}
+              />
             )}
             {showKeys && !easy && <KeysPanel settings={keySettings} onChange={setKeySettings} onClose={() => setShowKeys(false)} />}
             {!easy && (

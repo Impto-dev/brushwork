@@ -181,6 +181,7 @@ dependencies = [
  "desk",
  "dirs 6.0.0",
  "edit",
+ "picture",
  "rfd",
  "scene",
  "script",

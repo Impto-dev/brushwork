@@ -3,7 +3,7 @@ export type ActionId =
   | ("move" | "rotate" | "scale" | "copy" | "delete")
   | ("select" | "block" | "pull" | "cut" | "entity" | "faces")
   | ("detail" | "untie" | "hollow")
-  | ("frame" | "fit" | "views" | "inside" | "snap" | "finer" | "coarser")
+  | ("frame" | "fit" | "views" | "inside" | "look" | "snap" | "finer" | "coarser")
   | ("undo" | "redo" | "play");
 
 export const ACTIONS: [ActionId, string][] = [
@@ -25,6 +25,7 @@ export const ACTIONS: [ActionId, string][] = [
   ["fit", "See the whole map"],
   ["views", "Switch one and four views"],
   ["inside", "See inside rooms"],
+  ["look", "Switch plain and lit"],
   ["snap", "Snap to grid"],
   ["finer", "Smaller grid"],
   ["coarser", "Bigger grid"],
@@ -45,6 +46,7 @@ const BOTH = {
   play: ["F9"],
   views: ["Space"],
   inside: ["KeyI"],
+  look: ["KeyZ"],
 };
 
 export const PRESETS: Record<Exclude<PresetName, "own">, Keys> = {

@@ -7,6 +7,7 @@ use content::{
     vtf::Texture,
     Content,
 };
+use picture::bake::Baked;
 use scene::Scene;
 use serde::Serialize;
 use serde_json::json;
@@ -47,6 +48,16 @@ pub fn scene(s: &Scene, about: serde_json::Value) -> Vec<u8> {
         floats(&s.edges),
     ];
     join(&head, &parts)
+}
+
+/// Light on every side and prop. The start of the JSON is `null` when newer light is on its way.
+pub fn light(b: Option<&Baked>) -> Vec<u8> {
+    let Some(b) = b else {
+        return join(&(), &[]);
+    };
+    let lengths = [b.sheet.len(), b.faces.len(), b.props.len()];
+    let head = json!({ "lamps": b.lamps, "step": b.step, "size": [b.width, b.height], "lengths": lengths });
+    join(&head, &[ints(&b.sheet), ints(&b.faces), ints(&b.props)])
 }
 
 /// A small picture of a material for the asset shelf.

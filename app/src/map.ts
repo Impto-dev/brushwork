@@ -140,6 +140,33 @@ export function readModel(reply: ArrayBuffer): ModelData | null {
 export const loadMaterial = async (name: string) => readMaterial(await invoke<ArrayBuffer>("load_material", { name }));
 export const loadModel = async (path: string, skin: number) => readModel(await invoke<ArrayBuffer>("load_model", { path, skin }));
 
+/** Light on every side and prop. See `bake.rs` for what the numbers are. */
+export interface LightData {
+  lamps: number;
+  /** Units between two spots of light. */
+  step: number;
+  size: [number, number];
+  sheet: Uint32Array<ArrayBuffer>;
+  faces: Uint32Array;
+  props: Uint32Array;
+}
+
+/** Nothing when newer light was asked for in the meantime. */
+export function readLight(reply: ArrayBuffer): LightData | null {
+  const { head, at } = unpack(reply);
+  const l = head as (Pick<LightData, "lamps" | "step" | "size"> & { lengths: [number, number, number] }) | null;
+  if (!l) return null;
+  const [s, f, p] = l.lengths;
+  return {
+    ...l,
+    sheet: new Uint32Array(reply, at, s),
+    faces: new Uint32Array(reply, at + s * 4, f),
+    props: new Uint32Array(reply, at + (s + f) * 4, p),
+  };
+}
+
+export const loadLight = async (ask: { fine: boolean; shadows: boolean; off: boolean; trying: boolean }) => readLight(await invoke<ArrayBuffer>("light_map", ask));
+
 /** Surfaces only the compiler cares about: clips, triggers, sky and so on. */
 export const isTool = (material: string) => material.startsWith("tools/") && !material.startsWith("tools/toolsblack");
 

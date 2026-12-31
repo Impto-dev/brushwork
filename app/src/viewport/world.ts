@@ -3,12 +3,14 @@ import * as THREE from "three";
 import type { FaceId } from "../commands";
 import { isTool, type Item, type MapData } from "../map";
 import type { Assets, Model } from "./assets";
+import { bulb } from "./light";
 
 const SELECTED = 0xff9a3c;
 const MARK = 16;
 /** Looking inside rooms is worked out again after every change, so very big maps go without. */
 const MOST_WALLS = 1500;
 const HIDDEN = new THREE.Matrix4().makeScale(0, 0, 0);
+const FAR_AWAY: [number, number, number] = [1e7, 1e7, 1e7];
 
 export interface Hit {
   /** What was hit, as a place in `items`. A brush, even when it belongs to an entity. */
@@ -32,8 +34,10 @@ export class World {
   /** Edges of the walls of rooms, and where walls and ceilings touch. You see them, but nobody means to click them. */
   private joints: number[] = [];
   private lines: THREE.LineSegments;
-  private marks: THREE.InstancedMesh | null = null;
-  private markItems: number[] = [];
+  /** Coloured boxes and what each stands for. Lamps have their own, because the lit view shows bulbs. */
+  private marks = new Map<THREE.InstancedMesh, number[]>();
+  private lamps: THREE.InstancedMesh | null = null;
+  private bulbs: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial> | null = null;
   private models = new Map<THREE.InstancedMesh, number[]>();
   /** Items whose model has not arrived yet. */
   private waiting: number[] = [];
@@ -61,6 +65,7 @@ export class World {
     this.solid.add(this.brushes, this.highlight[0]);
     this.flat.add(this.lines, this.highlight[1]);
     this.update();
+    this.relight();
   }
 
   item(key: number): Item | undefined {
@@ -81,6 +86,17 @@ export class World {
     });
     for (const [model, list] of ready) this.addModel(model, list);
     if (ready.size) this.drawHighlight();
+  }
+
+  /** Puts new light on everything. */
+  relight() {
+    const { light } = this.assets;
+    const glow = this.brushes.geometry.getAttribute("glow") as THREE.BufferAttribute;
+    light.places(this.map, glow.array as Float32Array);
+    glow.needsUpdate = true;
+    for (const [mesh, list] of this.models) this.lightModels(mesh, list);
+    if (this.lamps) this.lamps.visible = !light.shown;
+    if (this.bulbs) this.bulbs.visible = light.shown;
   }
 
   missing() {
@@ -186,7 +202,7 @@ export class World {
   /** Everything the ray goes through, nearest first. */
   pick(ray: THREE.Ray): Hit | null {
     const caster = new THREE.Raycaster(ray.origin, ray.direction);
-    for (const hit of caster.intersectObjects([this.solidParts, ...(this.marks ? [this.marks] : []), ...this.models.keys()], false)) {
+    for (const hit of caster.intersectObjects([this.solidParts, ...this.marks.keys(), ...this.models.keys()], false)) {
       const normal = hit.face?.normal.clone() ?? new THREE.Vector3(0, 0, 1);
       if (hit.object === this.solidParts) {
         if (!this.brushes.material[hit.face!.materialIndex].visible) continue;
@@ -194,7 +210,7 @@ export class World {
         return { item, side, point: hit.point, normal };
       }
       const mesh = hit.object as THREE.InstancedMesh;
-      const list = mesh === this.marks ? this.markItems : this.models.get(mesh)!;
+      const list = this.marks.get(mesh) ?? this.models.get(mesh)!;
       const at = new THREE.Matrix4();
       mesh.getMatrixAt(hit.instanceId!, at);
       return { item: list[hit.instanceId!], side: -1, point: hit.point, normal: normal.transformDirection(at) };
@@ -274,10 +290,15 @@ export class World {
     this.solidParts.geometry.dispose();
     this.lines.geometry.dispose();
     (this.lines.material as THREE.Material).dispose();
-    if (this.marks) {
-      this.marks.geometry.dispose();
-      (this.marks.material as THREE.Material).dispose();
-      this.marks.dispose();
+    for (const m of this.marks.keys()) {
+      m.geometry.dispose();
+      (m.material as THREE.Material).dispose();
+      m.dispose();
+    }
+    if (this.bulbs) {
+      this.bulbs.geometry.dispose();
+      this.bulbs.material.map!.dispose();
+      this.bulbs.material.dispose();
     }
     // Geometry and materials of models belong to `Assets`.
     for (const m of this.models.keys()) m.dispose();
@@ -350,6 +371,7 @@ export class World {
     g.setAttribute("normal", new THREE.InterleavedBufferAttribute(data, 3, 3));
     g.setAttribute("uv", new THREE.InterleavedBufferAttribute(data, 2, 6));
     g.setAttribute("blend", new THREE.InterleavedBufferAttribute(data, 1, 8));
+    g.setAttribute("glow", new THREE.BufferAttribute(new Float32Array((vertices.length / 9) * 2), 2));
     // A copy, because hiding things writes in it.
     g.setIndex(new THREE.BufferAttribute(indices.slice(), 1));
     batches.forEach((b, i) => g.addGroup(b.start, b.count, i));
@@ -360,28 +382,42 @@ export class World {
 
   /** A coloured box for every entity that is just a point. */
   private makeMarks() {
+    const [lamps, others]: [number[], number[]] = [[], []];
     this.map.items.forEach((item, i) => {
-      if (item.kind === "entity" && item.origin && item.edges[1] > 0 && !item.hidden) this.markItems.push(i);
+      if (item.kind === "entity" && item.origin && item.edges[1] > 0 && !item.hidden) (isLamp(item) ? lamps : others).push(i);
     });
-    if (!this.markItems.length) return;
-    const marks = new THREE.InstancedMesh(new THREE.BoxGeometry(MARK, MARK, MARK), new THREE.MeshLambertMaterial({ fog: false }), this.markItems.length);
-    marks.frustumCulled = false;
-    this.markItems.forEach((item, i) => marks.setColorAt(i, new THREE.Color(colorOf(this.map.items[item]))));
-    this.marks = marks;
+    for (const list of [lamps, others]) {
+      if (!list.length) continue;
+      const marks = new THREE.InstancedMesh(new THREE.BoxGeometry(MARK, MARK, MARK), new THREE.MeshLambertMaterial({ fog: false }), list.length);
+      marks.frustumCulled = false;
+      list.forEach((item, i) => marks.setColorAt(i, new THREE.Color(colorOf(this.map.items[item]))));
+      this.marks.set(marks, list);
+      this.solid.add(marks);
+      if (list === lamps) this.lamps = marks;
+    }
+    if (this.lamps) {
+      const g = new THREE.BufferGeometry().setAttribute("position", new THREE.BufferAttribute(new Float32Array(lamps.length * 3), 3));
+      this.bulbs = new THREE.Points(g, new THREE.PointsMaterial({ map: bulb(), size: 34, alphaTest: 0.1, transparent: true, fog: false }));
+      this.bulbs.frustumCulled = false;
+      this.solid.add(this.bulbs);
+    }
     this.placeMarks();
-    this.solid.add(marks);
   }
 
   private placeMarks() {
-    if (!this.marks) return;
     const at = new THREE.Matrix4();
-    this.markItems.forEach((item, i) => {
-      // The model takes the place of the plain box.
-      const out = this.hidden.has(item) || this.modelLines.has(item);
-      this.marks!.setMatrixAt(i, out ? HIDDEN : at.makeTranslation(...this.map.items[item].origin!));
-    });
-    this.marks.instanceMatrix.needsUpdate = true;
-    this.marks.boundingSphere = null;
+    for (const [marks, list] of this.marks) {
+      list.forEach((item, i) => {
+        // The model takes the place of the plain box.
+        const out = this.hidden.has(item) || this.modelLines.has(item);
+        const { origin } = this.map.items[item];
+        marks.setMatrixAt(i, out ? HIDDEN : at.makeTranslation(...origin!));
+        if (marks === this.lamps) this.bulbs!.geometry.getAttribute("position").setXYZ(i, ...(out ? FAR_AWAY : origin!));
+      });
+      marks.instanceMatrix.needsUpdate = true;
+      marks.boundingSphere = null;
+    }
+    if (this.bulbs) this.bulbs.geometry.getAttribute("position").needsUpdate = true;
   }
 
   private addModel(model: Model, list: number[]) {
@@ -390,9 +426,17 @@ export class World {
     mesh.frustumCulled = false;
     for (const i of list) this.modelLines.set(i, boxLines(model.geometry.boundingBox!, placement(this.map.items[i])));
     this.models.set(mesh, list);
+    this.lightModels(mesh, list);
     this.placeModels(mesh, list);
     this.placeMarks();
     this.solid.add(mesh);
+  }
+
+  /** The place of a colour says which light is a prop's own. */
+  private lightModels(mesh: THREE.InstancedMesh, list: number[]) {
+    mesh.instanceColor ??= new THREE.InstancedBufferAttribute(new Float32Array(list.length * 3), 3);
+    list.forEach((item, i) => mesh.instanceColor!.setX(i, this.assets.light.prop(this.map.items[item].key)));
+    mesh.instanceColor.needsUpdate = true;
   }
 
   private placeModels(mesh: THREE.InstancedMesh, list: number[]) {
@@ -477,8 +521,11 @@ export function distanceToLine(x: number, y: number, x1: number, y1: number, x2:
   return Math.hypot(x - x1 - t * dx, y - y1 - t * dy);
 }
 
-function colorOf({ label }: Item): number {
-  if (label.startsWith("light") || label.includes("spotlight")) return 0xf5d04c;
+const isLamp = ({ label }: Item) => label.startsWith("light") || label.includes("spotlight");
+
+function colorOf(item: Item): number {
+  const { label } = item;
+  if (isLamp(item)) return 0xf5d04c;
   if (label.startsWith("info_player") || label.startsWith("gmod_player")) return 0x55c955;
   if (label.startsWith("prop_")) return 0xb0b0b0;
   if (label.startsWith("info_node") || label.startsWith("info_hint")) return 0x5f8fbf;

@@ -15,7 +15,7 @@ use session::scripts::{self, Report};
 use session::Session;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 use std::{fs, thread};
@@ -28,6 +28,12 @@ struct Editor {
     recovery: Mutex<Option<Recovery>>,
     status: Mutex<GameStatus>,
     stop_building: AtomicBool,
+    /// The map with the change that is being tried out, to light that too.
+    trying: Mutex<Option<vmf::Document>>,
+    /// Models read for the light.
+    models: Mutex<picture::Store>,
+    /// Goes up when newer light is asked for, and then older light stops.
+    light: AtomicUsize,
 }
 
 impl Editor {
@@ -43,6 +49,9 @@ impl Editor {
             recovery: Mutex::default(),
             status: Mutex::default(),
             stop_building: AtomicBool::default(),
+            trying: Mutex::default(),
+            models: Mutex::default(),
+            light: AtomicUsize::default(),
         }
     }
 }
@@ -165,7 +174,37 @@ fn preview(change: Change, app: AppHandle, editor: State<Editor>) -> Result<Resp
     let hide: HashSet<&u32> = done.changed.union(&done.removed).collect();
     let scene = scene::build_only(&done.map, &done.changed);
     let about = json!({ "hide": hide, "report": report });
-    Ok(Response::new(reply::scene(&scene, about)))
+    let reply = reply::scene(&scene, about);
+    *lock(&editor.trying) = Some(done.map);
+    Ok(Response::new(reply))
+}
+
+/// The light in the map, for the 3D view. `trying` is with the change that is shown but not made.
+#[tauri::command(async)]
+fn light_map(
+    fine: bool,
+    shadows: bool,
+    off: bool,
+    trying: bool,
+    editor: State<Editor>,
+) -> Result<Response, String> {
+    let mine = editor.light.fetch_add(1, Ordering::Relaxed) + 1;
+    let map = if trying {
+        lock(&editor.trying).clone()
+    } else {
+        *lock(&editor.trying) = None;
+        lock(&editor.desk.map).as_ref().map(|s| s.map().clone())
+    };
+    let scene = scene::build(&map.ok_or(NO_MAP)?);
+    let content = editor
+        .desk
+        .content
+        .read()
+        .unwrap_or_else(|e| e.into_inner());
+    let ask = picture::bake::Ask { fine, shadows, off };
+    let stop = || editor.light.load(Ordering::Relaxed) != mine;
+    let light = picture::bake::bake(&scene, &content, &editor.models, &ask, &stop);
+    Ok(Response::new(reply::light(light.as_ref())))
 }
 
 #[tauri::command(async)]
@@ -520,6 +559,7 @@ fn load_game(app: &AppHandle, gmod: Option<PathBuf>) {
         .content
         .write()
         .unwrap_or_else(|e| e.into_inner()) = game;
+    lock(&editor.models).clear();
     let status = GameStatus {
         workshop_loading: gmod.is_some(),
         gmod: gmod.clone(),
@@ -556,6 +596,7 @@ fn load_game(app: &AppHandle, gmod: Option<PathBuf>) {
             .unwrap_or_else(|e| e.into_inner());
         packs.into_iter().for_each(|p| content.add_pack(p));
         drop(content);
+        lock(&editor.models).clear();
         editor.desk.tell(Game::Ready {
             gmod,
             addons: Some(status.addons),
@@ -617,6 +658,7 @@ fn main() {
             open_map,
             new_map,
             preview,
+            light_map,
             edit_map,
             list_scripts,
             read_script,

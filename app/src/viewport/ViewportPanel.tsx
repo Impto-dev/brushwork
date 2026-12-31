@@ -3,6 +3,7 @@ import type { Command } from "../commands";
 import type { MapData } from "../map";
 import type { Report } from "../scripts";
 import type { ViewLayout } from "./layout";
+import type { Look } from "./light";
 import { Viewport } from "./scene";
 import type { Selection, ToolSettings } from "./tools";
 import type { World } from "./world";
@@ -17,18 +18,22 @@ interface Props {
   floor: boolean;
   /** Look past outer walls into the rooms. */
   inside: boolean;
+  look: Look;
+  /** The menu with small pictures is open. */
+  peek: boolean;
   /** Lets the rest of the editor move the views. */
   view: RefObject<Viewport | null>;
   onPointer: (text: string) => void;
   onSelect: (selection: Selection) => void;
   onCommand: (command: Command, shown: Command | null) => void;
+  onLight: (lamps: number | null, working: boolean) => void;
   onLoad: (missing: ReturnType<World["missing"]>) => void;
   onPin: (pinned: boolean) => void;
   onReport: (report: Report | string | null) => void;
 }
 
 export function ViewportPanel(p: Props) {
-  const { layout, shown, selection, settings, toolSurfaces, floor, inside, view, onPointer, onSelect, onCommand, onLoad, onPin, onReport } = p;
+  const { layout, shown, selection, settings, toolSurfaces, floor, inside, look, peek, view, onPointer, onSelect, onCommand, onLight, onLoad, onPin, onReport } = p;
   const canvas = useRef<HTMLCanvasElement>(null);
   const overlay = useRef<HTMLCanvasElement>(null);
   const [error, setError] = useState("");
@@ -36,7 +41,7 @@ export function ViewportPanel(p: Props) {
   useEffect(() => {
     try {
       const v = new Viewport(canvas.current!, overlay.current!);
-      Object.assign(v, { onPointer, onSelect, onCommand, onLoad, onPin, onReport });
+      Object.assign(v, { onPointer, onSelect, onCommand, onLight, onLoad, onPin, onReport });
       view.current = v;
       return () => {
         v.dispose();
@@ -45,12 +50,13 @@ export function ViewportPanel(p: Props) {
     } catch (e) {
       setError(String(e));
     }
-  }, [view, onPointer, onSelect, onCommand, onLoad, onPin, onReport]);
+  }, [view, onPointer, onSelect, onCommand, onLight, onLoad, onPin, onReport]);
 
   useEffect(() => view.current?.setLayout(layout), [view, layout]);
   useEffect(() => view.current?.showTools(toolSurfaces), [view, toolSurfaces]);
   useEffect(() => view.current?.showFloor(floor), [view, floor]);
   useEffect(() => view.current?.lookInside(inside), [view, inside]);
+  useEffect(() => view.current?.setLook(look, peek), [view, look, peek]);
   useEffect(() => view.current?.setTools(settings), [view, settings]);
   useEffect(() => view.current?.setMap(shown?.map ?? null, shown?.fresh ?? true), [view, shown]);
   useEffect(() => view.current?.select(selection), [view, shown, selection]);
