@@ -41,6 +41,95 @@ const BRUSH: &[(&str, &str, &str)] = &[
     ),
 ];
 
+/// The limits of the game, by what the compilers say about them. The first that fits counts.
+/// They go before `BRUSH`: some name the brush where the room ran out, which is not to blame.
+const LIMITS: &[(&str, Level, &str, &str)] = &[
+    (
+        "max portal count",
+        Level::Stop,
+        "Too many small spaces to look through",
+        "Small brushes cut the map into thousands of spaces, and the compiler works out what can be seen from each. Turn small brushes into detail. Keep the outer walls as they are.",
+    ),
+    (
+        "too many unique verts",
+        Level::Stop,
+        "The brushes have too many corners",
+        "Many small or round brushes use up the corners a map may have. Use props for detailed things, or remove some. Turning brushes into detail does not help with this.",
+    ),
+    (
+        "too many texinfos",
+        Level::Stop,
+        "Textures are placed in too many ways",
+        "Every other size, angle or shift of a texture counts. Give sides that look alike the same settings.",
+    ),
+    (
+        "too many unique texture",
+        Level::Stop,
+        "The map has too many different textures",
+        "Use the same textures in more places.",
+    ),
+    (
+        "too many brush models",
+        Level::Stop,
+        "Too many things made of brushes",
+        "Every door, trigger and other entity made of brushes counts. Join those that do the same, or turn those that do nothing into detail.",
+    ),
+    (
+        "max_map_entities",
+        Level::Stop,
+        "The map has too many entities",
+        "Remove some, or use static props for things that never move.",
+    ),
+    (
+        "max_map_dispinfo",
+        Level::Stop,
+        "The map has too many pieces of terrain",
+        "Use fewer, larger pieces.",
+    ),
+    (
+        "unique areas",
+        Level::Stop,
+        "Areaportals split the map into too many parts",
+        "Remove the areaportals you need least.",
+    ),
+    (
+        "max_map_portalverts",
+        Level::Stop,
+        "An areaportal is in the wrong place",
+        "It has to fill one opening between two rooms completely, touching the walls all around.",
+    ),
+    (
+        "too many switched lights",
+        Level::Stop,
+        "Too many lights that can be switched",
+        "Lights with the same name count as one. Give lights that switch together the same name, and take the name off lights that always stay on.",
+    ),
+    (
+        "too many light styles on a face",
+        Level::Warn,
+        "Too many changing lights on one side",
+        "Only a few lights that switch or flicker can shine on the same side. Move some away, or give lights that switch together the same name.",
+    ),
+    (
+        "touching too many faces",
+        Level::Stop,
+        "An overlay covers too many sides",
+        "Make it smaller, or use several.",
+    ),
+    (
+        "too many overlays",
+        Level::Stop,
+        "The map has too many overlays",
+        "Remove some of them.",
+    ),
+    (
+        "too many detail props",
+        Level::Warn,
+        "Some grass was left out",
+        "The ground textures grow more grass and small plants than a map may have. Use them on less ground.",
+    ),
+];
+
 /// Adds the problems in `text` to the ones we know.
 pub fn read(text: &str, scene: &Scene, out: &mut Vec<Problem>) {
     let find = |which: &dyn Fn(&Item) -> bool| -> Vec<u32> {
@@ -107,6 +196,14 @@ pub fn read(text: &str, scene: &Scene, out: &mut Vec<Problem>) {
             let help = "Your game doesn't have this model, or it is damaged. Choose another one.";
             Problem::new(Level::Warn, format!("Prop missing: {}", file(model)), help)
                 .at(with_model(model))
+        } else if let Some((_, level, title, help)) = LIMITS.iter().find(|l| lower.contains(l.0)) {
+            Problem::new(*level, *title, &format!("{help} The compiler said: {line}"))
+        } else if lower.contains("max_map_")
+            || lower.starts_with("too many")
+            || lower.contains("map has too much")
+        {
+            let help = format!("The game allows only so many of something in one map. Turn small brushes into detail or props, or remove some. The compiler said: {line}");
+            Problem::new(Level::Stop, "The map is too big or too detailed", &help)
         } else if let Some((id, what)) = brush(line) {
             let (_, title, help) = BRUSH
                 .iter()
@@ -114,12 +211,6 @@ pub fn read(text: &str, scene: &Scene, out: &mut Vec<Problem>) {
                 .unwrap();
             let keys = find(&|i| i.kind == Kind::Brush && i.id == id);
             Problem::new(Level::Warn, *title, help).at(keys)
-        } else if lower.contains("max_map_")
-            || lower.starts_with("too many")
-            || lower.contains("map has too much")
-        {
-            let help = format!("The game allows only so many of something in one map. Turn small brushes into detail or props, or remove some. The compiler said: {line}");
-            Problem::new(Level::Stop, "The map is too big or too detailed", &help)
         } else if lower.starts_with("error") || lower.starts_with("warning") {
             Problem::new(Level::Warn, "The compiler warned about something", line)
         } else {
