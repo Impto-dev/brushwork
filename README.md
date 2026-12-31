@@ -5,9 +5,9 @@ A free, open source map editor for Garry's Mod.
 **Very early.** It opens, builds and changes maps with your game's textures and props, compiles them and opens them in Garry's Mod. Beginner mode guides you through a first map. Advanced mode has every tool, with Blender keys, Hammer keys or your own.
 
 ## Install it
-There is no public download yet. The installer needs Windows 10 or 11 and Garry's Mod, and no administrator rights. Your maps are in `Documents\Brushwork`; removing the program leaves them there.
+Get `Brushwork-Editor-setup.exe` from [Releases](https://github.com/Impto-dev/brushwork/releases). It needs Windows 10 or 11 and Garry's Mod, and no administrator rights. It is not signed yet, so Windows warns about it: press **More info**, then **Run anyway**. `SHA256.txt` beside it lets you check the file. Your maps are in `Documents\Brushwork`; removing the program leaves them there.
 
-`node scripts/installer.mjs` makes it. The editor, the program for AI helpers and the licences of everything inside go in.
+`node scripts/installer.mjs` makes it from the code. The editor, the program for AI helpers and the licences of everything inside go in.
 
 ## Run it from the code
 You need Windows, [Rust](https://rustup.rs), Node.js 24 and Visual Studio Build Tools (C++).
