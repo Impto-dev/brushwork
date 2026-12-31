@@ -79,6 +79,14 @@ export class Materials {
     for (const e of this.entries.values()) if (e.state === "missing") this.load(e);
   }
 
+  /** Loads everything in these folders again. What is gone from there is forgotten. */
+  async renew(folders: string[]) {
+    const changed = [...this.entries].filter(([, e]) => folders.some((f) => e.name.startsWith(f)));
+    for (const [, e] of changed) this.load(e);
+    await this.settled();
+    for (const [key, e] of changed) if (e.state === "missing") this.entries.delete(key);
+  }
+
   counts() {
     const all = [...this.entries.values()];
     const count = (s: Entry["state"]) => all.filter((e) => e.state === s).length;

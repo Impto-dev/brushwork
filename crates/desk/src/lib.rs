@@ -154,6 +154,22 @@ impl Desk {
         }
     }
 
+    /// Where models made from somebody's own files are. `BRUSHWORK_MODELS` can name another folder.
+    pub fn models(&self) -> PathBuf {
+        let other = std::env::var_os("BRUSHWORK_MODELS").filter(|f| !f.is_empty());
+        other.map_or_else(|| self.places.maps.join("models"), PathBuf::from)
+    }
+
+    /// The textures and models that came inside maps that were opened. They stay out of the game.
+    pub fn kept(&self) -> PathBuf {
+        self.places.cache.join("map files")
+    }
+
+    /// Something the game has looks different now.
+    pub fn forget(&self) {
+        lock(&self.store).clear();
+    }
+
     /// Says how far reading the game's files is.
     pub fn tell(&self, game: Game) {
         *lock(&self.game) = game;
@@ -168,7 +184,9 @@ impl Desk {
         let Some(gmod) = gmod else {
             return self.tell(Game::Missing);
         };
-        let game = Content::game(&gmod);
+        let mut game = Content::game(&gmod);
+        game.add_models(self.models());
+        game.add_kept(&self.kept());
         *self.content.write().unwrap_or_else(|e| e.into_inner()) = game;
         self.tell(Game::Ready {
             gmod: gmod.clone(),

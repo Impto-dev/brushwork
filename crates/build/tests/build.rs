@@ -395,3 +395,83 @@ fn forgotten_folders_do_not_spoil_a_finished_map() {
     assert!(!log::finished_anyway(&format!("Brush 12: bad{end}")));
     assert!(!log::finished_anyway("0 seconds elapsed\n"));
 }
+
+/// A zip that is not squeezed, as maps have.
+fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let (mut data, mut list) = (Vec::new(), Vec::new());
+    for (name, text) in files {
+        let size = (text.len() as u32).to_le_bytes();
+        let name_len = (name.len() as u16).to_le_bytes();
+        let start = (data.len() as u32).to_le_bytes();
+        data.extend(
+            [
+                b"PK\x03\x04",
+                &[0; 14][..],
+                &size,
+                &size,
+                &name_len,
+                &[0; 2],
+            ]
+            .concat(),
+        );
+        data.extend([name.as_bytes(), text].concat());
+        list.extend(
+            [
+                b"PK\x01\x02",
+                &[0; 16][..],
+                &size,
+                &size,
+                &name_len,
+                &[0; 12],
+            ]
+            .concat(),
+        );
+        list.extend([&start, name.as_bytes()].concat());
+    }
+    let (from, size) = (data.len() as u32, list.len() as u32);
+    data.extend(list);
+    data.extend([b"PK\x05\x06", &[0; 8][..]].concat());
+    data.extend([size.to_le_bytes(), from.to_le_bytes()].concat());
+    data.extend([0; 2]);
+    data
+}
+
+#[test]
+fn what_came_inside_another_map_goes_along() {
+    let Some(gmod) = content::find_gmod() else {
+        return;
+    };
+    let mut c = Content::game(&gmod);
+    let f = folder("kept");
+    let texture = c.read("materials/brick/brickwall001a.vtf").unwrap();
+    let kept = zip(&[
+        (
+            "materials/brushwork_test/wall.vmt",
+            b"LightmappedGeneric { $basetexture brushwork_test/wall }",
+        ),
+        ("materials/brushwork_test/wall.vtf", &texture),
+        ("sound/brushwork_test/hum.wav", b"RIFF"),
+        ("materials/brushwork_test/unused.vmt", b"Unused { }"),
+    ]);
+    fs::write(f.join("gm_old.12345678.zip"), kept).unwrap();
+    c.add_kept(&f);
+    let sound = "entity\n{\n\"id\" \"600\"\n\"classname\" \"ambient_generic\"\n\"message\" \"brushwork_test/hum.wav\"\n\"origin\" \"0 0 0\"\n}\n";
+    let map = room(None, &(LIGHT.to_string() + sound), "brushwork_test/wall");
+    let out = compile(&gmod, &c, "carried", &map, false);
+    let file = out.map.unwrap();
+    let data = fs::read(&file).unwrap();
+    let word = |at: usize| u32::from_le_bytes(data[at..at + 4].try_into().unwrap());
+    // Part 40 of a map holds its files.
+    let (start, len) = (word(8 + 40 * 16), word(12 + 40 * 16));
+    let pack = content::Pack::zip(&file, start.into(), len.into()).unwrap();
+    for name in ["wall.vmt", "wall.vtf"] {
+        assert!(
+            pack.has(&format!("materials/brushwork_test/{name}")),
+            "{name}"
+        );
+    }
+    assert!(pack.has("sound/brushwork_test/hum.wav"));
+    assert!(!pack.has("materials/brushwork_test/unused.vmt"));
+    fs::remove_file(file).unwrap();
+    fs::remove_dir_all(f).unwrap();
+}

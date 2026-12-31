@@ -8,6 +8,7 @@ const COLORS: Record<string, string> = {
   gmod: "#8a8a8a",
   workshop: "#8a5fd0",
   own: "#4aa06a",
+  maps: "#b0894a",
   server: "#4a8a98",
   "game left4dead": "#c8483c",
   "game left4dead2": "#d9772b",

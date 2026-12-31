@@ -10,11 +10,16 @@ import { steps, type Step } from "./guide";
 import { HelperCard, HelperPanel, useAtWork } from "./HelperPanels";
 import { NOBODY, ownLost, type HelperState } from "./helper";
 import { dropProps, FALLING, restThings, stepsAt, type Fall, type Falling, type Toward } from "./fall";
+import { FixNote, FixPanel, OpenWindow, type Offer, type Opening } from "./FinishedPanels";
+import { findMissing, isFinished, isLink } from "./finished";
 import { Icon, type IconName } from "./Icon";
 import { active, find, label, readKeys, type ActionId } from "./keymap";
 import { KeysPanel } from "./KeysPanel";
 import { LookButtons, LookMenu } from "./LookMenu";
 import { fileName, listAssets, loadModel, type About, type EntityClass, type GameStatus, type MapData } from "./map";
+import { askModel, cardOf, counted, followFile, followModels, inParts, isModelFile, modelBack, needsBlender, openInBlender, ownModels, pathOf, placeModel, type Card, type Own } from "./models";
+import { FromFilePanel, ImportWindow, MyModelPanel, useBring } from "./OwnPanels";
+import { forgetPictures, picture } from "./pictures";
 import { nextProp, readBrush, readMixes } from "./mixes";
 import { Outliner } from "./Outliner";
 import { clampSize, DEFAULT_SIZES, readSizes, type PanelSizes } from "./panels";
@@ -53,7 +58,7 @@ const TOOLS: { icon: IconName; name: string; tool?: ToolName; key?: ActionId; ga
   { icon: "cut", name: "Cut", tool: "cut", key: "cut", gap: true },
   { icon: "terrain", name: "Terrain", tool: "terrain", key: "terrain" },
   { icon: "entity", name: "Entity", tool: "entity", key: "entity" },
-  { icon: "scatter", name: "Prop brush", tool: "brush", key: "brush" },
+  { icon: "scatter", name: "Prop brush", tool: "brush", key: "brush", gap: true },
 ];
 
 const TIPS: Partial<Record<ToolName, string>> = {
@@ -82,7 +87,7 @@ const NEW_BLOCK = "dev/dev_measuregeneric01b";
 /** Working out what is behind each wall takes too long above this. */
 const MOST_WALLS = 1500;
 /** Beginner mode has no buttons for the rest, so their keys would only confuse. */
-const EASY_KEYS: ActionId[] = ["move", "rotate", "scale", "copy", "place", "delete", "select", "part", "frame", "fit", "views", "inside", "look", "undo", "redo", "play", "fall", "terrain"];
+const EASY_KEYS: ActionId[] = ["move", "rotate", "scale", "copy", "place", "delete", "select", "part", "frame", "fit", "views", "inside", "look", "undo", "redo", "play", "fall", "terrain", "import"];
 /** What still works while props fall. */
 const LOOKING: ActionId[] = ["frame", "fit", "views", "inside", "look"];
 
@@ -158,7 +163,7 @@ export function App() {
   const [toolSurfaces, setToolSurfaces] = useState(false);
   const [floor, setFloor] = useState(true);
   const [busy, setBusy] = useState("");
-  const [message, setMessage] = useState<{ text: string; bad: boolean } | null>(null);
+  const [message, setMessage] = useState<{ text: string; bad: boolean; undo?: () => void } | null>(null);
   const [question, setQuestion] = useState<Question | null>(null);
   const [game, setGame] = useState<GameStatus | null>(null);
   const [assets, setAssets] = useState(0);
@@ -224,7 +229,11 @@ export function App() {
     (c: Command, fallback: Command | null = null) =>
       void run("", async () => {
         try {
-          show(await editMap(c), false);
+          const own = c.do === "addEntity" ? ownNow.current : null;
+          const card = own && cardOf(own, c.do === "addEntity" ? (c.values.find(([k]) => k === "model")?.[1] ?? "") : "");
+          // Its blocks and ladders go along with it.
+          if (card && inParts(card) && c.do === "addEntity") show(await placeModel({ name: card.name, class: c.class, origin: c.origin, values: c.values }), false);
+          else show(await editMap(c), false);
         } catch (e) {
           // The last thing you saw did work, so do that.
           if (fallback && c.do !== "script" && JSON.stringify(fallback) !== JSON.stringify(c)) return show(await editMap(fallback), false);
@@ -245,6 +254,117 @@ export function App() {
       }),
     [run, show, change],
   );
+
+  // Your own models
+
+  const [own, setOwn] = useState<Own>({ home: "", cards: [] });
+  const ownNow = useRef(own);
+  ownNow.current = own;
+  /** The prop tool has a model of yours, not one from the shelf. Only Beginner shows the difference. */
+  const [mine, setMine] = useState(false);
+  /** What each one looked like before it changed. */
+  const [olds, setOlds] = useState<Record<string, ImageBitmap | null>>({});
+  const readOwn = useCallback(async () => {
+    const now = await ownModels();
+    ownNow.current = now;
+    setOwn(now);
+    return now;
+  }, []);
+  useEffect(() => void readOwn().catch(() => {}), [readOwn]);
+  const ownUsed = useMemo(() => counted(own, map), [own, map]);
+  const usedNow = useRef(ownUsed);
+  usedNow.current = ownUsed;
+  /** Shows the new version of a model, wherever it is. */
+  const renewed = useCallback(
+    async (card: Card, version: boolean) => {
+      const known = ownNow.current.cards.some((c) => c.name === card.name);
+      const { home } = await readOwn();
+      const path = pathOf(home, card.name);
+      if (version) {
+        const old = await picture("prop", path, () => true);
+        setOlds((o) => ({ ...o, [card.name]: old }));
+      }
+      const inside = [`models/${home}/${card.name}/`, `${home}/${card.name}/`];
+      forgetPictures((n) => n === path || inside.some((f) => n.startsWith(f)));
+      await view.current?.assets.renew([path, pathOf(home, `${card.name}_prop`)], inside);
+      // The shelf has one more.
+      if (!known) setAssets((n) => n + 1);
+      if (!usedNow.current.get(card.name)) return;
+      await run("", async () => show(await currentMap(), false));
+      view.current?.relight();
+    },
+    [readOwn, run, show],
+  );
+  const takeUp = useRef((_path: string) => Promise.resolve());
+  const bring = useBring(easy, async (card) => {
+    await renewed(card, false);
+    // Those in the map changed, and that is what you came for.
+    if (!easy && usedNow.current.get(card.name)) return setMessage({ text: `${fileName(card.file)} is up to date in the map.`, bad: false });
+    await takeUp.current(pathOf(ownNow.current.home, card.name));
+  });
+  const importFile = (given?: string) =>
+    void (async () => {
+      const path = given ?? (await askModel());
+      if (!path) return;
+      if (!map) await load(newMap, true);
+      share.close();
+      setShowHelper(false);
+      setShowFix(false);
+      setSelection(NOTHING);
+      if (easy) {
+        setMine(true);
+        change({ tool: "entity", faces: false, entity: { class: "", values: [] } });
+      }
+      bring.open(path);
+    })();
+  const useMine = () => {
+    setSelection(NOTHING);
+    setMine(true);
+    const card = own.cards.find((c) => c.file === bring.file);
+    if (card) return void takeUp.current(pathOf(own.home, card.name));
+    change({ tool: "entity", faces: false, entity: { class: "", values: [] } });
+  };
+  const goBackTo = useCallback(
+    (name: string) =>
+      void (async () => {
+        try {
+          const card = await modelBack(name);
+          await renewed(card, true);
+          setMessage({ text: `The older ${fileName(card.file)} is back.`, bad: false, undo: () => goBackTo(name) });
+        } catch (e) {
+          setMessage({ text: String(e), bad: true });
+        }
+      })(),
+    [renewed],
+  );
+  const followed = [...ownUsed.keys()].sort().join(" ");
+  useEffect(() => {
+    if (!followed) return;
+    const names = followed.split(" ");
+    // Pictures to look back at later.
+    for (const n of names) void picture("prop", pathOf(ownNow.current.home, n), () => true);
+    let here = true;
+    let timer = 0;
+    const look = async () => {
+      const list = await followModels(names).catch(() => []);
+      for (const { card, error, name } of list) {
+        const file = fileName(ownNow.current.cards.find((c) => c.name === name)?.file ?? name);
+        if (!card) {
+          setMessage({ text: `You saved ${file}, but it can't be used like this. ${error}`, bad: true });
+          continue;
+        }
+        await renewed(card, true);
+        setMessage({ text: `You saved ${file}. The map shows the new one.`, bad: false, undo: () => goBackTo(name) });
+      }
+      if (here) timer = window.setTimeout(look, 1500);
+    };
+    timer = window.setTimeout(look, 1500);
+    return () => {
+      here = false;
+      clearTimeout(timer);
+    };
+  }, [followed, renewed, goBackTo]);
+
   const undo = useCallback((redo: boolean) => void run("", async () => show(await undoMap(redo), false)), [run, show]);
 
   const save = useCallback(
@@ -296,16 +416,41 @@ export function App() {
       }),
     [run, show, change],
   );
+  /** The window for links and finished maps, when it is open. */
+  const [opening, setOpening] = useState<Opening | null>(null);
   const open = useCallback(
     (given?: string) =>
-      leave(() => {
-        void (async () => {
-          const path = given ?? (await invoke<string | null>("ask_open"));
-          if (path) void load(() => openMap(path), false);
-        })();
-      }),
+      void (async () => {
+        const path = given ?? (await invoke<string | null>("ask_open"));
+        if (!path) return;
+        // A finished map has to be taken apart first. It comes back here as a .vmf file.
+        if (isFinished(path)) return setOpening({ file: path });
+        setOpening(null);
+        leave(() => void load(() => openMap(path), false));
+      })(),
     [leave, load],
   );
+  const opened = (file: string, guarded: boolean) => {
+    setOpening(null);
+    leave(() =>
+      void load(() => openMap(file), false).then((ok) => {
+        if (!ok) return;
+        if (guarded) setQuestion({ title: "Ask the maker first", text: "Whoever made this map marked it as not to be taken apart. You can look at it, but ask them before you use anything from it.", choices: [{ label: "OK", main: true }] });
+      }),
+    );
+  };
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const text = e.clipboardData?.getData("text") ?? "";
+      if (document.querySelector("dialog[open]") || (e.target instanceof HTMLElement && e.target.closest("input, textarea"))) return;
+      // A number alone could be anything.
+      if (isLink(text) && text.includes("/")) setOpening({ link: text.trim() });
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, []);
+  const dropped = useRef(importFile);
+  dropped.current = importFile;
   const create = useCallback(() => leave(() => void load(newMap, true).then(() => change({ tool: easy ? "room" : "block" }))), [leave, load, change, easy]);
 
   useEffect(() => localStorage.setItem("view", layout), [layout]);
@@ -341,7 +486,7 @@ export function App() {
   useEffect(() => localStorage.setItem("panels", JSON.stringify(sizes)), [sizes]);
   useEffect(() => {
     if (message && !message.bad) {
-      const timer = setTimeout(() => setMessage(null), 3000);
+      const timer = setTimeout(() => setMessage(null), message.undo ? 10000 : 3000);
       return () => clearTimeout(timer);
     }
   }, [message]);
@@ -350,7 +495,10 @@ export function App() {
     invoke<typeof left>("found_work").then(setLeft, () => {});
     invoke<string | null>("start_file").then((p) => (p ? open(p) : undefined), () => {});
     const drops = getCurrentWebview().onDragDropEvent((e) => {
-      if (e.payload.type === "drop" && e.payload.paths[0]) open(e.payload.paths[0]);
+      const [path] = e.payload.type === "drop" ? e.payload.paths : [];
+      if (!path || document.querySelector("dialog[open]:not(.import, .open-map)")) return;
+      if (isModelFile(path)) dropped.current(path);
+      else open(path);
     });
     const closing = listen("close-asked", () => leave(() => void invoke("quit")));
     return () => {
@@ -374,6 +522,41 @@ export function App() {
     invoke<GameStatus>("game_status").then(heard, () => {});
     return () => void later.then((stop) => stop());
   }, []);
+
+  // What the map is missing
+
+  const [offer, setOffer] = useState<Offer | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [showFix, setShowFix] = useState(false);
+  /** The note was closed for these. */
+  const [fixLater, setFixLater] = useState("");
+  const lost = useMemo(() => (map && game?.gmod && !game.workshop_loading && missing && !missing.waiting ? [...new Set([...missing.missing, ...missing.models])] : null), [map, game, missing]);
+  const lostKey = lost?.join("\n") ?? null;
+  const lostNow = useRef(missing);
+  lostNow.current = missing;
+  const openPath = about?.path ?? "";
+  useEffect(() => {
+    // Not known at the moment. What was found stays until it is.
+    if (lostKey === null) return;
+    setOffer(null);
+    setSearching(!!lostKey);
+    if (!lostKey) return setShowFix(false);
+    let here = true;
+    const timer = setTimeout(() => {
+      const now = lostNow.current;
+      void findMissing(now?.missing ?? [], now?.models ?? [])
+        .then((o) => here && setOffer(o), () => {})
+        .finally(() => here && setSearching(false));
+    }, 700);
+    return () => {
+      here = false;
+      clearTimeout(timer);
+    };
+  }, [lostKey, openPath]);
+  const fix = () => (share.close(), setShowHelper(false), setShowFix(true));
+  const fixPanel = showFix && !!lost?.length && (
+    <FixPanel missing={lost} offer={offer} searching={searching} onDone={() => setMessage({ text: "Added. The map shows them now.", bad: false })} onClose={() => setShowFix(false)} />
+  );
 
   // An AI helper
 
@@ -422,8 +605,10 @@ export function App() {
     onStop: (stop: boolean) => void run("", () => invoke("helper_stop", { stop })),
     onBack: goBack,
   };
-  const helperPanel = showHelper && (
+  const helperPanel = showHelper ? (
     <HelperPanel {...helperParts} onSwitch={(on) => void run("", () => invoke("helper_on", { on }))} onClose={() => setShowHelper(false)} />
+  ) : (
+    fixPanel
   );
 
   // Scripts
@@ -596,6 +781,8 @@ export function App() {
         return change({ tool: "brush", faces: false });
       case "terrain":
         return pickTool("terrain");
+      case "import":
+        return easy && !(tool === "entity" && mine) ? useMine() : importFile();
       case "detail":
         return keys.length ? command({ do: "tie", keys, class: "func_detail" }) : undefined;
       case "untie":
@@ -690,6 +877,7 @@ export function App() {
     if (kind === "prop_dynamic_override") values.push(["solid", "6"]);
     change({ tool: "entity", faces: false, entity: { class: kind, values, box } });
   };
+  takeUp.current = useProp;
   // The views keep these, so they may never change. What they do can.
   const next = useRef((_by: number) => {});
   next.current = (by) =>
@@ -724,6 +912,7 @@ export function App() {
   const openShare = () => {
     if (share.open) return share.close();
     setShowHelper(false);
+    setShowFix(false);
     setCoding(false);
     if (about?.path) return share.start();
     setQuestion({
@@ -738,7 +927,13 @@ export function App() {
     setShareNext(false);
     share.start();
   }, [shareNext, about?.path, share]);
-  const pickTool = (tool: ToolName) => {
+  const pickTool = (tool: ToolName, own = false) => {
+    if (own) return useMine();
+    if (tool === "entity" && mine) {
+      setMine(false);
+      setSelection(NOTHING);
+      return change({ tool, faces: false, entity: { class: "", values: [] } });
+    }
     // Until you pick a prop there is nothing to place.
     if (tool !== "room" && !["select", "move", "rotate", "scale"].includes(tool)) setSelection(NOTHING);
     if (tool === "entity" && !prop) return change({ tool, faces: false, entity: { class: "", values: [] } });
@@ -750,6 +945,8 @@ export function App() {
   const switchMode = (next: Mode) => {
     if (next === mode) return;
     setMode(next);
+    bring.close();
+    setMine(false);
     setShowKeys(false);
     setShowLooks(false);
     setShowSnaps(false);
@@ -779,7 +976,7 @@ export function App() {
   const { tool } = settings;
   const walls = useMemo(() => map?.items.filter((i) => i.kind === "brush" && i.parent === null).length ?? 0, [map]);
   const keyFor = (id: ActionId) => (label(keymap, id) ? ` (${label(keymap, id)})` : "");
-  const shelf = picking ? (picking.kind === "model" ? ("Props" as const) : ("Materials" as const)) : tool === "brush" ? ("Props" as const) : !easy ? "all" : !map ? null : tool === "paint" || tool === "part" ? ("Materials" as const) : tool === "entity" ? ("Props" as const) : null;
+  const shelf = picking ? (picking.kind === "model" ? ("Props" as const) : ("Materials" as const)) : tool === "brush" ? ("Props" as const) : !easy ? "all" : !map ? null : tool === "paint" || tool === "part" ? ("Materials" as const) : tool === "entity" && !mine ? ("Props" as const) : null;
   const viewButtons = (
     <div className="group" role="group" aria-label="View layout">
       <button aria-pressed={layout === "one"} onClick={() => setLayout("one")} title={`One 3D view${keyFor("views")}`}>
@@ -851,6 +1048,27 @@ export function App() {
       onCode={easy ? undefined : () => setCoding(true)}
     />
   );
+  /** What is selected, when that is one of your models. */
+  const pickedCard = useMemo(() => {
+    if (!own.cards.length || !selection.keys.length) return null;
+    const keys = new Set(selection.keys);
+    // Its blocks and ladders may be selected along with it.
+    const found = new Set(map?.items.filter((i) => i.model && keys.has(i.key)).map((i) => cardOf(own, i.model)));
+    return found.size === 1 ? [...found][0] : null;
+  }, [own, map, selection.keys]);
+  const fromFile = pickedCard && tool !== "entity" && (
+    <FromFilePanel
+      key={pickedCard.name}
+      card={pickedCard}
+      used={ownUsed.get(pickedCard.name) ?? 1}
+      before={olds[pickedCard.name] ?? null}
+      onOpen={() => void run(needsBlender(pickedCard.file) ? "Opening Blender" : "", () => openInBlender(pickedCard.name))}
+      onFollow={(on) => void run("", async () => void (await followFile(pickedCard.name, on), await readOwn()))}
+      onBack={() => goBackTo(pickedCard.name)}
+      onSettings={() => importFile(pickedCard.file)}
+    />
+  );
+  const bringUsed = ownUsed.get(own.cards.find((c) => c.file === bring.file)?.name ?? "") ?? 0;
   return (
     <div className={`app ${mode}`} style={{ gridTemplateColumns: easy ? "172px minmax(0, 1fr) 300px" : `minmax(0, 1fr) 4px ${wide}px` }}>
       <header className="top">
@@ -860,7 +1078,7 @@ export function App() {
           <button onClick={create} title="New map (Ctrl+N)">
             <Icon name="file" size={14} /> New
           </button>
-          <button onClick={() => open()} title="Open a map (Ctrl+O)">
+          <button onClick={() => setOpening({})} title="Open a map from a Workshop link or a file. Ctrl+O goes straight to your files">
             <Icon name="open" size={14} /> Open
           </button>
           <button onClick={() => void save(false)} disabled={!map} title="Save (Ctrl+S)">
@@ -916,7 +1134,7 @@ export function App() {
         </div>
       </header>
 
-      {easy && <Rail tool={tool} disabled={!map} pulse={pulse} onPick={pickTool} scripts={scripts.filter((s) => !s.own && s.tool)} script={settings.script?.id ?? ""} onScript={useScript} />}
+      {easy && <Rail tool={tool} disabled={!map} pulse={pulse} mine={mine} onPick={pickTool} scripts={scripts.filter((s) => !s.own && s.tool)} script={settings.script?.id ?? ""} onScript={useScript} />}
       <main className="left">
         <section className="panel view" aria-label="Map view">
           {/* A mouse click must not leave focus on a button, or Space would press it again. */}
@@ -1011,7 +1229,7 @@ export function App() {
             />
             {share.photo && <PhotoFrame share={share} />}
             {map && !share.photo && tool === "script" && scriptTip && <p className="say">{scriptTip}</p>}
-            {easy && map && !share.photo && tool !== "script" && <p className="say">{tool === "entity" && prop ? `Click where the ${fileName(prop).replace(/\.mdl$/, "").replaceAll("_", " ")} should go` : tool === "terrain" ? LAND_TIPS[settings.land.part] : (easyTool(tool)?.tip ?? TIPS[tool])}</p>}
+            {easy && map && !share.photo && tool !== "script" && <p className="say">{tool === "entity" && prop ? `Click where the ${fileName(prop).replace(/\.mdl$/, "").replaceAll("_", " ")} should go` : tool === "terrain" ? LAND_TIPS[settings.land.part] : tool === "entity" && mine ? "Drop your model here, or choose it on the right" : (easyTool(tool)?.tip ?? TIPS[tool])}</p>}
             {easy && !share.photo && (
               <div className="corner" onMouseDown={(e) => e.preventDefault()}>
                 {viewButtons}
@@ -1079,12 +1297,16 @@ export function App() {
                     <Icon name={t.icon} />
                   </button>
                 ))}
+                <button disabled={!map} aria-label="Bring in your own model" title={`Bring in your own model, from Blender or a file${keyFor("import")}`} onClick={() => importFile()}>
+                  <Icon name="model" />
+                </button>
               </div>
             )}
             <div className="notes">
               {message && (
                 <p className={message.bad ? "note bad" : "note"} role={message.bad ? "alert" : "status"}>
                   {message.text}
+                  {message.undo && <button onClick={() => (setMessage(null), message.undo!())}>Undo</button>}
                   <button aria-label="Close message" onClick={() => setMessage(null)}>
                     <Icon name="close" size={11} />
                   </button>
@@ -1096,6 +1318,7 @@ export function App() {
                   <button onClick={() => void run("Looking", async () => void (await invoke("choose_gmod")))}>Choose its folder</button>
                 </p>
               )}
+              {lost && offer && lostKey !== fixLater && !showFix && <FixNote count={lost.length} offer={offer} onFix={fix} onClose={() => setFixLater(lostKey ?? "")} />}
               {left.map((w) => (
                 <p className="note" key={w.folder} role="status">
                   Unsaved work from {new Date(w.time).toLocaleString()}: {w.path ? fileName(w.path) : "a new map"}
@@ -1143,10 +1366,10 @@ export function App() {
                 <button onClick={create}>
                   <Icon name="file" /> Start a new map
                 </button>
-                <button onClick={() => open()}>
+                <button onClick={() => setOpening({})}>
                   <Icon name="open" /> Open a map
                 </button>
-                <p>or drop a .vmf file here</p>
+                <p>or drop a map or a model here</p>
               </div>
             )}
           </div>
@@ -1186,12 +1409,25 @@ export function App() {
         <aside className="right">
           {helperPanel}
           {sharePanel}
-          {!helperPanel && !sharePanel && !landPanel && guide && <Guide steps={steps(map, about?.done ?? [], begun, played)} onShow={showMe} onHide={() => (localStorage.setItem("guide", "off"), setGuide(false))} />}
+          {!helperPanel && !sharePanel && !landPanel && !(tool === "entity" && mine) && !fromFile && guide && <Guide steps={steps(map, about?.done ?? [], begun, played)} onShow={showMe} onHide={() => (localStorage.setItem("guide", "off"), setGuide(false))} />}
           {map && !helperPanel && !sharePanel && (scriptPanel || landPanel)}
-          {map && !helperPanel && !sharePanel && !scriptPanel && !fall && tool === "entity" && settings.entity.box && (
+          {map && !helperPanel && !sharePanel && !fall && tool === "entity" && mine && (
+            <MyModelPanel
+              bring={bring}
+              own={own}
+              used={bringUsed}
+              onAsk={() => importFile()}
+              onPick={(c) => {
+                bring.open(c.file);
+                void useProp(pathOf(own.home, c.name));
+              }}
+            />
+          )}
+          {map && !helperPanel && !sharePanel && !fall && fromFile}
+          {map && !helperPanel && !sharePanel && !scriptPanel && !fall && tool === "entity" && !mine && settings.entity.box && (
             <PlacingPanel prop={prop} placing={settings.placing} onChange={(some) => change({ placing: { ...settings.placing, ...some } })} />
           )}
-          {map && !helperPanel && !sharePanel && !scriptPanel && !landPanel && !(tool === "entity" && settings.entity.box) && <EasyPanel map={map} selection={selection} classes={classes} material={settings.material} onCommand={command} onTexture={() => pickTool("paint")} tool={tool} fitted={fitted} onPart={usePart} onFall={startFall} />}
+          {map && !helperPanel && !sharePanel && !scriptPanel && !landPanel && !(tool === "entity" && (mine || settings.entity.box)) && <EasyPanel map={map} selection={selection} classes={classes} material={settings.material} onCommand={command} onTexture={() => pickTool("paint")} tool={tool} fitted={fitted} onPart={usePart} onFall={startFall} />}
         </aside>
       ) : (
         <>
@@ -1232,6 +1468,8 @@ export function App() {
               ) : map && tool === "entity" && settings.entity.box ? (
                 <PlacingPanel prop={prop} placing={settings.placing} onChange={(some) => change({ placing: { ...settings.placing, ...some } })} />
               ) : scriptPanel ?? (
+                <>
+                {fromFile}
                 <section className="panel grow" aria-label="Properties">
                   <div className="bar title">
                     <Icon name="box" /> Properties
@@ -1242,6 +1480,7 @@ export function App() {
                     <p className="empty">Nothing selected.</p>
                   )}
                 </section>
+                </>
               )}
             </aside>
           )}
@@ -1319,10 +1558,12 @@ export function App() {
         <span className="space" />
         <span className="pointer">{pointer}</span>
         {map && <Needs needs={needs} onShow={(keys) => (setSelection({ keys, faces: [] }), view.current?.frame(keys))} />}
-        {map && <Loading game={game} loaded={missing} />}
+        {map && <Loading game={game} loaded={missing} onFix={fix} />}
         {map && <Counts map={map} />}
         <span>{version && `Version ${version}`}</span>
       </footer>
+      {!easy && bring.file && <ImportWindow bring={bring} used={bringUsed} onAsk={() => importFile()} />}
+      {opening && <OpenWindow key={opening.file ?? "link"} opening={opening} onFile={() => open()} onOpened={opened} onClose={() => setOpening(null)} />}
       {question && <Ask question={question} onClose={() => setQuestion(null)} />}
     </div>
   );
@@ -1372,16 +1613,16 @@ function Splitter(p: { name: string; axis: "x" | "y"; value: number; dir: 1 | -1
 }
 
 /** What is still loading, or what the game does not have. */
-function Loading({ game, loaded }: { game: GameStatus | null; loaded: ReturnType<World["missing"]> | null }) {
+function Loading({ game, loaded, onFix }: { game: GameStatus | null; loaded: ReturnType<World["missing"]> | null; onFix: () => void }) {
   if (!loaded || !game?.gmod) return null;
   if (loaded.waiting) return <span>Loading textures: {loaded.waiting} left</span>;
   const missing = [...new Set([...loaded.missing, ...loaded.models])];
   if (!missing.length) return null;
   if (game.workshop_loading) return <span>Reading Workshop addons</span>;
   return (
-    <span className="warn" title={missing.join("\n")}>
-      {missing.length} missing from your game
-    </span>
+    <button className="warn" title={`Click to fix\n${missing.slice(0, 30).join("\n")}${missing.length > 30 ? "\n…" : ""}`} onClick={onFix}>
+      {missing.length} missing
+    </button>
   );
 }
 

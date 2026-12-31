@@ -27,6 +27,8 @@ impl Source {
                 }
             }
             Origin::Workshop(_) => ("workshop", "Workshop addons".into(), ""),
+            Origin::Model => ("models", "My models".into(), ""),
+            Origin::Map(_) => ("maps", "From maps you opened".into(), ""),
             Origin::Own | Origin::Folder(_) => ("own", "Your own files".into(), ""),
             Origin::Download => ("server", "From servers you joined".into(), ""),
         };
@@ -56,7 +58,10 @@ pub fn list(content: &Content, models: bool) -> (Vec<Source>, Vec<(usize, String
     let mut sources: Vec<Source> = Vec::new();
     let mut known: HashMap<Origin, usize> = HashMap::new();
     let (folder, ending) = kind(models);
-    let all = content.listed(folder, ending).into_iter().map(|(name, o)| {
+    // A model with blocks has a second half that is of no use alone.
+    let half = |name: &str, o: &Origin| *o == Origin::Model && models && name.ends_with("_prop");
+    let all = content.listed(folder, ending).into_iter();
+    let all = all.filter(|(name, o)| !half(name, o)).map(|(name, o)| {
         let at = *known.entry(o).or_insert_with_key(|o| {
             let new = Source::of(o);
             sources.iter().position(|s| *s == new).unwrap_or_else(|| {

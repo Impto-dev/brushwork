@@ -16,6 +16,7 @@ desk = { path = "../../crates/desk" }
 dirs = "6"
 edit = { path = "../../crates/edit" }
 fall = { path = "../../crates/fall" }
+models = { path = "../../crates/models" }
 picture = { path = "../../crates/picture" }
 rfd = "0.18"
 scene = { path = "../../crates/scene" }
@@ -27,3 +28,4 @@ session = { path = "../../crates/session" }
 share = { path = "../../crates/share" }
 tauri = { version = "2.13", features = [] }
 vmf = { path = "../../crates/vmf" }
+workshop = { path = "../../crates/workshop" }

@@ -19,6 +19,7 @@ use vmf::{Block, Document, Node};
 pub use ground::{Form, Land, Shades};
 pub use land::{How, Path, Stroke, DAB};
 pub use shape::check;
+pub use turn::placed;
 
 /// One side of one brush.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -34,6 +35,16 @@ pub struct Step {
     pub matrix: [f64; 12],
     #[serde(default)]
     pub class: Option<String>,
+}
+
+/// One side of a new brush.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewSide {
+    /// Clockwise seen from outside.
+    pub points: [Vec3; 3],
+    pub material: String,
+    /// How the texture lies. Without this it lies along the map.
+    pub axes: Option<[Axis; 2]>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -142,6 +153,10 @@ pub enum Command {
         points: Vec<Vec3>,
         material: String,
     },
+    /// Many brushes, side by side, such as a model that became blocks.
+    AddSolids {
+        list: Vec<Vec<NewSide>>,
+    },
     /// Swaps one material for another on brushes and brush entities.
     SwapMaterial {
         keys: Vec<u32>,
@@ -242,6 +257,7 @@ impl Command {
             Command::Stairs { .. } => "Add stairs",
             Command::Ramp { .. } => "Add ramp",
             Command::AddShape { .. } => "Add shape",
+            Command::AddSolids { .. } => "Add blocks",
             Command::Paint { .. } | Command::SwapMaterial { .. } => "Set material",
             Command::Texture { .. } | Command::FitTexture { .. } | Command::AlignTexture { .. } => {
                 "Change texture"
@@ -495,6 +511,34 @@ impl Edit {
                 let shape = shape::around(points, material)?;
                 let shape = solid(&shape, &mut self.ids, self.line)?.ok_or(SMALL)?;
                 let keys = self.add_to_world(vec![shape])?;
+                self.made(keys);
+                Ok(())
+            }
+            Command::AddSolids { list } => {
+                let mut new = Vec::new();
+                for sides in list {
+                    let flats: Vec<Flat> = sides
+                        .iter()
+                        .filter_map(|s| {
+                            let mut flat = Flat {
+                                points: s.points,
+                                ..Flat::new(s.points[0], [0.0, 0.0, 1.0], &s.material)
+                            };
+                            let normal = flat.normal()?;
+                            let (u, v) = s.axes.map_or_else(|| world_axes(normal), |[u, v]| (u, v));
+                            (flat.u, flat.v) = (u, v);
+                            Some(flat)
+                        })
+                        .collect();
+                    // Slivers are not worth stopping for.
+                    if let Ok(Some(shape)) = solid(&flats, &mut self.ids, self.line) {
+                        new.push(shape);
+                    }
+                }
+                if new.is_empty() {
+                    return Err(SMALL.into());
+                }
+                let keys = self.add_to_world(new)?;
                 self.made(keys);
                 Ok(())
             }

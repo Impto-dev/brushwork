@@ -1,7 +1,7 @@
 //! The compilers can't see Workshop addons. They need the size of every texture and the shape of
 //! every static prop, so those files are handed to them, and end up inside the map.
 
-use content::{vmt::Material, Content};
+use content::{vmt::Material, Content, Origin};
 use scene::Scene;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -56,6 +56,31 @@ pub fn collect(scene: &Scene, content: &Content, folder: &Path) -> io::Result<us
         let stem = i.model.strip_suffix(".mdl").unwrap_or(&i.model);
         let endings = ["mdl", "vvd", "phy", "dx90.vtx", "dx80.vtx", "sw.vtx"];
         files.extend(endings.map(|e| format!("{stem}.{e}")));
+    }
+    let carried = |file: &str| {
+        let origin = content.origin(file);
+        matches!(origin, Some(Origin::Model | Origin::Map(_)))
+    };
+    // Only maps carry models made from somebody's own files or taken out of another map, so
+    // whatever kind of thing they are.
+    let shown = scene
+        .items
+        .iter()
+        .filter(|i| !i.hidden && !i.model.is_empty());
+    for model in shown
+        .map(|i| i.model.to_lowercase())
+        .collect::<BTreeSet<_>>()
+    {
+        if carried(&model) {
+            files.extend(content::model::files(content, &model));
+        }
+    }
+    for (_, value) in scene.items.iter().flat_map(|i| &i.values) {
+        let value = value.trim_start_matches(|c: char| "*#@><^)(}$!?&~`+%".contains(c));
+        let sound = format!("sound/{}", value.to_lowercase());
+        if [".wav", ".mp3", ".ogg"].iter().any(|e| sound.ends_with(e)) && carried(&sound) {
+            files.insert(sound);
+        }
     }
     let mut n = 0;
     for name in files.iter().filter_map(|f| content::tidy(f)) {

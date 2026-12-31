@@ -44,6 +44,21 @@ export class Assets {
     this.onChange();
   }
 
+  /** Loads these again because they are different now. The old ones stay until the new ones are here. */
+  async renew(paths: string[], materials: string[]) {
+    const wanted = new Set(paths.map((p) => p.toLowerCase()));
+    await this.materials.renew(materials);
+    for (const [key, old] of [...this.models]) {
+      const [skin, path] = [key.slice(0, key.indexOf(" ")), key.slice(key.indexOf(" ") + 1)];
+      if (!wanted.has(path.toLowerCase())) continue;
+      const data = await loadModel(path, Number(skin)).catch(() => null);
+      if (this.stopped) return;
+      this.models.set(key, data && { ...this.build(data), still: data.still });
+      old?.geometry.dispose();
+    }
+    await this.materials.settled();
+  }
+
   dispose() {
     this.stopped = true;
     this.materials.dispose();

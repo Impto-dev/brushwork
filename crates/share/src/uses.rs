@@ -206,7 +206,7 @@ fn groups(content: &Content, files: &BTreeMap<String, BTreeSet<u32>>) -> Vec<Gro
         };
         let (whose, id, number) = match origin {
             Origin::Game => continue,
-            Origin::Own => {
+            Origin::Own | Origin::Model => {
                 let kind = match file.split('/').next() {
                     Some("materials") => "textures",
                     Some("models") => "models",
@@ -215,7 +215,7 @@ fn groups(content: &Content, files: &BTreeMap<String, BTreeSet<u32>>) -> Vec<Gro
                 };
                 (Whose::Own, kind.to_string(), None)
             }
-            Origin::Folder(n) => (Whose::Folder, n.clone(), None),
+            Origin::Map(n) | Origin::Folder(n) => (Whose::Folder, n.clone(), None),
             Origin::Workshop(n) => (Whose::Workshop, n.clone(), Some(n.clone())),
             Origin::Mounted(n) => (Whose::Game, n.clone(), None),
             Origin::Download => (Whose::Server, "server".to_string(), None),

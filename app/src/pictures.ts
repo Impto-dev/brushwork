@@ -29,6 +29,11 @@ export function picture(kind: PictureKind, name: string, wanted: () => boolean):
   return made;
 }
 
+/** These look different now. */
+export function forgetPictures(names: (name: string) => boolean) {
+  for (const key of [...kept.keys()]) if (names(key.slice(key.indexOf(" ") + 1))) kept.delete(key);
+}
+
 /** The game has more to offer now, so forget what was missing. */
 export async function forgetMissing() {
   for (const [key, p] of [...kept]) if (!(await p)) kept.delete(key);

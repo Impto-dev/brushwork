@@ -11,7 +11,7 @@ import { Picture } from "./Shelf";
 import { LAMP, type Selection, type ToolName } from "./viewport/tools";
 
 /** Props have no tool of their own: they are placed with the entity tool. */
-export const EASY: { title?: string; tools: { tool: ToolName; icon: IconName; name: string; tip: string }[] }[] = [
+export const EASY: { title?: string; tools: { tool: ToolName; mine?: boolean; icon: IconName; name: string; tip: string }[] }[] = [
   {
     tools: [
       { tool: "select", icon: "select", name: "Select", tip: "Click something to change it" },
@@ -37,6 +37,7 @@ export const EASY: { title?: string; tools: { tool: ToolName; icon: IconName; na
     tools: [
       { tool: "paint", icon: "paint", name: "Texture", tip: "Pick a texture below, then click walls and floors" },
       { tool: "entity", icon: "prop", name: "Prop", tip: "Pick a prop below, then click where it should go" },
+      { tool: "entity", mine: true, icon: "model", name: "My model", tip: "Something you made in Blender" },
       { tool: "light", icon: "light", name: "Light", tip: "Click the floor. The light hangs above it" },
       { tool: "player", icon: "player", name: "Player start", tip: "Click the floor where players should appear" },
     ],
@@ -49,14 +50,16 @@ interface RailProps {
   disabled: boolean;
   /** The one the guide is pointing at. */
   pulse: string;
-  onPick: (tool: ToolName) => void;
+  /** The prop tool has one of your own models. */
+  mine: boolean;
+  onPick: (tool: ToolName, mine: boolean) => void;
   /** Ready-made scripts, as tools. */
   scripts: Script[];
   script: string;
   onScript: (s: Script) => void;
 }
 
-export function Rail({ tool, disabled, pulse, onPick, scripts, script, onScript }: RailProps) {
+export function Rail({ tool, disabled, pulse, mine, onPick, scripts, script, onScript }: RailProps) {
   return (
     <section className="panel" aria-label="Tools">
       <div className="lab" onMouseDown={(e) => e.preventDefault()}>
@@ -64,7 +67,7 @@ export function Rail({ tool, disabled, pulse, onPick, scripts, script, onScript 
           <div key={g.title ?? ""} role="group" aria-label={g.title ?? "Change"}>
             {g.title && <h3>{g.title}</h3>}
             {g.tools.map((t) => (
-              <button key={t.tool} disabled={disabled} aria-pressed={!disabled && t.tool === tool} className={pulse === t.tool ? "pulse" : ""} title={t.tip} onClick={() => onPick(t.tool)}>
+              <button key={t.name} disabled={disabled} aria-pressed={!disabled && t.tool === tool && (tool !== "entity" || !!t.mine === mine)} className={pulse === t.tool && !t.mine ? "pulse" : ""} title={t.tip} onClick={() => onPick(t.tool, !!t.mine)}>
                 <Icon name={t.icon} size={18} /> {t.name}
               </button>
             ))}
