@@ -10,7 +10,7 @@ const PATHS = {
   loop: "M2 3h12v10H2zM8 1v14",
   cut: "M2 14L13 3l1 3-7 7",
   terrain: "M1 13l4-7 3 4 2-3 5 6z",
-  entity: "M8 1l2 5 5 2-5 2-2 5-2-5-5-2 5-2z",
+  entity: "M8 15C5 11.5 3 8.8 3 6a5 5 0 0 1 10 0c0 2.8-2 5.5-5 9zM8 4.2a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6z",
   one: "M2 3h12v10H2z",
   four: "M2 3h12v10H2zM8 3v10M2 8h12",
   share: "M8 10V1M5 4l3-3 3 3M2 8v6h12V8",
