@@ -35,6 +35,8 @@ export interface About {
   changed: boolean;
   undo: string | null;
   redo: string | null;
+  /** Names of everything done so far, oldest first. */
+  done: string[];
   /** What to select now, when that changed. */
   select: number[] | null;
 }
@@ -74,6 +76,8 @@ export interface MaterialData {
 export interface ModelData {
   /** Made to stand still: `prop_static`. */
   still: boolean;
+  /** Can be `prop_physics`. */
+  moves: boolean;
   meshes: { material: string; start: number; count: number }[];
   vertices: Float32Array;
   indices: Uint32Array;
@@ -119,11 +123,12 @@ export function readMaterial(reply: ArrayBuffer): MaterialData | null {
 
 export function readModel(reply: ArrayBuffer): ModelData | null {
   const { head, at } = unpack(reply);
-  const m = head as (Pick<ModelData, "meshes" | "still"> & { lengths: [number, number] }) | null;
+  const m = head as (Pick<ModelData, "meshes" | "still" | "moves"> & { lengths: [number, number] }) | null;
   return (
     m && {
       meshes: m.meshes,
       still: m.still,
+      moves: m.moves,
       vertices: new Float32Array(reply, at, m.lengths[0]),
       indices: new Uint32Array(reply, at + m.lengths[0] * 4, m.lengths[1]),
     }

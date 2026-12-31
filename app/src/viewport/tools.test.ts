@@ -16,6 +16,8 @@ const world = {
   owner: () => 7,
   pickFlat: (_a: number, _b: number, x: number, y: number) => (x >= 96 && x <= 160 && y >= 96 && y <= 160 ? 0 : null),
   inside: () => [7],
+  boxes: () => [{ low: [96, 96, 0], high: [160, 160, 32] }],
+  cast: () => null,
 } as unknown as World;
 
 let done: Command[];
@@ -28,6 +30,7 @@ const views: Views = {
   project: (_p, p) => [p.x, p.y],
   axes: () => ({ right: 0, up: 1, depth: 2 }),
   scaleAt: () => 1,
+  facing: () => 90,
   redraw: () => {},
   preview: (c) => void shown.push(c),
   commit: (c) => void done.push(c),
@@ -69,7 +72,7 @@ it("drags what is selected along the grid", () => {
 it("moves by a typed amount along one axis", () => {
   tools.select({ keys: [7], faces: [] });
   tools.move(at(120, 120), false);
-  press("KeyG");
+  tools.act("move");
   press("KeyZ");
   for (const c of "-24") press("", c);
   press("Enter");
@@ -79,7 +82,7 @@ it("moves by a typed amount along one axis", () => {
 it("changes nothing after Escape", () => {
   tools.select({ keys: [7], faces: [] });
   tools.move(at(120, 120), false);
-  press("KeyG");
+  tools.act("move");
   tools.move(at(200, 200), false);
   expect(shown.at(-1)).not.toBeNull();
   expect(press("Escape")).toBe(true);
@@ -135,4 +138,33 @@ it("cuts along the drawn line", () => {
   expect(c.keys).toEqual([7]);
   expect(c.point[0]).toBe(128);
   expect(Math.abs(c.normal[0])).toBe(1);
+});
+
+it("draws a room against the thing beside it", () => {
+  use({ tool: "room", material: "a" });
+  drag(178, 90, 338, 250);
+  expect(done).toEqual([{ do: "room", low: [160, 96, 0], high: [336, 256, 160], wall: 16, material: "a" }]);
+});
+
+it("does not make a room too small to stand in", () => {
+  use({ tool: "room" });
+  drag(300, 300, 340, 400);
+  expect(done).toEqual([]);
+});
+
+it("climbs towards where you drag", () => {
+  use({ tool: "stairs", material: "a" });
+  drag(400, 304, 304, 256);
+  expect(done).toMatchObject([{ do: "stairs", low: [304, 256, 0], high: [400, 304, 64], up: { axis: 0, back: true } }]);
+});
+
+it("shows a player start while you point, and places it on a click", () => {
+  use({ tool: "player" });
+  tools.move(at(303, 303), false);
+  expect(shown.at(-1)).toMatchObject({ do: "addEntity", class: "info_player_start", origin: [304, 304, 0], values: [["angles", "0 90 0"]] });
+  expect(done).toEqual([]);
+  tools.leave();
+  expect(shown.at(-1)).toBeNull();
+  drag(303, 303, 303, 303);
+  expect(done).toHaveLength(1);
 });

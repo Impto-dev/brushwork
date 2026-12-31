@@ -14,6 +14,8 @@ pub struct Mesh {
 pub struct Model {
     /// Made to stand still, so the game takes it as `prop_static`.
     pub still: bool,
+    /// Says how heavy and breakable it is. Without that the game removes a `prop_physics`.
+    pub moves: bool,
     pub meshes: Vec<Mesh>,
     /// Position, normal, texture position: 8 numbers for each point.
     pub vertices: Vec<f32>,
@@ -112,6 +114,7 @@ fn parse(
     let places = vertex_places(vvd)?;
     let mut out = Model {
         still: bytes::u32(mdl, 152)? & 0x10 != 0,
+        moves: has_prop_data(mdl),
         meshes: Vec::new(),
         vertices: Vec::new(),
         indices: Vec::new(),
@@ -167,4 +170,14 @@ fn parse(
         }
     }
     Some(out)
+}
+
+/// Models carry a piece of text with extra settings.
+fn has_prop_data(mdl: &[u8]) -> bool {
+    let text = || {
+        let at = bytes::u32(mdl, 312)? as usize;
+        let long = bytes::u32(mdl, 316)? as usize;
+        mdl.get(at..at.checked_add(long)?)
+    };
+    text().is_some_and(|t| t.windows(9).any(|w| w.eq_ignore_ascii_case(b"prop_data")))
 }

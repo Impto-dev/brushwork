@@ -14,6 +14,8 @@ interface Props {
   settings: ToolSettings;
   toolSurfaces: boolean;
   floor: boolean;
+  /** Look past outer walls into the rooms. */
+  inside: boolean;
   /** Lets the rest of the editor move the views. */
   view: RefObject<Viewport | null>;
   onPointer: (text: string) => void;
@@ -23,7 +25,7 @@ interface Props {
 }
 
 export function ViewportPanel(p: Props) {
-  const { layout, shown, selection, settings, toolSurfaces, floor, view, onPointer, onSelect, onCommand, onLoad } = p;
+  const { layout, shown, selection, settings, toolSurfaces, floor, inside, view, onPointer, onSelect, onCommand, onLoad } = p;
   const canvas = useRef<HTMLCanvasElement>(null);
   const overlay = useRef<HTMLCanvasElement>(null);
   const [error, setError] = useState("");
@@ -45,6 +47,7 @@ export function ViewportPanel(p: Props) {
   useEffect(() => view.current?.setLayout(layout), [view, layout]);
   useEffect(() => view.current?.showTools(toolSurfaces), [view, toolSurfaces]);
   useEffect(() => view.current?.showFloor(floor), [view, floor]);
+  useEffect(() => view.current?.lookInside(inside), [view, inside]);
   useEffect(() => view.current?.setTools(settings), [view, settings]);
   useEffect(() => view.current?.setMap(shown?.map ?? null, shown?.fresh ?? true), [view, shown]);
   useEffect(() => view.current?.select(selection), [view, shown, selection]);

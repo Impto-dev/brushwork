@@ -6,6 +6,8 @@ import type { Assets, Model } from "./assets";
 
 const SELECTED = 0xff9a3c;
 const MARK = 16;
+/** Looking inside rooms is worked out again after every change, so very big maps go without. */
+const MOST_WALLS = 1500;
 const HIDDEN = new THREE.Matrix4().makeScale(0, 0, 0);
 
 export interface Hit {
@@ -23,6 +25,12 @@ export class World {
   /** For the flat views. */
   readonly flat = new THREE.Group();
   private brushes: THREE.Mesh<THREE.BufferGeometry, THREE.Material[]>;
+  /** The same shapes for finding what is under the mouse. A preview hides nothing here. */
+  private solidParts: THREE.Mesh<THREE.BufferGeometry, THREE.Material[]>;
+  /** Places in `faces` of outsides of walls, left out so you can look into rooms. */
+  private cut: number[] = [];
+  /** Edges of the walls of rooms, and where walls and ceilings touch. You see them, but nobody means to click them. */
+  private joints: number[] = [];
   private lines: THREE.LineSegments;
   private marks: THREE.InstancedMesh | null = null;
   private markItems: number[] = [];
@@ -43,6 +51,10 @@ export class World {
   ) {
     map.items.forEach((item, i) => this.places.set(item.key, i));
     this.brushes = this.makeBrushes();
+    const shape = new THREE.BufferGeometry().setIndex(new THREE.BufferAttribute(map.indices.slice(), 1));
+    shape.setAttribute("position", this.brushes.geometry.getAttribute("position"));
+    shape.groups = this.brushes.geometry.groups;
+    this.solidParts = new THREE.Mesh(shape, this.brushes.material);
     this.lines = this.makeLines();
     this.makeMarks();
     map.items.forEach((item, i) => item.model && item.origin && !item.hidden && this.waiting.push(i));
@@ -77,7 +89,7 @@ export class World {
 
   /** Leaves these out, while a preview shows them changed. */
   hide(keys: number[]) {
-    const { items, faces, indices } = this.map;
+    const { items } = this.map;
     const all = new Set(keys);
     const now = new Set<number>();
     items.forEach((item, i) => {
@@ -85,13 +97,85 @@ export class World {
     });
     if (now.size === this.hidden.size && [...now].every((i) => this.hidden.has(i))) return;
     this.hidden = now;
-    const index = this.brushes.geometry.index!;
-    (index.array as Uint32Array).set(indices);
-    for (let f = 0; f < faces.length; f += 4) if (now.has(faces[f])) (index.array as Uint32Array).fill(0, faces[f + 1], faces[f + 1] + faces[f + 2]);
-    index.needsUpdate = true;
+    this.fillBrushes();
     this.fillLines(this.lines.geometry);
     this.placeMarks();
     for (const [mesh, list] of this.models) this.placeModels(mesh, list);
+  }
+
+  private fillBrushes() {
+    const { faces, indices } = this.map;
+    const [shown, solid] = [this.brushes, this.solidParts].map((m) => m.geometry.index!.array as Uint32Array);
+    solid.set(indices);
+    for (const f of this.cut) solid.fill(0, faces[f + 1], faces[f + 1] + faces[f + 2]);
+    shown.set(solid);
+    for (const f of this.joints) solid.fill(0, faces[f + 1], faces[f + 1] + faces[f + 2]);
+    for (let f = 0; f < faces.length; f += 4) if (this.hidden.has(faces[f])) shown.fill(0, faces[f + 1], faces[f + 1] + faces[f + 2]);
+    this.brushes.geometry.index!.needsUpdate = true;
+  }
+
+  /** Brushes that close off rooms: part of the world, not of an entity. */
+  private *walls() {
+    for (const [i, item] of this.map.items.entries())
+      if (item.kind === "brush" && item.parent === null && !item.hidden && !this.hidden.has(i) && item.sides > 0) yield item;
+  }
+
+  /**
+   * Leaves out the outsides of rooms, so you look past a wall or ceiling into the room behind it.
+   * `around` is the map a preview belongs to.
+   */
+  lookInside(on: boolean, around: World | null = null) {
+    const { items, faces, indices, vertices } = this.map;
+    const all = on ? [...this.walls(), ...(around?.walls() ?? [])] : [];
+    this.cut = [];
+    this.joints = [];
+    if (all.length && all.length <= MOST_WALLS) {
+      const [ofRooms, edges] = [new Set<number>(), [] as number[]];
+      const [middle, normal, p] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+      for (let f = 0; f < faces.length; f += 4) {
+        const item = items[faces[f]];
+        if (item.parent !== null || item.hidden) continue;
+        const [start, count] = [faces[f + 1], faces[f + 2]];
+        middle.set(0, 0, 0);
+        for (let i = start; i < start + count; i++) middle.add(p.fromArray(vertices, indices[i] * 9));
+        middle.divideScalar(count);
+        normal.fromArray(vertices, indices[start] * 9 + 3);
+        if (isInside(all, p.copy(middle).add(normal))) {
+          if (isSolid(all, p)) this.joints.push(f);
+          else ofRooms.add(faces[f]);
+          continue;
+        }
+        const thick = [0, 1, 2].reduce((n, i) => n + Math.abs(normal.getComponent(i)) * (item.high[i] - item.low[i]), 0);
+        if (isInside(all, p.copy(middle).addScaledVector(normal, -thick - 1))) this.cut.push(f);
+        else edges.push(f);
+      }
+      this.joints.push(...edges.filter((f) => ofRooms.has(faces[f])));
+    }
+    this.fillBrushes();
+  }
+
+  /** Whether a point is in a room: walls in nearly every direction, so a doorway does not count as outside. */
+  isInside(point: THREE.Vector3) {
+    return isInside([...this.walls()], point);
+  }
+
+  /** Whether a point is in a wall. Goes by the box around each brush. */
+  isSolid(point: THREE.Vector3) {
+    return isSolid(this.walls(), point);
+  }
+
+  /** Low and high ends of the walls of the map, for new rooms to line up with. */
+  boxes(): { low: Item["low"]; high: Item["high"] }[] {
+    return [...this.walls()];
+  }
+
+  /** The first brush in some direction. */
+  cast(from: THREE.Vector3, way: THREE.Vector3): (Hit & { distance: number }) | null {
+    const caster = new THREE.Raycaster(from, way.clone().normalize());
+    const hit = caster.intersectObject(this.solidParts, false).find((h) => this.brushes.material[h.face!.materialIndex].visible);
+    if (!hit) return null;
+    const [item, side] = this.faceAt(hit.faceIndex! * 3);
+    return { item, side, point: hit.point, normal: hit.face!.normal.clone(), distance: hit.distance };
   }
 
   select(keys: number[], faces: FaceId[]) {
@@ -102,9 +186,9 @@ export class World {
   /** Everything the ray goes through, nearest first. */
   pick(ray: THREE.Ray): Hit | null {
     const caster = new THREE.Raycaster(ray.origin, ray.direction);
-    for (const hit of caster.intersectObjects([this.brushes, ...(this.marks ? [this.marks] : []), ...this.models.keys()], false)) {
+    for (const hit of caster.intersectObjects([this.solidParts, ...(this.marks ? [this.marks] : []), ...this.models.keys()], false)) {
       const normal = hit.face?.normal.clone() ?? new THREE.Vector3(0, 0, 1);
-      if (hit.object === this.brushes) {
+      if (hit.object === this.solidParts) {
         if (!this.brushes.material[hit.face!.materialIndex].visible) continue;
         const [item, side] = this.faceAt(hit.faceIndex! * 3);
         return { item, side, point: hit.point, normal };
@@ -187,6 +271,7 @@ export class World {
   dispose() {
     this.clearHighlight();
     this.brushes.geometry.dispose();
+    this.solidParts.geometry.dispose();
     this.lines.geometry.dispose();
     (this.lines.material as THREE.Material).dispose();
     if (this.marks) {
@@ -345,6 +430,29 @@ export class World {
     index.needsUpdate = true;
     g.setDrawRange(0, count);
   }
+}
+
+type Box = Pick<Item, "low" | "high">;
+
+function isSolid(walls: Iterable<Box>, { x, y, z }: THREE.Vector3): boolean {
+  for (const { low, high } of walls) if (x > low[0] && x < high[0] && y > low[1] && y < high[1] && z > low[2] && z < high[2]) return true;
+  return false;
+}
+
+/** Looks along each axis. A room can be open on one side and still be a room. */
+export function isInside(walls: Iterable<Box>, point: THREE.Vector3): boolean {
+  let hit = 0;
+  const { x, y, z } = point;
+  for (const { low, high } of walls) {
+    const [inX, inY, inZ] = [x > low[0] && x < high[0], y > low[1] && y < high[1], z > low[2] && z < high[2]];
+    if (inY && inZ) hit |= (high[0] > x ? 1 : 0) | (low[0] < x ? 2 : 0);
+    if (inX && inZ) hit |= (high[1] > y ? 4 : 0) | (low[1] < y ? 8 : 0);
+    if (inX && inY) hit |= (high[2] > z ? 16 : 0) | (low[2] < z ? 32 : 0);
+    if (hit === 63) return true;
+  }
+  let open = 0;
+  for (let i = 0; i < 6; i++) if (!(hit & (1 << i))) open++;
+  return open <= 1;
 }
 
 /** Source turns by roll, then pitch, then yaw. */

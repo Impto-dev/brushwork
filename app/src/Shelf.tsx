@@ -4,7 +4,7 @@ import { listAssets, type EntityClass } from "./map";
 import { forgetMissing, picture, type PictureKind } from "./pictures";
 
 const TILE = [104, 98] as const;
-type Tab = "Materials" | "Props" | "Entities";
+export type Tab = "Materials" | "Props" | "Entities";
 
 /** Materials that are not made for walls. They only show up when you search. */
 const ODD = /^(models|vgui|engine|effects|particle|particles|sprites|hud|console|debug|editor|decals|overlays|shadertest|voice|hlmv|pp|gui|icon16|flags16|backpack|logo|overviews|skybox)\//;
@@ -17,13 +17,16 @@ interface Props {
   material: string;
   entity: string;
   prop: string;
+  /** Shows just this kind, without tabs. */
+  only?: Tab;
   onMaterial: (name: string, apply: boolean) => void;
   onProp: (path: string) => void;
   onEntity: (c: EntityClass) => void;
 }
 
 export function Shelf(p: Props) {
-  const [tab, setTab] = useState<Tab>("Materials");
+  const [open, setTab] = useState<Tab>("Materials");
+  const tab = p.only ?? open;
   const [search, setSearch] = useState("");
   const [materials, setMaterials] = useState<string[]>([]);
   const [models, setModels] = useState<string[]>([]);
@@ -53,8 +56,8 @@ export function Shelf(p: Props) {
     <>
       <div className="bar">
         <Icon name="palette" />
-        <strong>Assets</strong>
-        <div className="tabs" role="group" aria-label="Kind of asset">
+        <strong>{p.only === "Materials" ? "Textures" : (p.only ?? "Assets")}</strong>
+        <div className="tabs" role="group" aria-label="Kind of asset" hidden={!!p.only}>
           {(["Materials", "Props", "Entities"] as const).map((t) => (
             <button key={t} aria-pressed={t === tab} onClick={() => setTab(t)}>
               {t}
@@ -69,7 +72,7 @@ export function Shelf(p: Props) {
       ) : tab === "Props" ? (
         <Tiles key={`p ${search}`} kind="prop" names={shown} chosen={p.prop.replace(/^models\//, "").replace(/\.mdl$/, "")} onPick={(n) => p.onProp(`models/${n}.mdl`)} />
       ) : (
-        <Tiles key={`m ${search}`} kind="material" names={shown} chosen={p.material} onPick={p.onMaterial} hint="Double-click to put it on what is selected" />
+        <Tiles key={`m ${search}`} kind="material" names={shown} chosen={p.material} onPick={p.onMaterial} hint={p.only ? undefined : "Double-click to put it on what is selected"} />
       )}
     </>
   );

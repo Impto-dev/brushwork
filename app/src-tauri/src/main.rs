@@ -83,6 +83,7 @@ fn whole(s: &Session, select: Option<Vec<u32>>) -> Response {
         "changed": s.changed(),
         "undo": s.undo_name(),
         "redo": s.redo_name(),
+        "done": s.done(),
         "select": select,
     });
     Response::new(reply::scene(&scene::build(s.map()), about))

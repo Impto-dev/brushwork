@@ -5,7 +5,7 @@ import { previewMap, type Command } from "../commands";
 import type { MapData, Vec3 } from "../map";
 import { Assets } from "./assets";
 import { gridStep, paneAt, panesFor, type Pane, type PaneId, type ViewLayout } from "./layout";
-import { Tools, type At, type Mark, type Selection, type ToolSettings, type Views } from "./tools";
+import { Tools, type Act, type At, type Mark, type Selection, type ToolSettings, type Views } from "./tools";
 import { World } from "./world";
 
 /** Source maps end 16384 units from the centre. */
@@ -53,6 +53,7 @@ export class Viewport implements Views {
   private shown: Command | null = null;
   /** Why the change under the mouse is not possible. */
   private problem = "";
+  private inside = false;
   private overlay: CanvasRenderingContext2D;
   /** The way out of a map with a hole, from outside to the thing that can be reached. */
   private leak: THREE.Vector3[] = [];
@@ -62,7 +63,7 @@ export class Viewport implements Views {
   private floor = new THREE.Group();
   private camera = new THREE.PerspectiveCamera(70, 1, 4, WORLD * 8);
   private target = new THREE.Vector3(0, 0, 32);
-  private yaw = -2.2;
+  private yaw = -1.8;
   private pitch = 0.5;
   private distance = 900;
   private flat: Record<Exclude<PaneId, "3d">, FlatView> = {
@@ -148,6 +149,7 @@ export class Viewport implements Views {
     if (fresh) this.tools.cancel();
     if (!map) return this.redraw();
     this.world = new World(map, this.assets);
+    if (this.inside) this.world.lookInside(true);
     this.scene.add(this.world.solid);
     this.flatScene.add(this.world.flat);
     if (fresh) this.startView(map);
@@ -157,7 +159,8 @@ export class Viewport implements Views {
 
   private startView(map: MapData) {
     if (!map.items.length) {
-      Object.assign(this, { yaw: -2.2, pitch: 0.5, distance: 900 });
+      // Nearly square to the grid, so dragging across the ground gives a room and not a thin strip.
+      Object.assign(this, { yaw: -1.8, pitch: 0.5, distance: 900 });
       this.target.set(0, 0, 32);
       for (const v of Object.values(this.flat)) Object.assign(v, { center: [0, 0], unitsPerPx: 2 });
       return;
@@ -180,11 +183,19 @@ export class Viewport implements Views {
 
   setTools(settings: ToolSettings) {
     this.tools.set(settings);
-    this.canvas.style.cursor = ["block", "cut", "entity"].includes(settings.tool) ? "crosshair" : "default";
+    this.canvas.style.cursor = ["select", "move", "rotate", "scale", "extrude"].includes(settings.tool) ? "default" : "crosshair";
   }
 
   showTools(show: boolean) {
     this.assets.materials.showTools(show);
+    this.redraw();
+  }
+
+  /** Looks past the outside of walls and ceilings, into the rooms. */
+  lookInside(on: boolean) {
+    if (on === this.inside) return;
+    this.inside = on;
+    this.world?.lookInside(on);
     this.redraw();
   }
 
@@ -196,6 +207,16 @@ export class Viewport implements Views {
   /** Lets the tools use a key first. Says whether they did. */
   key(e: KeyboardEvent): boolean {
     return this.drag === null && this.tools.key(e);
+  }
+
+  /** Whether the keys are flying you around right now. */
+  get flying() {
+    return this.drag?.does === "look";
+  }
+
+  /** Starts a tool where the mouse is, as its key does. Says whether it could. */
+  act(name: Act): boolean {
+    return this.drag === null && this.tools.act(name);
   }
 
   // What the tools need
@@ -248,9 +269,11 @@ export class Viewport implements Views {
         old?.dispose();
         this.scene.add(this.ghost.solid);
         this.flatScene.add(this.ghost.flat);
-        this.ghost.select(map.items.filter((i) => i.parent === null).map((i) => i.key), []);
+        // A hole already shows where it is.
+        this.ghost.select(command.do === "opening" ? [] : map.items.filter((i) => i.parent === null).map((i) => i.key), []);
         this.world?.select([], []);
         this.world?.hide(hide);
+        if (this.inside) this.ghost.lookInside(true, this.world);
         this.shown = command;
         this.problem = "";
       } catch (e) {
@@ -299,7 +322,6 @@ export class Viewport implements Views {
     return (2 * away * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))) / pane.h;
   }
 
-  /** Moves every view so one thing, or the whole map, fills it. */
   /** Shows where a map leaks. An empty list hides it. */
   showLeak(points: Vec3[]) {
     this.leak = points.map((p) => new THREE.Vector3(...p));
@@ -310,6 +332,11 @@ export class Viewport implements Views {
     if (this.leak.length) this.frame(null, new THREE.Box3().setFromPoints(this.leak).expandByScalar(64));
   }
 
+  facing(): number {
+    return THREE.MathUtils.radToDeg(this.yaw) + 180;
+  }
+
+  /** Moves every view so one thing, or the whole map, fills it. */
   frame(keys: number[] | null, box = this.world?.bounds(keys)) {
     if (!box) return;
     if (box.isEmpty()) return;
@@ -397,7 +424,8 @@ export class Viewport implements Views {
 
   private drawMark(c: CanvasRenderingContext2D, pane: Pane, m: Mark) {
     if (m.kind === "text") {
-      const lines = [m.text, this.problem].filter(Boolean);
+      const problem = this.problem || m.problem;
+      const lines = [m.text, problem].filter((l): l is string => !!l);
       c.font = "600 13px 'Segoe UI', system-ui, sans-serif";
       const w = Math.max(...lines.map((l) => c.measureText(l).width)) + 16;
       const x = Math.min(m.at.x + 18, pane.x + pane.w - w - 6);
@@ -406,7 +434,7 @@ export class Viewport implements Views {
       c.fillStyle = "#181818e6";
       c.fillRect(x, y, w, lines.length * 20 + 4);
       lines.forEach((l, i) => {
-        c.fillStyle = l === this.problem ? "#ff9b8f" : "#ffffff";
+        c.fillStyle = l === problem ? "#ff9b8f" : "#ffffff";
         c.fillText(l, x + 8, y + 16 + i * 20);
       });
       return;

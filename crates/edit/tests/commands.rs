@@ -593,3 +593,104 @@ fn real_maps_can_be_edited() {
         );
     }
 }
+
+const WALL: &str = "dev/dev_measuregeneric01b";
+
+fn room(map: &Document, low: Vec3, high: Vec3) -> (Document, Vec<u32>) {
+    let material = WALL.into();
+    let wall = 16.0;
+    run(
+        map,
+        Command::Room {
+            low,
+            high,
+            wall,
+            material,
+        },
+    )
+}
+
+#[test]
+fn a_doorway_goes_through_both_walls_between_two_rooms() {
+    let (map, one) = room(&new_map(), [0.0; 3], [256.0, 256.0, 160.0]);
+    let (map, two) = room(&map, [256.0, 0.0, 0.0], [512.0, 256.0, 160.0]);
+    assert_eq!((one.len(), two.len()), (6, 6));
+    let before = volume(&map);
+    // The wall of the first room that faces its inside, on the side of the second room.
+    let wall = one.iter().find(|k| {
+        let (low, high) = reach(&map, **k);
+        low[0] == 240.0 && high[0] == 256.0
+    });
+    let face = side(&map, *wall.unwrap(), [-1.0, 0.0, 0.0]);
+    let corners = [(96.0, 16.0), (160.0, 16.0), (160.0, 128.0), (96.0, 128.0)];
+    let corners = corners.map(|(y, z)| [240.0, y, z]).to_vec();
+    let (map, select) = run(&map, Command::Opening { face, corners });
+    assert!(select.is_empty());
+    close(before - volume(&map), 64.0 * 112.0 * 32.0);
+    assert_eq!(map.counts().brushes, 10 + 3 + 3);
+}
+
+fn same(a: (Vec3, Vec3), b: (Vec3, Vec3)) {
+    for i in 0..3 {
+        close(a.0[i], b.0[i]);
+        close(a.1[i], b.1[i]);
+    }
+}
+
+fn reach(map: &Document, key: u32) -> (Vec3, Vec3) {
+    let s = build(map);
+    let i = s.items.iter().find(|i| i.key == key).unwrap();
+    (i.low, i.high)
+}
+
+#[test]
+fn stairs_and_ramps_climb_the_right_way() {
+    let (low, high) = ([0.0; 3], [128.0, 64.0, 64.0]);
+    for axis in 0..2 {
+        for back in [false, true] {
+            let up = edit::Way { axis, back };
+            let material = String::from(WALL);
+            let stairs = Command::Stairs {
+                low,
+                high,
+                up,
+                material: material.clone(),
+            };
+            let (map, made) = run(&new_map(), stairs);
+            assert_eq!((made.len(), map.counts().brushes), (1, 8));
+            same(reach(&map, made[0]), (low, high));
+            close(volume(&map), 128.0 * 64.0 * 64.0 * 36.0 / 64.0);
+            let s = build(&map);
+            let steps = s.items.iter().filter(|i| i.parent.is_some());
+            let top = steps
+                .max_by(|a, b| a.high[2].total_cmp(&b.high[2]))
+                .unwrap();
+            assert_eq!(top.low[axis] == 0.0, back);
+
+            let ramp = Command::Ramp {
+                low,
+                high,
+                up,
+                material,
+            };
+            let (map, made) = run(&new_map(), ramp);
+            same(reach(&map, made[0]), (low, high));
+            close(volume(&map), 128.0 * 64.0 * 64.0 / 2.0);
+            // Its upright end is on the high side.
+            let mut way = [0.0; 3];
+            way[axis] = if back { -1.0 } else { 1.0 };
+            let sides = brush::sides(map.find(made[0]).unwrap());
+            assert!(sides.iter().any(|(_, s)| dot(s.normal, way) > 0.999));
+        }
+    }
+    let steep = Command::Stairs {
+        low,
+        high: [4.0, 64.0, 512.0],
+        up: edit::Way {
+            axis: 0,
+            back: false,
+        },
+        material: WALL.into(),
+    };
+    assert!(apply(&new_map(), &steep).is_err());
+}

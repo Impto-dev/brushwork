@@ -9,6 +9,8 @@ license = "GPL-3.0-or-later"
 
 [profile.dev]
 debug = "line-tables-only"
+# The tests edit large maps thousands of times, which takes far longer without this.
+opt-level = 1
 
 [profile.release]
 strip = true

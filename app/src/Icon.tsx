@@ -27,6 +27,18 @@ const PATHS = {
   warn: "M8 2l7 12H1zM8 6v4M8 12v.5",
   play: "M4 2l9 6-9 6z",
   palette: "M10 2l4 4-6 6-4-4zM4 8c-2 1-1 4-3 5 3 1 5 0 6-2",
+  room: "M1.5 5L8 1.5 14.5 5v6L8 14.5 1.5 11zM8 14.5V8M1.5 5L8 8l6.5-3",
+  wall: "M1 4h14v9H1zM1 7h14M1 10h14M6 4v3M11 4v3M4 7v3M9 7v3M6 10v3M11 10v3",
+  door: "M4 15V2h8v13M1 15h14M9.7 8.5v1",
+  window: "M2 3h12v10H2zM8 3v10M2 8h12",
+  stairs: "M1 14h14V2h-3.5v3H8v3H4.5v3H1z",
+  ramp: "M1 13h14V4z",
+  light: "M5.5 11a4.5 4.5 0 1 1 5 0v1.5h-5zM6.5 14.5h3",
+  player: "M8 6a2.2 2.2 0 1 0 0-4.4A2.2 2.2 0 0 0 8 6zM3.5 15c0-4 1.5-6.5 4.5-6.5s4.5 2.5 4.5 6.5z",
+  prop: "M3 3.5c0-2.7 10-2.7 10 0v9c0 2.7-10 2.7-10 0zM3 3.5c0 2.7 10 2.7 10 0M3 8c0 2.7 10 2.7 10 0",
+  paint: "M2 2h10v4H2zM12 4h2.5v4H8v2M6.8 10h2.4v5H6.8z",
+  help: "M8 15A7 7 0 1 0 8 1a7 7 0 0 0 0 14zM6 6.2c0-3 4-2.6 4-.2 0 1.5-2 1.5-2 3M8 11.5v.3",
+  keys: "M1 4h14v8H1zM3.5 6.5h.1M6.5 6.5h.1M9.5 6.5h.1M12.5 6.5h.1M4.5 9.5h7",
 } as const;
 
 export type IconName = keyof typeof PATHS;

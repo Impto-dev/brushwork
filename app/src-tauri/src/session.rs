@@ -88,6 +88,11 @@ impl Session {
         self.undo.last().map(|u| u.0)
     }
 
+    /// Names of everything done so far, oldest first. The guide for a first map reads these.
+    pub fn done(&self) -> Vec<&'static str> {
+        self.undo.iter().map(|u| u.0).collect()
+    }
+
     pub fn redo_name(&self) -> Option<&'static str> {
         self.redo.last().map(|r| r.0)
     }

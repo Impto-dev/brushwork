@@ -2,12 +2,30 @@
 // mouse position into a command, shows what that command would do, and carries it out when you let go.
 import * as THREE from "three";
 import type { Command, FaceId } from "../commands";
+import { hang, joinRooms, openingAt, WALL } from "./building";
 import { about, alongLine, AXIS, mainAxis, onPlane, rectangle, rows, snapOn, snapTo, tidy, vec } from "./geometry";
 import type { Pane } from "./layout";
 import type { Hit, World } from "./world";
 import { distanceToLine } from "./world";
 
-export type ToolName = "select" | "move" | "rotate" | "scale" | "block" | "extrude" | "cut" | "entity";
+export type ToolName =
+  | ("select" | "move" | "rotate" | "scale" | "block" | "extrude" | "cut" | "entity")
+  // Parts of a building, for beginners.
+  | ("room" | "wall" | "door" | "window" | "stairs" | "ramp" | "paint" | "light" | "player");
+
+/** Things a key starts right where the mouse is. */
+export type Act = "move" | "copy" | "rotate" | "scale" | "pull";
+
+/** Tools that show what a click would do while you point. */
+const AIMED: ToolName[] = ["door", "window", "paint", "light", "player", "entity"];
+/** A soft lamp that fills a room. */
+export const LAMP: [string, string][] = [
+  ["_light", "255 217 160 300"],
+  ["_fifty_percent_distance", "160"],
+  ["_zero_percent_distance", "640"],
+];
+const ROOM_HEIGHT = 160;
+const CLIMB = 64;
 
 export interface ToolSettings {
   tool: ToolName;
@@ -44,6 +62,8 @@ export interface Views {
   axes(pane: Pane): { right: number; up: number; depth: number } | null;
   /** Map units for one pixel, at a point. */
   scaleAt(pane: Pane, p: THREE.Vector3): number;
+  /** Which way you look, in degrees around the up axis. */
+  facing(): number;
   redraw(): void;
   preview(command: Command | null): void;
   commit(command: Command): void;
@@ -54,8 +74,16 @@ type Color = "x" | "y" | "z" | "main" | "face" | "leak";
 export type Mark =
   | { kind: "line"; points: THREE.Vector3[]; color: Color; closed?: boolean; fill?: boolean; wide?: boolean }
   | { kind: "dot"; point: THREE.Vector3; color: Color; square?: boolean }
-  | { kind: "text"; text: string; at: At }
+  | { kind: "text"; text: string; at: At; problem?: string }
   | { kind: "frame"; from: At; to: At };
+
+/** What a click does right now. */
+interface Aim {
+  command: Command | null;
+  label: string;
+  problem?: string;
+  marks: Mark[];
+}
 
 interface Action {
   name: string;
@@ -65,6 +93,8 @@ interface Action {
   /** Digits typed for an exact amount. */
   typed: string;
   label: string;
+  /** Shown in red under the label. */
+  problem?: string;
   marks: Mark[];
   command(at: At, shift: boolean): Command | null;
   /** Called when it is finished. It can start a next step instead. */
@@ -82,6 +112,7 @@ export class Tools {
   private last: At | null = null;
   private lastCommand: Command | null = null;
   private hover: Hit | null = null;
+  private aimed: Aim | null = null;
   /** How low and high new blocks from a flat view are. Follows what you last drew or selected. */
   private depth = [new THREE.Vector2(0, 64), new THREE.Vector2(0, 64), new THREE.Vector2(0, 64)];
 
@@ -98,6 +129,7 @@ export class Tools {
   /** New settings from the buttons. Changing tool stops what you were doing. */
   set(settings: ToolSettings) {
     if (settings.tool !== this.settings.tool) this.cancel();
+    this.dropAim();
     this.settings = settings;
     this.hover = null;
     this.views.redraw();
@@ -137,8 +169,15 @@ export class Tools {
       }
       return;
     }
+    if (AIMED.includes(this.settings.tool)) {
+      const old = this.aimed?.command ?? null;
+      this.aimed = this.aim(at, shift);
+      const now = this.aimed?.command ?? null;
+      if (JSON.stringify(now) !== JSON.stringify(old)) this.views.preview(now);
+      return this.views.redraw();
+    }
     const before = this.hover;
-    const wants = ["block", "extrude", "cut", "entity"].includes(this.settings.tool) || this.settings.faces;
+    const wants = ["block", "extrude", "cut"].includes(this.settings.tool) || this.settings.faces;
     this.hover = wants && at.pane.id === "3d" ? (this.views.world?.pick(this.views.ray(at)) ?? null) : null;
     if (before || this.hover) this.views.redraw();
   }
@@ -147,12 +186,20 @@ export class Tools {
     if (this.action && !this.action.modal) this.finish(at, shift);
     const p = this.press;
     this.press = null;
-    if (p && !p.moved) this.click(at, shift);
+    // Placing something is always a click, even when the mouse slips.
+    if (p && (!p.moved || AIMED.includes(this.settings.tool))) this.click(at, shift);
   }
 
   leave() {
+    if (!this.press) this.dropAim();
     if (this.hover) this.views.redraw();
     this.hover = null;
+  }
+
+  private dropAim() {
+    if (this.aimed?.command) this.views.preview(null);
+    if (this.aimed) this.views.redraw();
+    this.aimed = null;
   }
 
   /** Stops without changing anything. Says whether there was something to stop. */
@@ -168,40 +215,38 @@ export class Tools {
 
   // Keys
 
-  /** Says whether the key was used. */
+  /** Keys while something is going on: an axis, an exact number, done or stop. Says whether the key was used. */
   key(e: { code: string; key: string; shiftKey: boolean; ctrlKey: boolean }): boolean {
     const a = this.action;
-    if (a) {
-      if (e.ctrlKey) return true;
-      const axis = ["KeyX", "KeyY", "KeyZ"].indexOf(e.code);
-      if (e.code === "Escape") return this.cancel();
-      if (e.code === "Enter" || e.code === "NumpadEnter") this.finish(this.last!, false);
-      else if (axis >= 0) a.axis = a.axis === axis ? null : axis;
-      else if (e.code === "Backspace") a.typed = a.typed.slice(0, -1);
-      else if (/^[0-9.]$/.test(e.key)) a.typed += e.key;
-      else if (e.key === "-") a.typed = a.typed.startsWith("-") ? a.typed.slice(1) : `-${a.typed}`;
-      if (this.action === a && this.last) this.run(this.last, e.shiftKey);
-      return true;
-    }
-    if (e.ctrlKey || !this.last) return false;
+    if (!a) return false;
+    if (e.ctrlKey) return true;
+    const axis = ["KeyX", "KeyY", "KeyZ"].indexOf(e.code);
+    if (e.code === "Escape") return this.cancel();
+    if (e.code === "Enter" || e.code === "NumpadEnter") this.finish(this.last!, false);
+    else if (axis >= 0) a.axis = a.axis === axis ? null : axis;
+    else if (e.code === "Backspace") a.typed = a.typed.slice(0, -1);
+    else if (/^[0-9.]$/.test(e.key)) a.typed += e.key;
+    else if (e.key === "-") a.typed = a.typed.startsWith("-") ? a.typed.slice(1) : `-${a.typed}`;
+    if (this.action === a && this.last) this.run(this.last, e.shiftKey);
+    return true;
+  }
+
+  /** Starts something where the mouse is. Says whether it could. */
+  act(name: Act): boolean {
     const { keys } = this.selection;
     const at = this.last;
-    if (e.code === "KeyE" && at.pane.id === "3d") {
-      const hit = this.views.world?.pick(this.views.ray(at));
-      if (hit && hit.side >= 0) this.begin({ ...this.pull(hit, at), modal: true }, at, e.shiftKey);
-      return true;
+    if (!at || this.action) return false;
+    this.dropAim();
+    if (name === "pull") {
+      const hit = at.pane.id === "3d" ? this.views.world?.pick(this.views.ray(at)) : null;
+      if (hit && hit.side >= 0) this.begin({ ...this.pull(hit, at), modal: true }, at, false);
+      return at.pane.id === "3d";
     }
     if (!keys.length) return false;
-    const start = () => {
-      if (e.code === "KeyG") return this.slide(at, null, keys);
-      if (e.code === "KeyD" && e.shiftKey) return this.slide(at, null, keys, true);
-      if (e.code === "KeyR") return this.turn(at, this.views.axes(at.pane)?.depth ?? 2);
-      if (e.code === "KeyS") return this.grow(at);
-      return null;
-    };
-    const action = start();
-    if (action) this.begin({ ...action, modal: true }, at, false);
-    return !!action;
+    const action =
+      name === "rotate" ? this.turn(at, this.views.axes(at.pane)?.depth ?? 2) : name === "scale" ? this.grow(at) : this.slide(at, null, keys, name === "copy");
+    this.begin({ ...action, modal: true }, at, false);
+    return true;
   }
 
   // Running an action
@@ -216,6 +261,7 @@ export class Tools {
   private run(at: At, shift: boolean) {
     const a = this.action!;
     a.marks = [];
+    a.problem = undefined;
     this.lastCommand = a.command(at, shift);
     this.views.preview(this.lastCommand);
     this.views.redraw();
@@ -252,6 +298,9 @@ export class Tools {
       return this.stretch(handle.axis, handle.end);
     }
     if (tool === "block") return this.drawBase(at);
+    if (tool === "room") return this.drawRoom(at);
+    if (tool === "wall") return this.drawWall(at);
+    if (tool === "stairs" || tool === "ramp") return this.drawClimb(at, tool);
     if (tool === "cut") return this.drawCut(at);
     if (tool === "extrude") {
       const hit = at.pane.id === "3d" ? this.views.world?.pick(this.views.ray(at)) : null;
@@ -298,8 +347,12 @@ export class Tools {
   private click(at: At, shift: boolean) {
     const world = this.views.world;
     if (!world) return;
-    if (this.settings.tool === "entity") return this.placeEntity(at);
-    if (["block", "cut"].includes(this.settings.tool)) return;
+    if (AIMED.includes(this.settings.tool)) {
+      const command = this.aim(at, shift)?.command;
+      this.dropAim();
+      return command ? this.views.commit(command) : undefined;
+    }
+    if (!["select", "move", "rotate", "scale", "extrude"].includes(this.settings.tool)) return;
     const { keys, faces } = this.selection;
     if (this.settings.faces && at.pane.id === "3d") {
       const hit = world.pick(this.views.ray(at));
@@ -316,17 +369,61 @@ export class Tools {
     this.views.onSelect({ keys: keys.includes(key) ? keys.filter((k) => k !== key) : [...keys, key], faces: [] });
   }
 
-  private placeEntity(at: At) {
+  /** What a click here would do, for the tools that place one thing at a time. */
+  private aim(at: At, shift: boolean): Aim | null {
+    const { tool, material } = this.settings;
+    const world = this.views.world;
+    if (!world) return null;
+    if (tool === "light" || tool === "player") {
+      const spot = this.standing(at);
+      if (!spot) return { command: null, label: "Do this in the 3D or top view", marks: [] };
+      for (const i of [0, 1]) spot.setComponent(i, snapTo(spot.getComponent(i), this.grid));
+      if (tool === "player") {
+        const values: [string, string][] = [["angles", `0 ${(snapTo(this.views.facing(), 45) + 360) % 360} 0`]];
+        return { command: { do: "addEntity", class: "info_player_start", origin: vec(spot), values }, label: "Player start", marks: [] };
+      }
+      const lamp = hang(world, spot.clone().setZ(spot.z + 1));
+      const marks: Mark[] = [{ kind: "line", points: [spot, lamp], color: "main" }];
+      return { command: { do: "addEntity", class: "light", origin: vec(lamp), values: LAMP }, label: "Light", marks };
+    }
+    if (tool === "entity") return this.aimEntity(at);
+    if (at.pane.id !== "3d") return { command: null, label: "Do this in the 3D view", marks: [] };
+    const hit = world.pick(this.views.ray(at));
+    if (!hit) return null;
+    if (tool === "paint") {
+      if (hit.side < 0) return null;
+      const { key } = world.map.items[hit.item];
+      const face = { key, side: hit.side };
+      const marks: Mark[] = [{ kind: "line", points: world.outline(face), color: "face", closed: true }];
+      const label = this.materialOf(hit) === material && !shift ? "Already has this texture" : shift ? "Whole block" : "";
+      return { command: { do: "paint", faces: shift ? [] : [face], keys: shift ? [key] : [], material }, label, marks };
+    }
+    if (tool !== "door" && tool !== "window") return null;
+    const name = tool === "door" ? "Doorway" : "Window";
+    const place = openingAt(world, hit, tool, this.grid);
+    const marks: Mark[] = place.corners.length ? [{ kind: "line", points: place.corners, color: "main", closed: true, wide: true, fill: true }] : [];
+    if (place.problem || !place.hit) return { command: null, label: name, problem: place.problem, marks };
+    const face = { key: world.map.items[place.hit.item].key, side: place.hit.side };
+    return {
+      command: { do: "opening", face, corners: place.corners.map(vec) },
+      label: name,
+      problem: place.outside ? "There is no room behind this wall. The map would leak." : undefined,
+      marks,
+    };
+  }
+
+  private aimEntity(at: At): Aim | null {
     const { entity } = this.settings;
     const spot = this.surface(at);
-    if (!spot || !entity.class) return;
+    if (!spot || !entity.class) return null;
     const point = this.snapSpot(spot);
     // Props and players stand on the surface. Other things float just off it, where you can see them.
     const floor = spot.normal.z > 0.7;
     const prop = entity.values.some(([k]) => k === "model");
     if (floor && prop) point.z += entity.lift ?? 0;
     else if (!prop && !(floor && entity.class.startsWith("info_player"))) point.addScaledVector(spot.normal, 16);
-    this.views.commit({ do: "addEntity", class: entity.class, origin: vec(point), values: entity.values });
+    const command: Command = { do: "addEntity", class: entity.class, origin: vec(point), values: entity.values };
+    return { command, label: "", marks: [{ kind: "dot", point: this.snapSpot(spot), color: "main" }] };
   }
 
   // Finding places
@@ -343,6 +440,16 @@ export class Tools {
     if (hit) return { point: hit.point, normal: hit.normal, hit };
     const point = onPlane(ray, new THREE.Vector3(), AXIS[2]);
     return point && { point, normal: AXIS[2].clone(), hit: null };
+  }
+
+  /** The floor under the mouse. Pointing at a wall gives the floor below it. */
+  private standing(at: At): THREE.Vector3 | null {
+    const axes = this.views.axes(at.pane);
+    if (axes && axes.depth !== 2) return null;
+    const spot = this.surface(at);
+    if (!spot || (!axes && spot.normal.z > 0.7)) return spot && spot.point;
+    const from = axes ? spot.point.clone().setZ((this.depth[2].x + this.depth[2].y) / 2) : spot.point.clone().add(spot.normal);
+    return this.views.world?.cast(from, AXIS[2].clone().negate())?.point ?? spot.point;
   }
 
   private snapSpot(s: { point: THREE.Vector3; normal: THREE.Vector3 }) {
@@ -553,6 +660,134 @@ export class Tools {
     );
   }
 
+  /** Rooms stand next to the one you last used, whatever the mouse is over. */
+  private get ground() {
+    const boxes = this.views.world?.boxes() ?? [];
+    const chosen = this.selection.keys.length ? this.box(this.selection.keys) : null;
+    if (chosen && !chosen.isEmpty() && chosen.max.z - chosen.min.z >= 64 && boxes.some((b) => b.low[2] === chosen.min.z)) return chosen.min.z;
+    return boxes.reduce((n, b) => Math.min(n, b.low[2]), boxes.length ? Infinity : 0);
+  }
+
+  private notHere(text: string) {
+    return this.make(text, (_at, a) => {
+      a.label = text;
+      return null;
+    });
+  }
+
+  /** The point of the ground under the mouse, on the grid. */
+  private onGround(at: At, z: number): THREE.Vector3 | null {
+    const p = onPlane(this.views.ray(at), new THREE.Vector3(0, 0, z), AXIS[2]);
+    return p && new THREE.Vector3(snapTo(p.x, this.grid), snapTo(p.y, this.grid), z);
+  }
+
+  /** A whole room at once: drag its floor, then pick how high it is. */
+  private drawRoom(start: At): Action | null {
+    const axes = this.views.axes(start.pane);
+    if (axes && axes.depth !== 2) return this.notHere("Do this in the 3D or top view");
+    const { material } = this.settings;
+    const z = this.ground;
+    const from = this.onGround(start, z);
+    if (!from) return null;
+    const boxes = this.views.world?.boxes() ?? [];
+    let to = from;
+    const room = (a: Action, tall: number): Command | null => {
+      const r = joinRooms(boxes, [Math.min(from.x, to.x), Math.min(from.y, to.y), z], [Math.max(from.x, to.x), Math.max(from.y, to.y), z + tall]);
+      const [x, y] = [r.high[0] - r.low[0], r.high[1] - r.low[1]];
+      const [corner, other] = [new THREE.Vector3(...r.low), new THREE.Vector3(r.high[0], r.high[1], z)];
+      a.marks.push({ kind: "line", points: rectangle(corner, other, AXIS[2]), color: "main", closed: true, wide: true });
+      a.label = `${tidy(x)} × ${tidy(y)}, ${tidy(tall)} tall`;
+      if (Math.min(x, y) < 64 || tall < 64) {
+        a.problem = "Make it bigger";
+        return null;
+      }
+      if (r.overlaps) a.problem = "This is on top of something else";
+      return { do: "room", low: r.low, high: r.high, wall: WALL, material };
+    };
+    return this.make(
+      "Room",
+      (at, a) => {
+        to = this.onGround(at, z) ?? to;
+        return room(a, ROOM_HEIGHT);
+      },
+      (at) => (axes || !this.lastCommand ? null : this.height(at, to, ROOM_HEIGHT, (a, tall) => room(a, tall))),
+    );
+  }
+
+  /** A second step where the mouse sets how high something is. */
+  private height(start: At, on: THREE.Vector3, tall: number, command: (a: Action, tall: number) => Command | null): Action {
+    const from = alongLine(this.views.ray(start), on, AXIS[2]) ?? 0;
+    const a = this.make("Height", (at, a) => {
+      const t = alongLine(this.views.ray(at), on, AXIS[2]);
+      const mouse = snapTo(tall + (t === null ? 0 : t - from), this.grid);
+      const done = command(a, tidy(this.amount(a, Math.max(this.grid || 1, mouse))));
+      if (done) a.label += ". Click when it is right";
+      return done;
+    });
+    a.modal = true;
+    return a;
+  }
+
+  /** A straight wall from the floor to the ceiling. */
+  private drawWall(start: At): Action | null {
+    const world = this.views.world;
+    const spot = this.standing(start);
+    if (!world || !spot) return spot ? null : this.notHere("Do this in the 3D or top view");
+    const { z } = spot;
+    const from = this.onGround(start, z) ?? spot;
+    return this.make("Wall", (at, a) => {
+      const to = this.onGround(at, z) ?? from;
+      const i = Math.abs(to.x - from.x) >= Math.abs(to.y - from.y) ? 0 : 1;
+      let [near, far] = [Math.min(from.getComponent(i), to.getComponent(i)), Math.max(from.getComponent(i), to.getComponent(i))];
+      const side = from.getComponent(1 - i);
+      const inWall = (along: number, up: number) => new THREE.Vector3().setComponent(i, along).setComponent(1 - i, side + WALL / 2).setZ(z + up);
+      if (far - near >= 1) {
+        // Close the last bit when it nearly reaches another wall.
+        const reach = (along: number, way: number) => {
+          const d = (world.cast(inWall(along - way, 8), AXIS[i].clone().multiplyScalar(way))?.distance ?? Infinity) - 1;
+          return d <= 24 ? along + way * d : along;
+        };
+        [near, far] = [reach(near, -1), reach(far, 1)];
+      }
+      const tall = world.cast(inWall((near + far) / 2, 1), AXIS[2])?.distance;
+      const low = inWall(near, 0).setComponent(1 - i, side);
+      const high = inWall(far, tall === undefined ? 128 : tidy(tall + 1)).setComponent(1 - i, side + WALL);
+      a.label = `${tidy(far - near)} long`;
+      a.marks.push({ kind: "line", points: rectangle(low, high.clone().setZ(z), AXIS[2]), color: "main", closed: true, wide: true });
+      return far - near < 8 ? null : { do: "addBlock", low: vec(low), high: vec(high), material: this.settings.material };
+    });
+  }
+
+  /** Stairs or a ramp. You drag from the bottom to the top, then pick how high it goes. */
+  private drawClimb(start: At, kind: "stairs" | "ramp"): Action | null {
+    const spot = this.standing(start);
+    if (!spot) return this.notHere("Do this in the 3D or top view");
+    const { z } = spot;
+    const from = this.onGround(start, z) ?? spot;
+    let to = from;
+    const climb = (a: Action, tall: number): Command | null => {
+      const way = to.clone().sub(from);
+      const axis = Math.abs(way.x) >= Math.abs(way.y) ? 0 : 1;
+      const corners = rectangle(from, to, AXIS[2]);
+      a.marks.push({ kind: "line", points: corners, color: "main", closed: true, wide: true });
+      a.label = `${tidy(tall)} tall${kind === "stairs" ? `, ${Math.max(1, Math.round(tall / 8))} steps` : ""}`;
+      if (!this.hasSize(corners) || tall <= 0) return null;
+      const up = { axis, back: way.getComponent(axis) < 0 };
+      return { do: kind, low: vec(from.clone().min(to)), high: vec(from.clone().max(to).setZ(z + tall)), up, material: this.settings.material };
+    };
+    return this.make(
+      kind,
+      (at, a) => {
+        to = this.onGround(at, z) ?? to;
+        const command = climb(a, CLIMB);
+        const middle = from.clone().add(to).multiplyScalar(0.5);
+        a.marks.push({ kind: "line", points: [from, to], color: "main" }, { kind: "dot", point: command ? to : middle, color: "main" });
+        return command;
+      },
+      (at) => (this.views.axes(at.pane) || !this.lastCommand ? null : this.height(at, to, CLIMB, climb)),
+    );
+  }
+
   private hasSize(corners: THREE.Vector3[]) {
     return corners.length === 4 && corners[0].distanceTo(corners[1]) > 0.01 && corners[0].distanceTo(corners[3]) > 0.01;
   }
@@ -678,20 +913,24 @@ export class Tools {
     const a = this.action;
     if (a) {
       const here = this.last && this.last.pane.id === pane.id;
-      return [...a.marks, ...(here ? [{ kind: "text", text: a.typed ? `${a.label}  (typed)` : a.label, at: this.last! } as const] : [])];
+      return [...a.marks, ...(here ? [{ kind: "text", text: a.typed ? `${a.label}  (typed)` : a.label, at: this.last!, problem: a.problem } as const] : [])];
     }
     const out: Mark[] = this.handles(pane).flatMap((h): Mark[] => {
       const color = COLORS[h.axis];
       const line: Mark = { kind: "line", points: h.points, color, wide: true };
       return h.tip ? [line, { kind: "dot", point: h.tip, color, square: this.settings.tool === "scale" }] : [line];
     });
-    const { hover, settings } = this;
+    const { hover, settings, aimed } = this;
+    if (aimed) {
+      out.push(...aimed.marks);
+      if (this.last?.pane.id === pane.id && (aimed.label || aimed.problem)) out.push({ kind: "text", text: aimed.label, at: this.last, problem: aimed.problem });
+    }
     if (hover && pane.id === "3d") {
       const { tool } = settings;
       const item = this.views.world!.map.items[hover.item];
       if (hover.side >= 0 && item && (tool === "extrude" || settings.faces || tool === "block"))
         out.push({ kind: "line", points: this.views.world!.outline({ key: item.key, side: hover.side }), color: "face", closed: true, fill: tool === "extrude" });
-      if (tool === "block" || tool === "cut" || tool === "entity") out.push({ kind: "dot", point: this.snapSpot(hover), color: "main" });
+      if (tool === "block" || tool === "cut") out.push({ kind: "dot", point: this.snapSpot(hover), color: "main" });
     }
     return out;
   }

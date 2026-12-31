@@ -132,10 +132,12 @@ interface CardProps {
   onGoTo: (p: Problem) => void;
   onAdd: (kind: string) => void;
   onPlayAnyway: () => void;
+  /** The compiler's own words, for Advanced mode. */
+  showLog: boolean;
 }
 
 /** What the build is doing, and then what it found. */
-export function BuildCard({ build: { step, result, error, playing, play, forget }, onGoTo, onAdd, onPlayAnyway }: CardProps) {
+export function BuildCard({ build: { step, result, error, playing, play, forget }, onGoTo, onAdd, onPlayAnyway, showLog }: CardProps) {
   const [log, setLog] = useState(false);
   useEffect(() => setLog(false), [result]);
   if (step) {
@@ -192,10 +194,10 @@ export function BuildCard({ build: { step, result, error, playing, play, forget 
           </li>
         </ul>
       )}
-      {log && result && <pre>{result.log.replace(/\n{2,}/g, "\n").trim()}</pre>}
-      {result && (result.log || !stopped) && (
+      {log && showLog && result && <pre>{result.log.replace(/\n{2,}/g, "\n").trim()}</pre>}
+      {result && ((showLog && result.log) || !stopped || (leak && !result.name)) && (
         <footer>
-          {result.log && <button onClick={() => setLog(!log)}>{log ? "Hide log" : "Show log"}</button>}
+          {showLog && result.log && <button onClick={() => setLog(!log)}>{log ? "Hide log" : "Show log"}</button>}
           {leak && !result.name && <button onClick={onPlayAnyway}>Play anyway</button>}
           {result.name && <button onClick={() => void play(result.name!)}>{playing ? "Load again" : "Play"}</button>}
         </footer>

@@ -20,6 +20,9 @@ export type Command =
   | { do: "drawOnFace"; face: FaceId; corners: Vec3[]; by: number; material: string }
   | { do: "cut"; keys: number[]; point: Vec3; normal: Vec3 }
   | { do: "hollow"; keys: number[]; wall: number }
+  | { do: "room"; low: Vec3; high: Vec3; wall: number; material: string }
+  | { do: "opening"; face: FaceId; corners: Vec3[] }
+  | { do: "stairs" | "ramp"; low: Vec3; high: Vec3; up: { axis: number; back: boolean }; material: string }
   | { do: "paint"; faces: FaceId[]; keys: number[]; material: string }
   | { do: "texture"; faces: FaceId[]; shift: [number | null, number | null]; scale: [number | null, number | null]; turn: number }
   | { do: "fitTexture"; faces: FaceId[]; size: [number, number] }

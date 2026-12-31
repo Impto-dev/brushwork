@@ -216,7 +216,7 @@ function Text({ value, hint, label, onDone }: { value: string; hint?: string; la
 
 const tidy = (n: number) => String(Math.round(n * 1000) / 1000);
 
-function Three({ name, values, onChange, parts = ["X", "Y", "Z"] }: { name: string; values: number[]; parts?: string[]; onChange: (part: number, value: number) => void }) {
+export function Three({ name, values, onChange, parts = ["X", "Y", "Z"] }: { name: string; values: number[]; parts?: string[]; onChange: (part: number, value: number) => void }) {
   return (
     <div className="field">
       <span>{name}</span>

@@ -70,7 +70,7 @@ pub fn model(m: Option<&Model>) -> Vec<u8> {
     let Some(m) = m else {
         return join(&(), &[]);
     };
-    let head = json!({ "meshes": m.meshes, "still": m.still, "lengths": [m.vertices.len(), m.indices.len()] });
+    let head = json!({ "meshes": m.meshes, "still": m.still, "moves": m.moves, "lengths": [m.vertices.len(), m.indices.len()] });
     join(&head, &[floats(&m.vertices), ints(&m.indices)])
 }
 

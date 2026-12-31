@@ -101,6 +101,7 @@ input[type="checkbox"] { accent-color: var(--active); width: 15px; height: 15px;
 .props .buttons { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 10px; }
 
 .tabs { display: flex; gap: 1px; }
+.tabs[hidden] { display: none; }
 .tabs button { border-radius: 4px; }
 .shelf-search { margin-left: auto; width: 220px; }
 .tiles { flex: 1; min-height: 0; overflow: auto; position: relative; }
@@ -119,6 +120,10 @@ dialog::backdrop { background: #0009; }
 dialog h2 { font-size: 15px; margin-bottom: 6px; }
 dialog p { color: var(--muted); }
 dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.pulse { animation: pulse 0.7s ease-in-out 4; }
+@keyframes pulse { 50% { box-shadow: 0 0 0 3px #ffd23f; } }
+@media (prefers-reduced-motion: reduce) { .pulse { animation: none; box-shadow: 0 0 0 3px #ffd23f; } }
+.quiet { background: none; color: var(--muted); min-height: 24px; padding: 0 6px; }
 .primary { background: var(--active); color: #fff; }
 .primary:hover:enabled { background: #5583c7; }
 
@@ -144,3 +149,44 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top
 .steps div { display: grid; grid-template-columns: 110px 1fr; gap: 10px; align-items: center; color: var(--muted); }
 .steps div[aria-current="step"] { color: var(--text); }
 .steps progress { width: 100%; height: 6px; accent-color: var(--active); }
+
+.app.beginner { column-gap: 4px; }
+.lab { display: grid; align-content: start; gap: 6px; padding: 8px; overflow: auto; }
+.lab > div { display: grid; gap: 3px; }
+.lab h3 { font-size: 12px; color: var(--muted); padding: 4px 8px 0; font-weight: 600; }
+.lab button { justify-content: flex-start; width: 100%; min-height: 34px; gap: 10px; }
+.lab button:enabled:not([aria-pressed="true"]) { background: none; }
+.lab button:hover:enabled:not([aria-pressed="true"]) { background: #444; }
+.say { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); max-width: calc(100% - 28px); background: #181818e6; padding: 6px 12px; border-radius: 4px; font-weight: 600; pointer-events: none; text-align: center; }
+.stage.four .say { top: 40px; }
+.stage .corner { position: absolute; left: 8px; bottom: 8px; display: flex; gap: 6px; }
+.beginner .view-label { left: 8px; }
+.beginner .view-label.top, .beginner .view-label.side { left: calc(50% + 10px); }
+.beginner .notes { top: 54px; }
+.right { gap: 4px; }
+.guide { list-style: none; padding: 2px 12px 12px; display: grid; gap: 9px; margin: 0; }
+.guide li { display: flex; gap: 10px; color: var(--muted); }
+.guide i { flex: none; width: 22px; height: 22px; border-radius: 50%; background: #454545; display: grid; place-items: center; font-style: normal; font-size: 12px; }
+.guide .done i { background: #3f6b34; color: #fff; }
+.guide .now { color: var(--text); font-weight: 600; }
+.guide .now i { background: var(--active); color: #fff; }
+.guide p { font-weight: 400; color: #c9c9c9; margin: 4px 0 8px; }
+.easy { display: grid; align-content: start; gap: 12px; padding: 4px 12px 12px; overflow: auto; }
+.easy label:not(.check), .named { display: grid; gap: 4px; color: var(--muted); }
+.easy label b { color: var(--text); font-weight: 600; float: right; font-variant-numeric: tabular-nums; }
+.easy input[type="range"] { width: 100%; accent-color: var(--active); padding: 0; border: 0; background: none; }
+.easy .check { display: flex; align-items: center; gap: 8px; }
+.easy .path { overflow-wrap: anywhere; min-width: 0; }
+.easy .look { margin: 0; }
+.easy .look .path { flex: 1; }
+.easy .buttons { display: flex; gap: 4px; }
+.easy .field { margin: 0; grid-template-columns: 38px minmax(0, 1fr); }
+.swatches { display: flex; flex-wrap: wrap; gap: 6px; }
+.swatches button, .swatches input { width: 30px; height: 26px; min-height: 0; padding: 0; }
+.swatches button[aria-pressed="true"] { outline: 2px solid #f29b4b; outline-offset: 1px; }
+.keys { position: absolute; right: 8px; top: 8px; width: 290px; max-height: calc(100% - 16px); display: flex; flex-direction: column; gap: 8px; background: #2b2b2bf5; border: 1px solid #4a4a4a; border-radius: 6px; padding: 10px 12px; z-index: 1; }
+.keys header { display: flex; justify-content: space-between; align-items: center; }
+.keys h2 { font-size: 14px; }
+.keys .list { overflow: auto; display: grid; gap: 4px; min-height: 0; }
+.keys .list > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.keys .key { min-height: 24px; padding: 0 8px; }

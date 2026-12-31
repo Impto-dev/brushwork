@@ -78,6 +78,31 @@ pub enum Command {
         keys: Vec<u32>,
         wall: f64,
     },
+    /// A closed room. The size counts its walls, so two rooms can stand side by side.
+    Room {
+        low: Vec3,
+        high: Vec3,
+        wall: f64,
+        material: String,
+    },
+    /// A doorway or window: goes through the wall, and through a second one right behind it.
+    Opening {
+        face: FaceId,
+        corners: Vec<Vec3>,
+    },
+    /// Steps that fill a box, climbing towards `up`.
+    Stairs {
+        low: Vec3,
+        high: Vec3,
+        up: Way,
+        material: String,
+    },
+    Ramp {
+        low: Vec3,
+        high: Vec3,
+        up: Way,
+        material: String,
+    },
     /// Puts a material on some sides and on every side of some brushes or entities.
     Paint {
         faces: Vec<FaceId>,
@@ -116,6 +141,15 @@ pub enum Command {
     },
 }
 
+/// A direction along the ground.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Way {
+    /// 0 is X and 1 is Y.
+    pub axis: usize,
+    pub back: bool,
+}
+
 impl Command {
     /// For the undo list.
     pub fn name(&self) -> &'static str {
@@ -130,7 +164,10 @@ impl Command {
             Command::DrawOnFace { by, .. } if *by < 0.0 => "Cut a hole",
             Command::DrawOnFace { .. } => "Pull out a shape",
             Command::Cut { .. } => "Cut",
-            Command::Hollow { .. } => "Make a room",
+            Command::Hollow { .. } | Command::Room { .. } => "Make a room",
+            Command::Opening { .. } => "Make an opening",
+            Command::Stairs { .. } => "Add stairs",
+            Command::Ramp { .. } => "Add ramp",
             Command::Paint { .. } => "Set material",
             Command::Texture { .. } | Command::FitTexture { .. } | Command::AlignTexture { .. } => {
                 "Change texture"
@@ -282,6 +319,33 @@ impl Edit {
                 normal,
             } => self.cut(keys, *point, *normal),
             Command::Hollow { keys, wall } => self.hollow(keys, *wall),
+            Command::Room {
+                low,
+                high,
+                wall,
+                material,
+            } => {
+                self.add_block(*low, *high, material)?;
+                let block = self.out.select.take().unwrap_or_default();
+                self.hollow(&block, *wall)?;
+                block.iter().for_each(|k| {
+                    self.out.changed.remove(k);
+                });
+                Ok(())
+            }
+            Command::Opening { face, corners } => self.opening(*face, corners),
+            Command::Stairs {
+                low,
+                high,
+                up,
+                material,
+            } => self.stairs(*low, *high, *up, material),
+            Command::Ramp {
+                low,
+                high,
+                up,
+                material,
+            } => self.ramp(*low, *high, *up, material),
             Command::Paint {
                 faces,
                 keys,
@@ -413,10 +477,14 @@ impl Edit {
     }
 
     fn add_block(&mut self, low: Vec3, high: Vec3, material: &str) -> Result<(), String> {
-        let (low, high) = (
-            [0, 1, 2].map(|i| low[i].min(high[i])),
-            [0, 1, 2].map(|i| low[i].max(high[i])),
-        );
+        let block = self.block(low, high, material)?;
+        let keys = self.add_to_world(vec![block])?;
+        self.made(keys);
+        Ok(())
+    }
+
+    fn block(&mut self, low: Vec3, high: Vec3, material: &str) -> Result<Block, String> {
+        let (low, high) = in_order(low, high);
         let mut flats = Vec::new();
         // Top first, like Hammer.
         for i in [2, 1, 0] {
@@ -426,10 +494,114 @@ impl Edit {
             n[i] = -1.0;
             flats.push(Flat::new(low, n, material));
         }
-        let block =
-            solid(&flats, &mut self.ids, self.line)?.ok_or("Make the block a bit bigger.")?;
-        let keys = self.add_to_world(vec![block])?;
+        let block = solid(&flats, &mut self.ids, self.line)?;
+        block.ok_or("Make the block a bit bigger.".into())
+    }
+
+    fn stairs(&mut self, low: Vec3, high: Vec3, up: Way, material: &str) -> Result<(), String> {
+        let (low, high) = in_order(low, high);
+        let axis = up.axis.min(1);
+        let (long, tall) = (high[axis] - low[axis], high[2] - low[2]);
+        // Players can walk up steps of 18, but 8 feels like real stairs.
+        let steps = (tall / 8.0).round().clamp(1.0, 256.0);
+        if long / steps < 1.0 {
+            return Err("These stairs are too steep. Make them longer.".into());
+        }
+        let mut made = Vec::new();
+        for i in 0..steps as usize {
+            let (from, to) = (i as f64 / steps, (i + 1) as f64 / steps);
+            let (from, to) = if up.back {
+                (1.0 - to, 1.0 - from)
+            } else {
+                (from, to)
+            };
+            let (mut l, mut h) = (low, high);
+            l[axis] = low[axis] + long * from;
+            h[axis] = low[axis] + long * to;
+            h[2] = low[2] + tall * (i + 1) as f64 / steps;
+            made.push(self.block(l, h, material)?);
+        }
+        let keys = self.add_to_world(made)?;
+        self.out.changed.extend(&keys);
+        // Detail, so all those steps don't slow down compiling, and they move as one thing.
+        self.tie(&keys, "func_detail")
+    }
+
+    fn ramp(&mut self, low: Vec3, high: Vec3, up: Way, material: &str) -> Result<(), String> {
+        let (low, high) = in_order(low, high);
+        let axis = up.axis.min(1);
+        let end = if up.back { -1.0 } else { 1.0 };
+        let mut slope = [0.0, 0.0, high[axis] - low[axis]];
+        slope[axis] = -end * (high[2] - low[2]);
+        let slope = unit(slope).ok_or("Make the ramp a bit bigger.")?;
+        let mut flats = vec![
+            Flat::new(high, slope, material),
+            Flat::new(low, [0.0, 0.0, -1.0], material),
+        ];
+        // The slope goes through the top of the far end.
+        if up.back {
+            let mut top = high;
+            top[axis] = low[axis];
+            flats[0] = Flat::new(top, slope, material);
+        }
+        for (i, way) in [(axis, end), (1 - axis, 1.0), (1 - axis, -1.0)] {
+            let mut n = [0.0; 3];
+            n[i] = way;
+            flats.push(Flat::new(if way > 0.0 { high } else { low }, n, material));
+        }
+        let ramp = solid(&flats, &mut self.ids, self.line)?.ok_or("Make the ramp a bit bigger.")?;
+        let keys = self.add_to_world(vec![ramp])?;
         self.made(keys);
+        Ok(())
+    }
+
+    fn opening(&mut self, face: FaceId, corners: &[Vec3]) -> Result<(), String> {
+        const THICKEST: f64 = 128.0;
+        if corners.len() < 3 {
+            return Err("Make the shape a bit bigger.".into());
+        }
+        let middle = mul(
+            corners.iter().fold([0.0; 3], |a, b| add(a, *b)),
+            1.0 / corners.len() as f64,
+        );
+        let mut next = Some(face);
+        let mut gone = 0.0;
+        while let Some(face) = next.take() {
+            let solid = self.out.map.find(face.key).ok_or(GONE)?;
+            let (on, normal) = shape::face(solid, face.side)?;
+            let back = sides(solid)
+                .iter()
+                .flat_map(|(_, s)| &s.corners)
+                .map(|c| dot(sub(on[0], *c), normal))
+                .fold(0.0, f64::max);
+            gone += back;
+            if gone > THICKEST {
+                return Err("This wall is too thick for an opening.".into());
+            }
+            let side = solid.blocks("side").nth(face.side).ok_or(GONE)?;
+            let material = side.get("material").unwrap_or_default();
+            self.draw_on_face(face, corners, -back, &material)?;
+            // Rooms side by side have two walls. Look for one that starts where this one ended.
+            let end = add(on[0], mul(normal, -back));
+            let through = add(middle, mul(normal, dot(sub(end, middle), normal)));
+            let world = self.out.map.blocks("world").flat_map(|w| w.blocks("solid"));
+            next = world.into_iter().find_map(|s| {
+                let all = sides(s);
+                let faces = |p: &scene::brush::Side| {
+                    p.corners.first().is_some_and(|c| {
+                        dot(p.normal, normal) > 0.999 && dot(sub(*c, end), normal).abs() < 0.05
+                    })
+                };
+                let side = all.iter().position(|(_, p)| faces(p))?;
+                let holds = all.iter().all(|(_, p)| {
+                    p.corners
+                        .first()
+                        .is_some_and(|c| dot(sub(through, *c), p.normal) < 0.05)
+                });
+                (holds && !has_terrain(s)).then_some(FaceId { key: s.key(), side })
+            });
+        }
+        self.out.select = Some(Vec::new());
         Ok(())
     }
 
@@ -720,6 +892,13 @@ impl Edit {
         self.made(made);
         Ok(())
     }
+}
+
+fn in_order(a: Vec3, b: Vec3) -> (Vec3, Vec3) {
+    (
+        [0, 1, 2].map(|i| a[i].min(b[i])),
+        [0, 1, 2].map(|i| a[i].max(b[i])),
+    )
 }
 
 fn size(corners: &[Vec3]) -> f64 {

@@ -4,8 +4,12 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { BuildCard, readQuality, useBuild, type Problem, type Quality } from "./Build";
 import { Ask, type Question } from "./Ask";
+import { EasyPanel, easyTool, Guide, Rail } from "./Beginner";
 import { editMap, newMap, openMap, restoreWork, undoMap, type Command, type Opened } from "./commands";
+import { steps, type Step } from "./guide";
 import { Icon, type IconName } from "./Icon";
+import { active, find, label, readKeys, type ActionId } from "./keymap";
+import { KeysPanel } from "./KeysPanel";
 import { fileName, loadModel, type About, type EntityClass, type GameStatus, type MapData } from "./map";
 import { Outliner } from "./Outliner";
 import { clampSize, DEFAULT_SIZES, readSizes, type PanelSizes } from "./panels";
@@ -18,22 +22,22 @@ import { ViewportPanel } from "./viewport/ViewportPanel";
 import type { World } from "./viewport/world";
 
 /** Tools without a `tool` are planned but not built. They stay greyed out until they work. */
-const TOOLS: { icon: IconName; name: string; tool?: ToolName; key?: string; gap?: boolean }[] = [
-  { icon: "select", name: "Select", tool: "select" },
+const TOOLS: { icon: IconName; name: string; tool?: ToolName; key?: ActionId; gap?: boolean }[] = [
+  { icon: "select", name: "Select", tool: "select", key: "select" },
   { icon: "measure", name: "Measure", gap: true },
-  { icon: "move", name: "Move", tool: "move", key: "G" },
-  { icon: "rotate", name: "Rotate", tool: "rotate", key: "R" },
-  { icon: "scale", name: "Resize", tool: "scale", key: "S", gap: true },
-  { icon: "box", name: "Block", tool: "block", key: "B" },
-  { icon: "extrude", name: "Pull face", tool: "extrude", key: "E" },
+  { icon: "move", name: "Move", tool: "move", key: "move" },
+  { icon: "rotate", name: "Rotate", tool: "rotate", key: "rotate" },
+  { icon: "scale", name: "Resize", tool: "scale", key: "scale", gap: true },
+  { icon: "box", name: "Block", tool: "block", key: "block" },
+  { icon: "extrude", name: "Pull face", tool: "extrude", key: "pull" },
   { icon: "bevel", name: "Bevel" },
   { icon: "loop", name: "Loop cut" },
-  { icon: "cut", name: "Cut", tool: "cut", key: "K", gap: true },
+  { icon: "cut", name: "Cut", tool: "cut", key: "cut", gap: true },
   { icon: "terrain", name: "Terrain" },
-  { icon: "entity", name: "Entity", tool: "entity" },
+  { icon: "entity", name: "Entity", tool: "entity", key: "entity" },
 ];
 
-const TIPS: Record<ToolName, string> = {
+const TIPS: Partial<Record<ToolName, string>> = {
   select: "Click to select, Shift adds. In a flat view, drag to move or to draw a frame.",
   move: "Drag an arrow. Hold Shift to move a copy.",
   rotate: "Drag a ring.",
@@ -46,6 +50,12 @@ const TIPS: Record<ToolName, string> = {
 
 const GRIDS = [1, 2, 4, 8, 16, 32, 64, 128, 256];
 const NEW_BLOCK = "dev/dev_measuregeneric01b";
+/** Working out what is behind each wall takes too long above this. */
+const MOST_WALLS = 1500;
+/** Beginner mode has no buttons for the rest, so their keys would only confuse. */
+const EASY_KEYS: ActionId[] = ["move", "rotate", "scale", "copy", "delete", "select", "frame", "fit", "views", "inside", "undo", "redo", "play"];
+
+export type Mode = "beginner" | "advanced";
 
 export function App() {
   const [layout, setLayout] = useState<ViewLayout>(() => (localStorage.getItem("view") === "four" ? "four" : "one"));
@@ -64,6 +74,20 @@ export function App() {
     material: NEW_BLOCK,
     entity: { class: "info_player_start", values: [["angles", "0 0 0"]] },
   });
+  const [mode, setMode] = useState<Mode>(() => (localStorage.getItem("mode") === "advanced" ? "advanced" : "beginner"));
+  const easy = mode === "beginner";
+  const [inside, setInside] = useState<Record<Mode, boolean>>(() => ({
+    beginner: localStorage.getItem("inside beginner") !== "no",
+    advanced: localStorage.getItem("inside advanced") === "yes",
+  }));
+  const [keySettings, setKeySettings] = useState(() => readKeys(localStorage.getItem("keys")));
+  const keymap = active(keySettings);
+  const [showKeys, setShowKeys] = useState(false);
+  const [guide, setGuide] = useState(true);
+  const [pulse, setPulse] = useState("");
+  const [played, setPlayed] = useState(false);
+  /** How many brushes the map had when it was opened. */
+  const [begun, setBegun] = useState(0);
   const [toolSurfaces, setToolSurfaces] = useState(false);
   const [floor, setFloor] = useState(true);
   const [busy, setBusy] = useState("");
@@ -170,6 +194,10 @@ export function App() {
         const opened = await job();
         show(opened, true);
         setFloor(grid || !opened.map.items.length);
+        setPlayed(false);
+        setBegun(opened.map.items.filter((i) => i.kind === "brush").length);
+        // The guide is for a first map, so a finished one starts without it.
+        setGuide(!opened.map.items.length && localStorage.getItem("guide") !== "off");
         change({ tool: "select", faces: false });
       }),
     [run, show, change],
@@ -184,10 +212,21 @@ export function App() {
       }),
     [leave, load],
   );
-  const create = useCallback(() => leave(() => void load(newMap, true).then(() => change({ tool: "block" }))), [leave, load, change]);
+  const create = useCallback(() => leave(() => void load(newMap, true).then(() => change({ tool: easy ? "room" : "block" }))), [leave, load, change, easy]);
 
   useEffect(() => localStorage.setItem("view", layout), [layout]);
   useEffect(() => localStorage.setItem("quality", quality), [quality]);
+  useEffect(() => localStorage.setItem("mode", mode), [mode]);
+  useEffect(() => localStorage.setItem("keys", JSON.stringify(keySettings)), [keySettings]);
+  useEffect(() => {
+    localStorage.setItem("inside beginner", inside.beginner ? "yes" : "no");
+    localStorage.setItem("inside advanced", inside.advanced ? "yes" : "no");
+  }, [inside]);
+  useEffect(() => {
+    if (!pulse) return;
+    const timer = setTimeout(() => setPulse(""), 3000);
+    return () => clearTimeout(timer);
+  }, [pulse]);
   useEffect(() => localStorage.setItem("panels", JSON.stringify(sizes)), [sizes]);
   useEffect(() => {
     if (message && !message.bad) {
@@ -223,6 +262,54 @@ export function App() {
     return () => void later.then((stop) => stop());
   }, []);
 
+  const play = useCallback(() => void startBuild(easy ? "quick" : quality, false), [startBuild, easy, quality]);
+  /** Everything a key can be set to. */
+  const act = (action: ActionId) => {
+    if (action === "views") return setLayout((l) => (l === "one" ? "four" : "one"));
+    if (!map) return;
+    const { keys, faces } = selection;
+    const step = (by: number) => setSettings((s) => ({ ...s, grid: GRIDS[Math.min(GRIDS.length - 1, Math.max(0, GRIDS.indexOf(s.grid) + by))] }));
+    switch (action) {
+      case "undo":
+      case "redo":
+        return undo(action === "redo");
+      case "finer":
+        return step(-1);
+      case "coarser":
+        return step(1);
+      case "move":
+      case "rotate":
+      case "scale":
+      case "copy":
+        return void view.current?.act(action);
+      case "pull":
+        return view.current?.act("pull") ? undefined : change({ tool: "extrude" });
+      case "delete":
+        return keys.length ? command({ do: "delete", keys }) : undefined;
+      case "select":
+      case "block":
+      case "cut":
+      case "entity":
+        return change({ tool: action, faces: action === "select" && settings.faces });
+      case "faces":
+        return change({ faces: !settings.faces, tool: "select" });
+      case "detail":
+        return keys.length ? command({ do: "tie", keys, class: "func_detail" }) : undefined;
+      case "untie":
+        return keys.length ? command({ do: "untie", keys }) : undefined;
+      case "hollow":
+        return keys.length ? command({ do: "hollow", keys, wall: 16 }) : undefined;
+      case "frame":
+        return keys.length || faces.length ? view.current?.frame(keys.length ? keys : faces.map((f) => f.key)) : undefined;
+      case "fit":
+        return view.current?.frame(null);
+      case "inside":
+        return setInside((i) => ({ ...i, [mode]: !i[mode] }));
+      case "snap":
+        return change({ snap: !settings.snap });
+    }
+  };
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (document.querySelector("dialog[open]")) return;
@@ -233,42 +320,30 @@ export function App() {
         if (what === false) return;
         e.preventDefault();
       };
+      if (view.current?.flying) return;
       if (e.ctrlKey && !e.altKey) {
         if (code === "KeyO") return used(e.repeat ? undefined : open());
         if (code === "KeyN") return used(e.repeat ? undefined : create());
         if (code === "KeyS") return used(e.repeat || !map ? undefined : void save(e.shiftKey));
-        if (letters) return;
-        if (code === "KeyZ") return used(undo(e.shiftKey));
-        if (code === "KeyY") return used(undo(true));
-        return;
       }
-      if (code === "F9") return used(e.repeat || !map ? undefined : void startBuild(quality, false));
+      const action = find(keymap, e);
+      if (action === "play") return used(e.repeat || !map ? undefined : play());
       if (letters || e.altKey) return;
       if (map && view.current?.key(e)) return e.preventDefault();
-      if (on?.closest("button, [role=separator]") && ["Space", "Enter", "Tab"].includes(code)) return;
-      if (code === "BracketLeft" || code === "BracketRight") {
-        const step = code === "BracketLeft" ? -1 : 1;
-        setSettings((s) => ({ ...s, grid: GRIDS[Math.min(GRIDS.length - 1, Math.max(0, GRIDS.indexOf(s.grid) + step))] }));
+      if (code === "Escape" && !e.repeat) {
+        if (selection.keys.length || selection.faces.length) setSelection(NOTHING);
+        else change({ tool: "select" });
         return;
       }
-      if (e.repeat) return;
-      const { keys, faces } = selection;
-      if (code === "Space") return used(setLayout((l) => (l === "one" ? "four" : "one")));
-      if (!map) return;
-      if (code === "Escape") {
-        if (keys.length || faces.length) setSelection(NOTHING);
-        else change({ tool: "select" });
-      } else if (code === "Home") view.current?.frame(null);
-      else if ((code === "KeyF" || code === "NumpadDecimal") && (keys.length || faces.length)) view.current?.frame(keys.length ? keys : faces.map((f) => f.key));
-      else if ((code === "Delete" || code === "KeyX") && keys.length) command({ do: "delete", keys });
-      else if (code === "KeyB") change({ tool: "block" });
-      else if (code === "KeyK") change({ tool: "cut" });
-      else if (code === "KeyE") change({ tool: "extrude" });
-      else if (code === "Tab" && (!on || on === document.body)) used(change({ faces: !settings.faces, tool: "select" }));
+      if (on?.closest("button, [role=separator]") && ["Space", "Enter", "Tab"].includes(code)) return;
+      if (code === "Tab" && on && on !== document.body) return;
+      if (!action || (easy && !EASY_KEYS.includes(action))) return;
+      e.preventDefault();
+      if (!e.repeat || ["undo", "redo", "finer", "coarser"].includes(action)) act(action);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [map, selection, settings.faces, open, create, save, undo, command, change, startBuild, quality]);
+  });
 
   const resize = useCallback((key: keyof PanelSizes, value: number) => setSizes((s) => ({ ...s, [key]: clampSize(key, value) })), []);
   const pickOne = useCallback(
@@ -279,7 +354,9 @@ export function App() {
   const frame = useCallback((key: number) => view.current?.frame([key]), []);
   const used = useMemo(() => map?.materials.filter((m) => !m.startsWith("tools/")) ?? [], [map]);
 
+  const prop = settings.entity.values.find(([k]) => k === "model")?.[1] ?? "";
   const useMaterial = (material: string, apply: boolean) => {
+    if (easy) return change({ material, tool: "paint", faces: false });
     change({ material });
     if (apply && (selection.keys.length || selection.faces.length)) command({ do: "paint", faces: selection.faces, keys: selection.keys, material });
   };
@@ -312,15 +389,68 @@ export function App() {
     if (p.leak) view.current?.frameLeak();
     else if (p.keys.length) view.current?.frame(p.keys);
   };
+  const pickTool = (tool: ToolName) => {
+    // Until you pick a prop there is nothing to place.
+    if (tool !== "room" && !["select", "move", "rotate", "scale"].includes(tool)) setSelection(NOTHING);
+    if (tool === "entity" && !prop) return change({ tool, faces: false, entity: { class: "", values: [] } });
+    change({ tool, faces: false });
+  };
+  const switchMode = (next: Mode) => {
+    if (next === mode) return;
+    setMode(next);
+    setShowKeys(false);
+    // Both modes show the same map. Only a tool the other one does not have is put away.
+    const known = next === "beginner" ? !!easyTool(settings.tool) : TOOLS.some((t) => t.tool === settings.tool);
+    change({ faces: false, tool: known && settings.tool !== "entity" ? settings.tool : "select" });
+    if (selection.faces.length) setSelection(NOTHING);
+  };
+  const showMe = (step: Step) => {
+    if (!map) return create();
+    if (step.tool) pickTool(step.tool);
+    setPulse(step.tool ?? step.id);
+  };
   const addFor = (name: string) => {
+    if (easy && name.startsWith("info_player")) return pickTool("player");
+    if (easy && name.startsWith("light")) return pickTool("light");
     const c = classes.find((c) => c.name === name);
     if (c) useEntity(c);
   };
 
+  useEffect(() => {
+    if (building.playing) setPlayed(true);
+  }, [building.playing]);
+
   const { tool } = settings;
-  const prop = settings.entity.values.find(([k]) => k === "model")?.[1] ?? "";
+  const walls = useMemo(() => map?.items.filter((i) => i.kind === "brush" && i.parent === null).length ?? 0, [map]);
+  const keyFor = (id: ActionId) => (label(keymap, id) ? ` (${label(keymap, id)})` : "");
+  const shelf = !easy ? "all" : !map ? null : tool === "paint" ? ("Materials" as const) : tool === "entity" ? ("Props" as const) : null;
+  const viewButtons = (
+    <div className="group" role="group" aria-label="View layout">
+      <button aria-pressed={layout === "one"} onClick={() => setLayout("one")} title={`One 3D view${keyFor("views")}`}>
+        <Icon name="one" /> 3D
+      </button>
+      <button aria-pressed={layout === "four"} onClick={() => setLayout("four")} title={`3D and three flat views${keyFor("views")}`}>
+        <Icon name="four" /> Four views
+      </button>
+    </div>
+  );
+  const insideButton = (
+    <button
+      aria-pressed={inside[mode] && walls <= MOST_WALLS}
+      disabled={!map || walls > MOST_WALLS}
+      onClick={() => setInside({ ...inside, [mode]: !inside[mode] })}
+      title={walls > MOST_WALLS ? "This map is too big for it" : `Look past outer walls and ceilings into the rooms${keyFor("inside")}`}
+    >
+      See inside
+    </button>
+  );
+  const fitButton = (
+    <button disabled={!map} onClick={() => view.current?.frame(null)} title={`See the whole map${keyFor("fit")}`}>
+      <Icon name="fit" /> Fit map
+    </button>
+  );
   return (
-    <div className="app" style={{ gridTemplateColumns: `minmax(0, 1fr) 4px ${sizes.right}px` }}>
+    <div className={`app ${mode}`} style={{ gridTemplateColumns: easy ? "172px minmax(0, 1fr) 300px" : `minmax(0, 1fr) 4px ${sizes.right}px` }}>
       <header className="top">
         <Icon name="box" size={18} />
         <strong>GMod Map Editor</strong>
@@ -339,10 +469,10 @@ export function App() {
           </button>
         </div>
         <div className="group">
-          <button onClick={() => undo(false)} disabled={!about?.undo} aria-label="Undo" title={about?.undo ? `Undo: ${about.undo} (Ctrl+Z)` : "Nothing to undo"}>
+          <button onClick={() => undo(false)} disabled={!about?.undo} aria-label="Undo" title={about?.undo ? `Undo: ${about.undo}${keyFor("undo")}` : "Nothing to undo"}>
             <Icon name="undo" size={14} />
           </button>
-          <button onClick={() => undo(true)} disabled={!about?.redo} aria-label="Redo" title={about?.redo ? `Redo: ${about.redo} (Ctrl+Y)` : "Nothing to redo"}>
+          <button onClick={() => undo(true)} disabled={!about?.redo} aria-label="Redo" title={about?.redo ? `Redo: ${about.redo}${keyFor("redo")}` : "Nothing to redo"}>
             <Icon name="redo" size={14} />
           </button>
         </div>
@@ -351,72 +481,82 @@ export function App() {
         </span>
         {about?.changed && <span className="dirty">Not saved</span>}
         <span className="space" />
+        {!easy && (
+          <button aria-pressed={showKeys} onClick={() => setShowKeys(!showKeys)} title="Choose Blender keys, Hammer keys or your own">
+            <Icon name="keys" size={14} /> Keys
+          </button>
+        )}
+        <div className="group" role="group" aria-label="Mode">
+          <button aria-pressed={easy} onClick={() => switchMode("beginner")} title="Named tools, a guide, and the settings people change most">
+            Beginner
+          </button>
+          <button aria-pressed={!easy} onClick={() => switchMode("advanced")} title="Every tool and every setting">
+            Advanced
+          </button>
+        </div>
         <div className="group">
-          <button className="primary" disabled={!map || !game?.gmod || !!building.step} onClick={() => void building.start(quality, false)} title="Build the map and open it in Garry's Mod (F9)">
+          <button className={`primary ${pulse === "play" ? "pulse" : ""}`} disabled={!map || !game?.gmod || !!building.step} onClick={play} title={`Build the map and open it in Garry's Mod${keyFor("play")}`}>
             <Icon name="play" size={12} /> Play in GMod
           </button>
-          <select value={quality} aria-label="Build quality" title="Quick is for trying things out. Best takes much longer and looks better." onChange={(e) => setQuality(e.target.value as Quality)}>
-            <option value="quick">Quick</option>
-            <option value="best">Best light</option>
-          </select>
+          {!easy && (
+            <select value={quality} aria-label="Build quality" title="Quick is for trying things out. Best takes much longer and looks better." onChange={(e) => setQuality(e.target.value as Quality)}>
+              <option value="quick">Quick</option>
+              <option value="best">Best light</option>
+            </select>
+          )}
         </div>
       </header>
 
+      {easy && <Rail tool={tool} disabled={!map} pulse={pulse} onPick={pickTool} />}
       <main className="left">
         <section className="panel view" aria-label="Map view">
           {/* A mouse click must not leave focus on a button, or Space would press it again. */}
-          <div className="bar options" onMouseDown={(e) => (e.target as HTMLElement).closest("select, input") || e.preventDefault()}>
-            <div className="group" role="group" aria-label="View layout">
-              <button aria-pressed={layout === "one"} onClick={() => setLayout("one")} title="One 3D view (Space)">
-                <Icon name="one" /> 3D
+          {!easy && (
+            <div className="bar options" onMouseDown={(e) => (e.target as HTMLElement).closest("select, input") || e.preventDefault()}>
+              {viewButtons}
+              <div className="group" role="group" aria-label="What clicks select">
+                <button aria-pressed={!settings.faces} disabled={!map} onClick={() => change({ faces: false })} title={`Select whole things${keyFor("faces")}`}>
+                  Objects
+                </button>
+                <button aria-pressed={settings.faces} disabled={!map} onClick={() => change({ faces: true, tool: "select" })} title={`Select single faces${keyFor("faces")}`}>
+                  Faces
+                </button>
+              </div>
+              <button aria-pressed={settings.snap} disabled={!map} onClick={() => change({ snap: !settings.snap })} title={`Snap to the grid${keyFor("snap")}`}>
+                Snap
               </button>
-              <button aria-pressed={layout === "four"} onClick={() => setLayout("four")} title="3D and three flat views (Space)">
-                <Icon name="four" /> Four views
-              </button>
-            </div>
-            <div className="group" role="group" aria-label="What clicks select">
-              <button aria-pressed={!settings.faces} disabled={!map} onClick={() => change({ faces: false })} title="Select whole things (Tab)">
-                Objects
-              </button>
-              <button aria-pressed={settings.faces} disabled={!map} onClick={() => change({ faces: true, tool: "select" })} title="Select single faces (Tab)">
-                Faces
-              </button>
-            </div>
-            <button aria-pressed={settings.snap} disabled={!map} onClick={() => change({ snap: !settings.snap })} title="Snap to the grid">
-              Snap
-            </button>
-            <select value={settings.grid} disabled={!map} aria-label="Grid size" title="Grid size ( [ and ] )" onChange={(e) => change({ grid: Number(e.target.value) })}>
-              {GRIDS.map((g) => (
-                <option key={g} value={g}>
-                  Grid {g}
-                </option>
-              ))}
-            </select>
-            {map && ["move", "rotate", "scale"].includes(tool) && (
-              <button aria-pressed={settings.textureLock} onClick={() => change({ textureLock: !settings.textureLock })} title="Textures move and stretch along with the brush">
-                Texture lock
-              </button>
-            )}
-            {map && tool === "entity" && prop && (
-              <select value={settings.entity.class} aria-label="Kind of prop" onChange={(e) => change({ entity: { ...settings.entity, class: e.target.value } })}>
-                {["prop_static", "prop_physics", "prop_dynamic"].map((c) => (
-                  <option key={c}>{c}</option>
+              <select value={settings.grid} disabled={!map} aria-label="Grid size" title={`Grid size${keyFor("finer")}${keyFor("coarser")}`} onChange={(e) => change({ grid: Number(e.target.value) })}>
+                {GRIDS.map((g) => (
+                  <option key={g} value={g}>
+                    Grid {g}
+                  </option>
                 ))}
               </select>
-            )}
-            {map && <span className="tip" title={TIPS[tool]}>{tool === "entity" ? `${fileName(prop) || settings.entity.class}: ${TIPS.entity}` : TIPS[tool]}</span>}
-            <span className="space" />
-            <button aria-pressed={floor} onClick={() => setFloor(!floor)} title="Show the ground grid">
-              Ground
-            </button>
-            <button aria-pressed={toolSurfaces} disabled={!map} onClick={() => setToolSurfaces(!toolSurfaces)} title="Show clips, triggers, sky and other surfaces players never see">
-              Tool surfaces
-            </button>
-            <button disabled={!map} onClick={() => view.current?.frame(null)} title="See the whole map (Home)">
-              <Icon name="fit" /> Fit map
-            </button>
-          </div>
-          <div className="stage">
+              {map && ["move", "rotate", "scale"].includes(tool) && (
+                <button aria-pressed={settings.textureLock} onClick={() => change({ textureLock: !settings.textureLock })} title="Textures move and stretch along with the brush">
+                  Texture lock
+                </button>
+              )}
+              {map && tool === "entity" && prop && (
+                <select value={settings.entity.class} aria-label="Kind of prop" onChange={(e) => change({ entity: { ...settings.entity, class: e.target.value } })}>
+                  {["prop_static", "prop_physics", "prop_dynamic"].map((c) => (
+                    <option key={c}>{c}</option>
+                  ))}
+                </select>
+              )}
+              {map && <span className="tip" title={TIPS[tool]}>{tool === "entity" ? `${fileName(prop) || settings.entity.class}: ${TIPS.entity}` : TIPS[tool]}</span>}
+              <span className="space" />
+              <button aria-pressed={floor} onClick={() => setFloor(!floor)} title="Show the ground grid">
+                Ground
+              </button>
+              <button aria-pressed={toolSurfaces} disabled={!map} onClick={() => setToolSurfaces(!toolSurfaces)} title="Show clips, triggers, sky and other surfaces players never see">
+                Tool surfaces
+              </button>
+              {insideButton}
+              {fitButton}
+            </div>
+          )}
+          <div className={`stage ${layout}`}>
             <ViewportPanel
               layout={layout}
               shown={shown}
@@ -424,27 +564,40 @@ export function App() {
               settings={settings}
               toolSurfaces={toolSurfaces}
               floor={floor}
+              inside={inside[mode]}
               view={view}
               onPointer={setPointer}
               onSelect={setSelection}
               onCommand={command}
               onLoad={setMissing}
             />
-            <div className="tools" role="toolbar" aria-label="Tools" aria-orientation="vertical" onMouseDown={(e) => e.preventDefault()}>
-              {TOOLS.map((t) => (
-                <button
-                  key={t.name}
-                  disabled={!t.tool || !map}
-                  aria-pressed={!!map && t.tool === tool}
-                  className={t.gap ? "gap" : ""}
-                  aria-label={t.name}
-                  title={t.tool ? `${t.name}${t.key ? ` (${t.key})` : ""}` : `${t.name}: not built yet`}
-                  onClick={() => change({ tool: t.tool!, faces: t.tool === "select" && settings.faces })}
-                >
-                  <Icon name={t.icon} />
-                </button>
-              ))}
-            </div>
+            {easy && map && <p className="say">{tool === "entity" && prop ? `Click where the ${fileName(prop).replace(/\.mdl$/, "").replaceAll("_", " ")} should go` : easyTool(tool)?.tip}</p>}
+            {easy && (
+              <div className="corner" onMouseDown={(e) => e.preventDefault()}>
+                {viewButtons}
+                {insideButton}
+                {fitButton}
+                {!guide && <button onClick={() => (localStorage.setItem("guide", "on"), setGuide(true))}><Icon name="help" /> Guide</button>}
+              </div>
+            )}
+            {showKeys && !easy && <KeysPanel settings={keySettings} onChange={setKeySettings} onClose={() => setShowKeys(false)} />}
+            {!easy && (
+              <div className="tools" role="toolbar" aria-label="Tools" aria-orientation="vertical" onMouseDown={(e) => e.preventDefault()}>
+                {TOOLS.map((t) => (
+                  <button
+                    key={t.name}
+                    disabled={!t.tool || !map}
+                    aria-pressed={!!map && t.tool === tool}
+                    className={t.gap ? "gap" : ""}
+                    aria-label={t.name}
+                    title={t.tool ? `${t.name}${t.key ? keyFor(t.key) : ""}` : `${t.name}: not built yet`}
+                    onClick={() => change({ tool: t.tool!, faces: t.tool === "select" && settings.faces })}
+                  >
+                    <Icon name={t.icon} />
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="notes">
               {message && (
                 <p className={message.bad ? "note bad" : "note"} role={message.bad ? "alert" : "status"}>
@@ -498,7 +651,7 @@ export function App() {
                 </p>
               ))}
             </div>
-            <BuildCard build={building} onGoTo={goTo} onAdd={addFor} onPlayAnyway={() => void building.start(quality, true)} />
+            <BuildCard build={building} onGoTo={goTo} onAdd={addFor} onPlayAnyway={() => void building.start(easy ? "quick" : quality, true)} showLog={!easy} />
             {!map && !busy && (
               <div className="welcome">
                 <button onClick={create}>
@@ -512,50 +665,74 @@ export function App() {
             )}
           </div>
         </section>
-        <Splitter name="asset shelf" axis="y" value={sizes.shelf} dir={-1} reset={DEFAULT_SIZES.shelf} onChange={(v) => resize("shelf", v)} />
-        <section className="panel" style={{ height: sizes.shelf, flex: "none" }} aria-label="Assets">
-          <Shelf
-            version={assets}
-            classes={classes}
-            used={used}
-            material={settings.material}
-            entity={tool === "entity" ? settings.entity.class : ""}
-            prop={tool === "entity" ? prop : ""}
-            onMaterial={useMaterial}
-            onProp={(p) => void useProp(p)}
-            onEntity={useEntity}
-          />
-        </section>
+        {shelf && (
+          <>
+            <Splitter name="asset shelf" axis="y" value={sizes.shelf} dir={-1} reset={DEFAULT_SIZES.shelf} onChange={(v) => resize("shelf", v)} />
+            <section className="panel" style={{ height: sizes.shelf, flex: "none" }} aria-label="Assets">
+              <Shelf
+                version={assets}
+                only={shelf === "all" ? undefined : shelf}
+                classes={classes}
+                used={used}
+                material={settings.material}
+                entity={tool === "entity" ? settings.entity.class : ""}
+                prop={tool === "entity" ? prop : ""}
+                onMaterial={useMaterial}
+                onProp={(p) => void useProp(p)}
+                onEntity={useEntity}
+              />
+            </section>
+          </>
+        )}
       </main>
 
-      <Splitter name="side panels" axis="x" value={sizes.right} dir={-1} reset={DEFAULT_SIZES.right} onChange={(v) => resize("right", v)} />
+      {easy ? (
+        <aside className="right">
+          {guide && <Guide steps={steps(map, about?.done ?? [], begun, played)} onShow={showMe} onHide={() => (localStorage.setItem("guide", "off"), setGuide(false))} />}
+          {map && <EasyPanel map={map} selection={selection} classes={classes} material={settings.material} onCommand={command} onTexture={() => pickTool("paint")} />}
+        </aside>
+      ) : (
+        <>
+          <Splitter name="side panels" axis="x" value={sizes.right} dir={-1} reset={DEFAULT_SIZES.right} onChange={(v) => resize("right", v)} />
 
-      <aside className="right">
-        <section className="panel" style={{ height: sizes.outliner, flex: "0 1 auto" }} aria-label="Outliner">
-          <div className="bar title">
-            <Icon name="list" /> Outliner
-          </div>
-          {map ? <Outliner map={map} selected={selection.keys} onSelect={pickOne} onFrame={frame} /> : <p className="empty">Everything in the map will be listed here.</p>}
-        </section>
-        <Splitter name="outliner" axis="y" value={sizes.outliner} dir={1} reset={DEFAULT_SIZES.outliner} onChange={(v) => resize("outliner", v)} />
-        <section className="panel grow" aria-label="Properties">
-          <div className="bar title">
-            <Icon name="box" /> Properties
-          </div>
-          {map ? (
-            <Properties map={map} selection={selection} classes={classes} material={settings.material} textureLock={settings.textureLock} onCommand={command} />
-          ) : (
-            <p className="empty">Nothing selected.</p>
-          )}
-        </section>
-      </aside>
+          <aside className="right">
+            <section className="panel" style={{ height: sizes.outliner, flex: "0 1 auto" }} aria-label="Outliner">
+              <div className="bar title">
+                <Icon name="list" /> Outliner
+              </div>
+              {map ? <Outliner map={map} selected={selection.keys} onSelect={pickOne} onFrame={frame} /> : <p className="empty">Everything in the map will be listed here.</p>}
+            </section>
+            <Splitter name="outliner" axis="y" value={sizes.outliner} dir={1} reset={DEFAULT_SIZES.outliner} onChange={(v) => resize("outliner", v)} />
+            <section className="panel grow" aria-label="Properties">
+              <div className="bar title">
+                <Icon name="box" /> Properties
+              </div>
+              {map ? (
+                <Properties map={map} selection={selection} classes={classes} material={settings.material} textureLock={settings.textureLock} onCommand={command} />
+              ) : (
+                <p className="empty">Nothing selected.</p>
+              )}
+            </section>
+          </aside>
+        </>
+      )}
 
       <footer className="status">
         <span><b>Hold right mouse + WASD</b> Fly</span>
         <span><b>Middle mouse</b> Turn</span>
-        <span><b>G R S</b> Move, turn, resize</span>
-        <span><b>X Y Z</b> Lock to an axis</span>
-        <span><b>F</b> Go to selected</span>
+        {easy ? (
+          <>
+            <span><b>Wheel</b> Zoom</span>
+            <span><b>{label(keymap, "undo")}</b> Undo</span>
+            <span><b>{label(keymap, "play")}</b> Play</span>
+          </>
+        ) : (
+          <>
+            <span><b>{[label(keymap, "move"), label(keymap, "rotate"), label(keymap, "scale")].join(" ")}</b> Move, turn, resize</span>
+            <span><b>X Y Z</b> Lock to an axis</span>
+            <span><b>{label(keymap, "frame")}</b> Go to selected</span>
+          </>
+        )}
         <span className="space" />
         <span className="pointer">{pointer}</span>
         {map && <Loading game={game} loaded={missing} />}

@@ -2,7 +2,7 @@
 
 A free, open source map editor for Garry's Mod. The name is a placeholder.
 
-**Very early.** It opens, builds and changes maps with your game's textures and props, compiles them and opens them in Garry's Mod.
+**Very early.** It opens, builds and changes maps with your game's textures and props, compiles them and opens them in Garry's Mod. Beginner mode guides you through a first map. Advanced mode has every tool, with Blender keys, Hammer keys or your own.
 
 ## Run it
 You need Windows, [Rust](https://rustup.rs), Node.js 24 and Visual Studio Build Tools (C++).
