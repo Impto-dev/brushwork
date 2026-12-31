@@ -3,7 +3,7 @@
 use crate::look::{number, words};
 use crate::{ask, lock, Desk, Game, Job, Reply};
 use ask::Asset;
-use content::{fgd::Class, look::picture, model::Model};
+use content::{fgd::Class, look::picture, model::Model, Origin};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
@@ -59,6 +59,13 @@ pub fn find(desk: &Desk, ask: ask::Find, _: &Job) -> Result<Reply, String> {
             }
         } else if let Some(t) = picture(&content, name, 64) {
             let _ = write!(out, " {}x{}", t.width, t.height);
+        }
+        let file = match models {
+            true => name.clone(),
+            false => format!("materials/{name}.vmt"),
+        };
+        if let Some(Origin::Mounted(game)) = content.origin(&file) {
+            let _ = write!(out, ", players need {}", content::game_name(game));
         }
     }
     let picture = (ask.pictures && !shown.is_empty())

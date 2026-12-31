@@ -55,6 +55,40 @@ fn reads_addons_plain_and_squeezed() {
 }
 
 #[test]
+fn games_ticked_in_garrys_mod_are_used() {
+    let f = folder("ticked");
+    let put = |path: &str, data: &str| {
+        let to = f.join(path);
+        fs::create_dir_all(to.parent().unwrap()).unwrap();
+        fs::write(to, data).unwrap();
+    };
+    let cfg = "GarrysMod/garrysmod/cfg/mountdepots.txt";
+    put(
+        cfg,
+        "\"gamedepotsystem\" { \"hl2\" \"1\" \"zz_one\" \"1\" \"zz_off\" \"0\" \"zz_gone\" \"1\" \"../up\" \"1\" }",
+    );
+    put("GarrysMod/garrysmod/materials/mine.vmt", "mine");
+    put("GarrysMod/sourceengine/materials/z.vmt", "game");
+    for (folder, inside) in [("Game One/zz_one", "a"), ("Off/zz_off", "b"), ("up", "c")] {
+        put(&format!("{folder}/gameinfo.txt"), "");
+        put(&format!("{folder}/materials/{inside}.vmt"), "old");
+    }
+    put("Game One/zz_one/materials/z.vmt", "other");
+    put("Game One/zz_one_dlc1/materials/a.vmt", "one");
+    put("Game One/zz_one_dlc2/materials/a.vmt", "two");
+    let c = Content::game(&f.join("GarrysMod"));
+    // Garry's Mod first, then other games, then what the player put there.
+    assert_eq!(c.list("materials", ".vmt"), ["z", "a", "mine"]);
+    let text = |p: &str| c.read(p).map(|d| String::from_utf8(d).unwrap());
+    assert_eq!(text("materials/a.vmt").as_deref(), Some("two"));
+    assert_eq!(text("materials/z.vmt").as_deref(), Some("game"));
+    let owner = c.origin("materials/a.vmt").unwrap();
+    assert_eq!(*owner, content::Origin::Mounted("zz_one".into()));
+    assert_eq!(c.read_addon("materials/a.vmt"), None);
+    fs::remove_dir_all(f).unwrap();
+}
+
+#[test]
 fn a_map_cannot_read_files_outside_the_game() {
     let f = folder("outside");
     fs::create_dir_all(f.join("game")).unwrap();

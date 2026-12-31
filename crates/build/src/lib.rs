@@ -81,9 +81,10 @@ pub fn build(
     fs::write(file("vmf"), map.to_bytes()).map_err(write)?;
     let packed = s.folder.join("workshop");
     out.packed = extra::collect(&scene, content, &packed).map_err(write)?;
+    let game = extra::game(s.gmod, content, s.folder).map_err(write)?;
 
     let run = |tool: &str, args: &[&str], out: &mut Outcome, step| {
-        run(s, tool, args, stop, &|n| progress(step, n)).map(|(text, ok)| {
+        run(s, &game, tool, args, stop, &|n| progress(step, n)).map(|(text, ok)| {
             log::read(&text, &scene, &mut out.problems);
             out.log += &text;
             if !ok && !out.problems.iter().any(|p| p.level == Level::Stop) {
@@ -144,6 +145,7 @@ pub fn build(
 /// Runs one compiler. Returns what it wrote and whether it finished well.
 fn run(
     s: &Settings,
+    game: &Path,
     tool: &str,
     args: &[&str],
     stop: &AtomicBool,
@@ -165,7 +167,7 @@ fn run(
         .args(["-low", "-novconfig", "-threads", &threads])
         .args(args)
         .arg("-game")
-        .arg(s.gmod.join("garrysmod"))
+        .arg(game)
         .arg(s.name)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

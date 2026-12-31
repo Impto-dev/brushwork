@@ -228,7 +228,7 @@ fn groups(content: &Content, files: &BTreeMap<String, BTreeSet<u32>>) -> Vec<Gro
                     .addon_title(&id)
                     .unwrap_or_else(|| format!("Workshop addon {id}")),
                 Whose::Server => "From a server you joined".into(),
-                Whose::Game => game(&id),
+                Whose::Game => content::game_name(&id),
             };
             (name, number, Vec::new())
         });
@@ -248,21 +248,6 @@ fn groups(content: &Content, files: &BTreeMap<String, BTreeSet<u32>>) -> Vec<Gro
         }
     });
     whole.collect()
-}
-
-fn game(folder: &str) -> String {
-    match folder {
-        "cstrike" => "Counter-Strike: Source".into(),
-        "tf" => "Team Fortress 2".into(),
-        "ep2" => "Half-Life 2: Episode Two".into(),
-        "episodic" => "Half-Life 2: Episode One".into(),
-        "hl2" => "Half-Life 2".into(),
-        "hl2mp" => "Half-Life 2: Deathmatch".into(),
-        "dod" => "Day of Defeat: Source".into(),
-        "portal" => "Portal".into(),
-        "left4dead2" => "Left 4 Dead 2".into(),
-        other => other.into(),
-    }
 }
 
 fn count(files: &[&String]) -> String {

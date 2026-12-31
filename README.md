@@ -18,6 +18,9 @@ npx pnpm@10.34.8 dev
 
 **Terrain** makes hills, peaks, a valley, an island or a crater in one go, or takes the shape of a picture: light is high, dark is low. On an empty map it adds sky, sun and a player start, so you can play it right away. After that you shape it with a brush, paint it with two textures, and lay footpaths, roads and riverbeds over it. In Advanced, **Make terrain** turns any flat side with four corners into land.
 
+## Use props from your other games
+Garry's Mod can use the content of other games you own, such as Left 4 Dead 2, Portal 2 or Day of Defeat: Source. Install the game, tick it in Garry's Mod (the controller icon at the bottom right of the main menu) and start Brushwork again. Its textures and props are then in the lists, and maps with them compile. Players need that game too, or they see purple squares and red ERROR signs. Brushwork never packs these files, because the Workshop rules forbid it.
+
 ## Share a map
 **Share** builds the map with the best light, lists what goes along, takes the picture and uploads it with Garry's Mod's own tools. A new upload is hidden until you make it public on Steam. Things from someone else's Workshop addon stay out unless you choose to pack them. An AI can't upload.
 

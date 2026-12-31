@@ -127,11 +127,6 @@ impl Pack {
         self.files.is_empty()
     }
 
-    /// Part of a game, not an addon.
-    pub fn from_game(&self) -> bool {
-        self.path.extension().is_some_and(|e| e == "vpk")
-    }
-
     pub fn is_squeezed(&self) -> bool {
         self.unpack_to.is_some()
     }

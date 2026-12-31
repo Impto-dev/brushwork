@@ -21,6 +21,7 @@ use std::sync::Arc;
 #[derive(Default, Clone)]
 pub struct Content {
     layers: Vec<Arc<Layer>>,
+    games: Vec<(String, PathBuf)>,
 }
 
 struct Layer {
@@ -44,7 +45,7 @@ pub enum Origin {
     Folder(String),
     /// A Workshop addon, by its number.
     Workshop(String),
-    /// Another game the player owns, by its folder.
+    /// Another game the player owns, by its folder. Its files may never go into a map.
     Mounted(String),
     /// Came from a server the player joined.
     Download,
@@ -117,6 +118,11 @@ impl Content {
             })
     }
 
+    /// Folders of other games that are used, with the short name of the game.
+    pub fn games(&self) -> &[(String, PathBuf)] {
+        &self.games
+    }
+
     /// The game was not found.
     pub fn is_empty(&self) -> bool {
         self.layers.is_empty()
@@ -130,12 +136,14 @@ impl Content {
         })
     }
 
-    /// The same, but nothing when the file the game would use comes with the game itself.
+    /// The same, but nothing when the file the game would use comes with this or another game.
     pub fn read_addon(&self, path: &str) -> Option<Vec<u8>> {
         let path = tidy(path)?;
-        match &self.holder(&path)?.place {
-            Place::Pack(p) if !p.from_game() => p.read(&path),
-            _ => None,
+        let layer = self.holder(&path)?;
+        match &layer.place {
+            _ if matches!(layer.origin, Origin::Game | Origin::Mounted(_)) => None,
+            Place::Pack(p) => p.read(&path),
+            Place::Folder(_) => None,
         }
     }
 
@@ -144,7 +152,7 @@ impl Content {
     }
 
     /// Every file in `folder` with this ending, without the folder and the ending. What comes
-    /// with the game goes before what addons bring.
+    /// with the game goes first, then other games, then what addons bring.
     pub fn list(&self, folder: &str, ending: &str) -> Vec<String> {
         fn walk(at: &Path, name: &str, depth: usize, out: &mut Vec<String>) {
             for e in fs::read_dir(at).into_iter().flatten().flatten() {
@@ -157,26 +165,35 @@ impl Content {
                 }
             }
         }
-        let (mut games, mut all) = (Vec::new(), Vec::new());
+        let mut found = [Vec::new(), Vec::new(), Vec::new()];
         for l in &self.layers {
+            let to = match l.origin {
+                Origin::Game => &mut found[0],
+                Origin::Mounted(_) => &mut found[1],
+                _ => &mut found[2],
+            };
             match &l.place {
-                Place::Folder(f) => walk(&f.join(folder), "", 0, &mut all),
+                Place::Folder(f) => walk(&f.join(folder), "", 0, to),
                 Place::Pack(p) => {
                     let inside = p
                         .names()
                         .filter_map(|n| n.strip_prefix(folder)?.strip_prefix('/'));
-                    let to = if p.from_game() { &mut games } else { &mut all };
                     to.extend(inside.map(String::from));
                 }
             }
         }
-        let names = |found: Vec<String>| {
-            let names = found.iter().filter_map(|n| n.strip_suffix(ending));
-            names.map(String::from).collect::<BTreeSet<_>>()
-        };
-        let (games, all) = (names(games), names(all));
-        let rest: Vec<String> = all.difference(&games).cloned().collect();
-        games.into_iter().chain(rest).collect()
+        let mut seen = BTreeSet::new();
+        let mut out = Vec::new();
+        for mut names in found {
+            names.retain_mut(|n| {
+                let stem = n.strip_suffix(ending).map(str::len);
+                n.truncate(stem.unwrap_or(0));
+                stem.is_some() && seen.insert(n.clone())
+            });
+            names.sort_unstable();
+            out.append(&mut names);
+        }
+        out
     }
 
     /// Everything that comes with the game, without Workshop addons.
@@ -203,9 +220,9 @@ impl Content {
             c.try_pack(Pack::vpk(&vpk), Origin::Game);
         }
         c.folder(engine, Origin::Game);
-        for folder in mounted(&game.join("cfg/mount.cfg")) {
-            let name = folder.file_name().unwrap_or_default().to_string_lossy();
-            let origin = Origin::Mounted(name.into());
+        c.games = mounted(gmod);
+        for (name, folder) in c.games.clone() {
+            let origin = Origin::Mounted(name);
             for vpk in vpks(&folder) {
                 c.try_pack(Pack::vpk(&vpk), origin.clone());
             }
@@ -255,27 +272,86 @@ fn vpks(folder: &Path) -> Vec<PathBuf> {
     all
 }
 
-/// Extra games listed by the player.
-fn mounted(file: &Path) -> Vec<PathBuf> {
-    let Some(doc) = fs::read(file)
-        .ok()
-        .and_then(|d| vmf::Document::parse(&d).ok())
-    else {
-        return Vec::new();
+/// Folders of the other games the player uses in Garry's Mod: those written in `mount.cfg`, and
+/// those ticked in the game's own list. A ticked game that is not installed is left out.
+fn mounted(gmod: &Path) -> Vec<(String, PathBuf)> {
+    let pairs = |file: &str, block: &str| {
+        let doc = fs::read(gmod.join("garrysmod/cfg").join(file)).ok();
+        let doc = doc.and_then(|d| vmf::Document::parse(&d).ok());
+        let blocks = doc.iter().flat_map(|d| d.blocks(block));
+        let pairs = blocks.flat_map(|b| b.pairs().map(|(k, v)| (k.to_string(), v.to_string())));
+        pairs.collect::<Vec<_>>()
     };
-    let blocks = doc.blocks("mountcfg");
-    blocks
-        .flat_map(|b| b.pairs().map(|(_, v)| PathBuf::from(v)))
-        .collect()
+    let mut all: Vec<(String, PathBuf)> = pairs("mount.cfg", "mountcfg")
+        .into_iter()
+        .map(|(_, v)| PathBuf::from(v))
+        .map(|f| {
+            let name = f.file_name().unwrap_or_default().to_string_lossy();
+            (name.to_lowercase(), f)
+        })
+        .collect();
+    // Half-Life 2 comes with Garry's Mod.
+    let mut ticked = pairs("mountdepots.txt", "gamedepotsystem");
+    ticked.retain(|(name, on)| on != "0" && name != "hl2" && tidy(name).as_ref() == Some(name));
+    if ticked.is_empty() {
+        return all;
+    }
+    let mut homes: Vec<PathBuf> = gmod.parent().map(sorted).unwrap_or_default();
+    for library in libraries() {
+        homes.extend(sorted(&library.join("steamapps/common")));
+    }
+    for (name, _) in ticked {
+        let Some(home) = homes
+            .iter()
+            .find(|h| h.join(&name).join("gameinfo.txt").is_file())
+        else {
+            continue;
+        };
+        // Newer files are in folders beside it, and win.
+        let mut more = sorted(home);
+        more.retain(|f| {
+            let folder = f.file_name().unwrap_or_default().to_string_lossy();
+            let folder = folder.to_lowercase();
+            folder.starts_with(&format!("{name}_dlc"))
+                || (folder == "update" && name.starts_with("left4dead"))
+        });
+        let folders = more.into_iter().rev().chain([home.join(&name)]);
+        all.extend(folders.map(|f| (name.clone(), f)));
+    }
+    all
+}
+
+/// What people call the game in this folder.
+pub fn game_name(folder: &str) -> String {
+    match folder {
+        "cstrike" => "Counter-Strike: Source".into(),
+        "tf" => "Team Fortress 2".into(),
+        "ep2" => "Half-Life 2: Episode Two".into(),
+        "episodic" => "Half-Life 2: Episode One".into(),
+        "hl2" => "Half-Life 2".into(),
+        "hl2mp" => "Half-Life 2: Deathmatch".into(),
+        "dod" => "Day of Defeat: Source".into(),
+        "portal" => "Portal".into(),
+        "portal2" => "Portal 2".into(),
+        "left4dead" => "Left 4 Dead".into(),
+        "left4dead2" => "Left 4 Dead 2".into(),
+        "hl1" => "Half-Life: Source".into(),
+        "hl1mp" => "Half-Life Deathmatch: Source".into(),
+        "swarm" => "Alien Swarm".into(),
+        "bms" => "Black Mesa".into(),
+        other => other.into(),
+    }
 }
 
 pub fn is_gmod(folder: &Path) -> bool {
     folder.join("garrysmod/garrysmod_dir.vpk").is_file()
 }
 
-/// Looks through every Steam library for Garry's Mod.
-pub fn find_gmod() -> Option<PathBuf> {
-    let steam = steam_folder()?;
+/// Every folder Steam installs games in.
+fn libraries() -> Vec<PathBuf> {
+    let Some(steam) = steam_folder() else {
+        return Vec::new();
+    };
     let list = fs::read(steam.join("steamapps/libraryfolders.vdf")).ok();
     let list = list.and_then(|d| vmf::Document::parse(&d).ok());
     let mut libraries = vec![steam];
@@ -287,8 +363,13 @@ pub fn find_gmod() -> Option<PathBuf> {
             libraries.push(library.replace("\\\\", "\\").into());
         }
     }
-    let games = libraries
-        .iter()
+    libraries
+}
+
+/// Looks through every Steam library for Garry's Mod.
+pub fn find_gmod() -> Option<PathBuf> {
+    let games = libraries()
+        .into_iter()
         .map(|l| l.join("steamapps/common/GarrysMod"));
     games.into_iter().find(|g| is_gmod(g))
 }
