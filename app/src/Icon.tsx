@@ -46,6 +46,10 @@ const PATHS = {
   scatter: "M3 4h2v2H3zM10 2h2v2h-2zM7 7h2v2H7zM12 9h2v2h-2zM3 11h2v2H3zM9 12h2v2H9z",
   swap: "M2 5h10L9 2M14 11H4l3 3",
   plus: "M8 3v10M3 8h10",
+  ai: "M8 1.5l1.5 4.5 5 2-5 2L8 14.5 6.5 10l-5-2 5-2z",
+  stop: "M4 4h8v8H4z",
+  eye: "M1 8s2.5-4.5 7-4.5S15 8 15 8s-2.5 4.5-7 4.5S1 8 1 8zM8 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4z",
+  find: "M7 2.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9zM10.5 10.5L14 14",
 } as const;
 
 export type IconName = keyof typeof PATHS;

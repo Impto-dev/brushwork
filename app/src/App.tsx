@@ -5,8 +5,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } 
 import { BuildCard, readQuality, useBuild, type Problem, type Quality } from "./Build";
 import { Ask, type Question } from "./Ask";
 import { EasyPanel, easyTool, Guide, Rail } from "./Beginner";
-import { editMap, newMap, openMap, restoreWork, undoMap, type Command, type Opened } from "./commands";
+import { currentMap, editMap, newMap, openMap, restoreWork, undoMap, undoTo, type Command, type Opened } from "./commands";
 import { steps, type Step } from "./guide";
+import { HelperCard, HelperPanel, useAtWork } from "./HelperPanels";
+import { NOBODY, ownLost, type HelperState } from "./helper";
 import { Icon, type IconName } from "./Icon";
 import { active, find, label, readKeys, type ActionId } from "./keymap";
 import { KeysPanel } from "./KeysPanel";
@@ -117,6 +119,9 @@ export function App() {
   const [coding, setCoding] = useState(false);
   const view = useRef<Viewport | null>(null);
   const map = shown?.map ?? null;
+  const [helper, setHelper] = useState<HelperState>(NOBODY);
+  const [showHelper, setShowHelper] = useState(false);
+  const atWork = useAtWork(helper);
   const building = useBuild(setQuestion);
   const startBuild = building.start;
   const change = useCallback((some: Partial<ToolSettings>) => setSettings((s) => ({ ...s, ...some })), []);
@@ -279,6 +284,57 @@ export function App() {
     invoke<GameStatus>("game_status").then(heard, () => {});
     return () => void later.then((stop) => stop());
   }, []);
+
+  // An AI helper
+
+  useEffect(() => {
+    const heard = listen<HelperState>("helper", (e) => setHelper(e.payload));
+    invoke<HelperState>("helper_state").then(setHelper, () => {});
+    let timer = 0;
+    let fresh = false;
+    // Something you are drawing or dragging is finished first.
+    const update = () => {
+      timer = 0;
+      if (!fresh && view.current?.busy) return void (timer = window.setTimeout(update, 150));
+      const other = fresh;
+      fresh = false;
+      if (other) void load(currentMap, true);
+      else void run("", async () => show(await currentMap(), false));
+    };
+    const changed = listen<{ fresh: boolean }>("map-changed", (e) => {
+      fresh ||= e.payload.fresh;
+      timer ||= window.setTimeout(update);
+    });
+    return () => {
+      clearTimeout(timer);
+      void heard.then((stop) => stop());
+      void changed.then((stop) => stop());
+    };
+  }, [load, run, show]);
+  const versions = about?.versions ?? [];
+  const goBack = (version: number, stop: boolean) => {
+    const back = () =>
+      void run("", async () => {
+        if (stop) await invoke("helper_stop", { stop: true });
+        show(await undoTo(version), false);
+      });
+    const own = ownLost(versions, version);
+    if (!own) return back();
+    setQuestion({
+      title: own === 1 ? "Also undo a change of yours?" : `Also undo ${own} changes of yours?`,
+      text: "You made them after the AI's, so they go too. Redo can bring everything back.",
+      choices: [{ label: "Cancel" }, { label: "Undo all of it", main: true, run: back }],
+    });
+  };
+  const helperParts = {
+    state: helper,
+    versions,
+    onStop: (stop: boolean) => void run("", () => invoke("helper_stop", { stop })),
+    onBack: goBack,
+  };
+  const helperPanel = showHelper && (
+    <HelperPanel {...helperParts} onSwitch={(on) => void run("", () => invoke("helper_on", { on }))} onClose={() => setShowHelper(false)} />
+  );
 
   // Scripts
 
@@ -574,6 +630,10 @@ export function App() {
         </span>
         {about?.changed && <span className="dirty">Not saved</span>}
         <span className="space" />
+        <button aria-pressed={showHelper} onClick={() => setShowHelper(!showHelper)} title="Let an AI build in this map while you watch">
+          {helper.on ? <i className={`live ${helper.stopped ? "stopped" : ""}`} /> : <Icon name="ai" size={14} />}
+          {!helper.on ? "AI" : helper.stopped ? "AI is stopped" : atWork ? "AI is building" : "AI is on"}
+        </button>
         {!easy && (
           <button aria-pressed={showKeys} onClick={() => setShowKeys(!showKeys)} title="Choose Blender keys, Hammer keys or your own">
             <Icon name="keys" size={14} /> Keys
@@ -747,7 +807,10 @@ export function App() {
                 </p>
               ))}
             </div>
-            <BuildCard build={building} onGoTo={goTo} onAdd={addFor} onPlayAnyway={() => void building.start(easy ? "quick" : quality, true)} showLog={!easy} />
+            <div className="stack">
+              {!showHelper && <HelperCard {...helperParts} busy={atWork} onOpen={() => setShowHelper(true)} />}
+              <BuildCard build={building} onGoTo={goTo} onAdd={addFor} onPlayAnyway={() => void building.start(easy ? "quick" : quality, true)} showLog={!easy} />
+            </div>
             {!map && !busy && (
               <div className="welcome">
                 <button onClick={create}>
@@ -791,15 +854,18 @@ export function App() {
 
       {easy ? (
         <aside className="right">
-          {guide && <Guide steps={steps(map, about?.done ?? [], begun, played)} onShow={showMe} onHide={() => (localStorage.setItem("guide", "off"), setGuide(false))} />}
-          {map && scriptPanel}
-          {map && !scriptPanel && <EasyPanel map={map} selection={selection} classes={classes} material={settings.material} onCommand={command} onTexture={() => pickTool("paint")} />}
+          {helperPanel}
+          {!helperPanel && guide && <Guide steps={steps(map, about?.done ?? [], begun, played)} onShow={showMe} onHide={() => (localStorage.setItem("guide", "off"), setGuide(false))} />}
+          {map && !helperPanel && scriptPanel}
+          {map && !helperPanel && !scriptPanel && <EasyPanel map={map} selection={selection} classes={classes} material={settings.material} onCommand={command} onTexture={() => pickTool("paint")} />}
         </aside>
       ) : (
         <>
           <Splitter name="side panels" axis="x" value={wide} dir={-1} reset={DEFAULT_SIZES[code ? "code" : "right"]} onChange={(v) => resize(code ? "code" : "right", v)} />
 
-          {code ? (
+          {helperPanel ? (
+            <aside className="right">{helperPanel}</aside>
+          ) : code ? (
             <aside className="right">
               <CodePanel
                 key={script.id}

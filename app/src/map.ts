@@ -37,6 +37,8 @@ export interface About {
   redo: string | null;
   /** Names of everything done so far, oldest first. */
   done: string[];
+  /** Every version undo can reach, oldest first, and whether an AI helper made it. */
+  versions: [number, boolean][];
   /** What to select now, when that changed. */
   select: number[] | null;
 }

@@ -131,7 +131,9 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top
 .look { display: flex; gap: 10px; align-items: center; margin-bottom: 8px; }
 .look .pic { flex: none; }
 
-.build { position: absolute; right: 8px; bottom: 8px; width: min(400px, calc(100% - 70px)); max-height: calc(100% - 60px); display: flex; flex-direction: column; background: #2b2b2bf5; border: 1px solid #4a4a4a; border-radius: 6px; }
+.stack { position: absolute; right: 8px; bottom: 8px; width: min(400px, calc(100% - 70px)); max-height: calc(100% - 60px); display: flex; flex-direction: column; align-items: flex-end; gap: 8px; pointer-events: none; }
+.stack > * { pointer-events: auto; }
+.build { width: 100%; min-height: 0; display: flex; flex-direction: column; background: #2b2b2bf5; border: 1px solid #4a4a4a; border-radius: 6px; }
 .build header { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 12px; }
 .build header strong { flex: 1; }
 .build ul { list-style: none; margin: 0; padding: 0; overflow: auto; }
@@ -145,6 +147,25 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top
 .build button .icon { color: inherit; }
 .build footer { display: flex; justify-content: flex-end; gap: 8px; padding: 8px 12px; border-top: 1px solid #3c3c3c; }
 .build pre { margin: 0; padding: 8px 12px; overflow: auto; min-height: 80px; max-height: 220px; font-size: 12px; border-top: 1px solid #3c3c3c; user-select: text; white-space: pre-wrap; }
+.live { width: 8px; height: 8px; border-radius: 50%; background: #8fd16a; flex: none; }
+.live.stopped { background: #f0b06a; }
+.helper-card { flex: none; width: min(330px, 100%); background: #2b2b2bf5; border: 1px solid #4a4a4a; border-radius: 6px; }
+.helper-card header { display: flex; align-items: center; gap: 8px; padding: 6px 6px 4px 12px; }
+.helper-card strong { flex: 1; }
+.helper-card p { padding: 0 12px 10px; min-height: 28px; color: var(--muted); overflow-wrap: anywhere; }
+.helper-card footer, .helper footer { display: flex; gap: 8px; justify-content: flex-end; padding: 8px 12px; border-top: 1px solid #3c3c3c; }
+.helper .check { display: flex; align-items: center; gap: 8px; padding: 6px 12px; }
+.helper > p { padding: 0 12px 10px; }
+.helper ol { list-style: none; margin: 0; padding: 0; overflow: auto; flex: 1; min-height: 0; }
+.helper li:not(.end) { display: flex; align-items: flex-start; gap: 10px; padding: 8px 6px 8px 12px; border-top: 1px solid #3c3c3c; }
+.helper li .icon { flex: none; margin-top: 2px; color: var(--muted); }
+.helper li div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.helper li small { display: block; color: var(--muted); font-size: 12px; }
+.helper li .quiet { flex: none; }
+.helper li.gone div { color: var(--muted); text-decoration: line-through; }
+.helper li.gone small { display: inline-block; margin-left: 8px; }
+.helper li.now { background: #3a4a66; }
+.helper li.now .icon, .helper li.now small { color: #fff; }
 .steps { display: grid; gap: 6px; padding: 4px 12px 12px; }
 .steps div { display: grid; grid-template-columns: 110px 1fr; gap: 10px; align-items: center; color: var(--muted); }
 .steps div[aria-current="step"] { color: var(--text); }

@@ -46,6 +46,11 @@ export const restoreWork = async (folder: string) => whole(await invoke<ArrayBuf
 export const editMap = async (command: Command) => whole(await invoke<ArrayBuffer>("edit_map", { change: command }));
 export const undoMap = async (redo: boolean) => whole(await invoke<ArrayBuffer>("undo", { redo }));
 
+/** The open map after a helper changed it. */
+export const currentMap = async () => whole(await invoke<ArrayBuffer>("current_map"));
+/** Goes back to an older version of the open map. */
+export const undoTo = async (number: number) => whole(await invoke<ArrayBuffer>("undo_to", { number }));
+
 /** What a command would change, without changing it. */
 export async function previewMap(command: Command): Promise<{ map: MapData; hide: number[]; report: Report | null }> {
   const reply = await invoke<ArrayBuffer>("preview", { change: command });

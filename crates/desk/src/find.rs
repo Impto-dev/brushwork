@@ -63,7 +63,11 @@ pub fn find(desk: &Desk, ask: ask::Find, _: &Job) -> Result<Reply, String> {
     }
     let picture = (ask.pictures && !shown.is_empty())
         .then(|| picture::sheet(&shown, models, &content, &mut store).png());
-    Ok(Reply { text: out, picture })
+    Ok(Reply {
+        text: out,
+        picture,
+        effect: None,
+    })
 }
 
 /// Size, and what it can be used as.

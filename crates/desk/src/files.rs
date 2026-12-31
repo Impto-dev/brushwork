@@ -1,23 +1,33 @@
 //! Opening and saving. A helper can read any map, but writes only in the maps folder.
 
-use crate::{ask, lock, Desk, Job, Reply, NO_MAP};
+use crate::{ask, lock, Desk, Effect, Job, Reply, NO_MAP};
 use session::{write_safely, Session};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 const UNSAVED: &str =
     "The open map has changes that are not saved. Use save_map first, or set discard to true.";
+const THEIRS: &str =
+    "The person has work in the open editor that is not saved. Build in the map that is open, or ask them to save it first.";
 /// Where the older version goes when a map is saved again.
 const OLD: &str = "old versions";
 
+/// Refuses to drop work. In the editor it may be somebody else's, so there is no way around it.
+fn may_leave(desk: &Desk, open: Option<&Session>, discard: bool) -> Result<(), String> {
+    match open.is_some_and(Session::changed) {
+        true if desk.live => Err(THEIRS.into()),
+        true if !discard => Err(UNSAVED.into()),
+        _ => Ok(()),
+    }
+}
+
 pub fn new_map(desk: &Desk, ask: ask::New, _: &Job) -> Result<Reply, String> {
     let mut map = lock(&desk.map);
-    if !ask.discard && map.as_ref().is_some_and(Session::changed) {
-        return Err(UNSAVED.into());
-    }
+    may_leave(desk, map.as_ref(), ask.discard)?;
     *map = Some(Session::new_map());
     let folder = desk.places.maps.display();
-    Ok(format!("An empty map is open. It will be saved in {folder}.").into())
+    let text = format!("An empty map is open. It will be saved in {folder}.");
+    Ok(Reply::from(text).did(Effect::Opened))
 }
 
 pub fn open_map(desk: &Desk, ask: ask::Open, job: &Job) -> Result<Reply, String> {
@@ -47,9 +57,7 @@ pub fn open_map(desk: &Desk, ask: ask::Open, job: &Job) -> Result<Reply, String>
     let opened = Session::open(&path)?;
     {
         let mut map = lock(&desk.map);
-        if !ask.discard && map.as_ref().is_some_and(Session::changed) {
-            return Err(UNSAVED.into());
-        }
+        may_leave(desk, map.as_ref(), ask.discard)?;
         *map = Some(opened);
     }
     let all = ask::Describe {
@@ -58,7 +66,7 @@ pub fn open_map(desk: &Desk, ask: ask::Open, job: &Job) -> Result<Reply, String>
         within: None,
         page: 1,
     };
-    crate::look::describe(desk, all, job)
+    Ok(crate::look::describe(desk, all, job)?.did(Effect::Opened))
 }
 
 /// Maps in the folder, without their ending.
@@ -135,8 +143,19 @@ pub fn save_map(desk: &Desk, ask: ask::Save, _: &Job) -> Result<Reply, String> {
             kept = format!(" The version before is in {}.", copy.display());
         }
     }
+    if let Some(theirs) = s.path.as_ref().filter(|p| desk.live && **p != path) {
+        // The window keeps pointing at the person's own file.
+        write_safely(&path, &s.map().to_bytes()).map_err(|e| format!("Not saved. {e}"))?;
+        return Ok(format!(
+            "A copy is saved as {}.{kept} The person's own file {} was not touched. They save that one themselves.",
+            path.display(),
+            theirs.display()
+        )
+        .into());
+    }
     s.save_as(&path)?;
-    Ok(format!("Saved as {}.{kept}", path.display()).into())
+    let text = format!("Saved as {}.{kept}", path.display());
+    Ok(Reply::from(text).did(Effect::Saved))
 }
 
 /// Copies what the file holds to a name that is still free.

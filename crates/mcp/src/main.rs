@@ -1,8 +1,11 @@
-//! Brushwork without a window, for AI helpers. It talks over its own input and output, so only
-//! the program that started it can use it. It does not use the internet.
+//! Brushwork for AI helpers. It talks over its own input and output, so only the program that
+//! started it can use it. It does not use the internet. It works without a window, or in the
+//! open editor when that is switched on there.
+
+mod route;
 
 use base64::prelude::{Engine, BASE64_STANDARD};
-use desk::{Desk, Job, Places, INTRODUCTION};
+use desk::{Desk, Job, Places, APP, INTRODUCTION};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
     ListToolsResult, PaginatedRequestParams, ProgressNotificationParam, ServerCapabilities,
@@ -10,23 +13,22 @@ use rmcp::model::{
 };
 use rmcp::service::RequestContext;
 use rmcp::{transport::stdio, ErrorData, RoleServer, ServerHandler, ServiceExt};
-use std::path::PathBuf;
+use route::Route;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::{fs, thread};
-
-/// The name the editor uses for its folders.
-const APP: &str = "local.brushwork";
 
 const HELP: &str = "Lets an AI helper use Brushwork without a window.
 Your AI program starts this by itself. You don't need to open it.
 
   --maps <folder>   where maps are saved (default: Documents\\Brushwork)
-  --gmod <folder>   where Garry's Mod is (default: found by itself)";
+  --gmod <folder>   where Garry's Mod is (default: found by itself)
+  --data <folder>   where Brushwork keeps its settings (default: the usual place)";
 
 struct Server {
-    desk: Arc<Desk>,
+    route: Arc<Route>,
 }
 
 impl ServerHandler for Server {
@@ -62,7 +64,8 @@ impl ServerHandler for Server {
     ) -> Result<CallToolResponse, ErrorData> {
         let stop = Arc::new(AtomicBool::new(false));
         let (say, mut said) = tokio::sync::mpsc::unbounded_channel::<(String, f64)>();
-        let (desk, stopped) = (self.desk.clone(), stop.clone());
+        let (route, stopped) = (self.route.clone(), stop.clone());
+        let who = context.client_info().map(|c| c.name).unwrap_or_default();
         let mut work = tokio::task::spawn_blocking(move || {
             let progress = |text: &str, part: f64| {
                 let _ = say.send((text.into(), part));
@@ -71,7 +74,7 @@ impl ServerHandler for Server {
                 stop: &stopped,
                 progress: &progress,
             };
-            desk.call(&ask.name, ask.arguments.unwrap_or_default(), &job)
+            route.call(&who, &ask.name, ask.arguments.unwrap_or_default(), &job)
         });
         let token = context.meta.get_progress_token();
         let mut last = 0.0;
@@ -100,34 +103,33 @@ impl ServerHandler for Server {
                 CallToolResult::success(blocks)
             }
             Ok(Err(text)) => CallToolResult::error(vec![ContentBlock::text(text)]),
-            Err(_) => CallToolResult::error(vec![ContentBlock::text(
-                "Something in Brushwork broke. The map is as it was before this.",
-            )]),
+            Err(_) => CallToolResult::error(vec![ContentBlock::text(desk::BROKE)]),
         };
         Ok(result.into())
     }
 }
 
-/// Folders from the command line.
-fn folders() -> Result<(Option<PathBuf>, Option<PathBuf>), String> {
-    let (mut maps, mut gmod) = (None, None);
+/// Folders from the command line: maps, the game and settings.
+fn folders() -> Result<[Option<PathBuf>; 3], String> {
+    let (mut maps, mut gmod, mut data) = (None, None, None);
     let mut words = std::env::args_os().skip(1);
     while let Some(word) = words.next() {
         let to = match word.to_str() {
             Some("--maps") => &mut maps,
             Some("--gmod") => &mut gmod,
+            Some("--data") => &mut data,
             _ => return Err(HELP.into()),
         };
         let folder = words.next().filter(|f| !f.is_empty()).ok_or(HELP)?;
         *to = Some(PathBuf::from(folder));
     }
     let full = |f: PathBuf| std::path::absolute(&f).map_err(|e| format!("{}: {e}", f.display()));
-    Ok((maps.map(full).transpose()?, gmod))
+    Ok([maps.map(full).transpose()?, gmod, data])
 }
 
 /// The folder that was picked in the editor, or the one Steam knows.
-fn gmod() -> Option<PathBuf> {
-    let file = dirs::config_dir()?.join(APP).join("gmod-folder.txt");
+fn gmod(data: &Path) -> Option<PathBuf> {
+    let file = data.join("gmod-folder.txt");
     let picked = fs::read_to_string(file).ok().map(PathBuf::from);
     picked
         .filter(|f| content::is_gmod(f))
@@ -136,7 +138,7 @@ fn gmod() -> Option<PathBuf> {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    let (maps, game) = match folders() {
+    let [maps, game, data] = match folders() {
         Ok(f) => f,
         Err(text) => {
             eprintln!("{text}");
@@ -144,27 +146,29 @@ async fn main() -> ExitCode {
         }
     };
     let maps = maps.or_else(|| Some(dirs::document_dir()?.join("Brushwork")));
-    let (Some(maps), Some(config), Some(cache)) =
-        (maps, dirs::config_dir(), dirs::data_local_dir())
-    else {
+    let data = data.or_else(|| Some(dirs::config_dir()?.join(APP)));
+    let (Some(maps), Some(data), Some(cache)) = (maps, data, dirs::data_local_dir()) else {
         eprintln!("The Documents folder was not found. Choose one with --maps.");
         return ExitCode::FAILURE;
     };
     let desk = Arc::new(Desk::new(Places {
         maps,
-        scripts: config.join(APP).join("scripts"),
+        scripts: data.join("scripts"),
         cache: cache.join(APP),
     }));
     let reader = desk.clone();
+    let settings = data.clone();
     thread::spawn(move || {
         let game = match game {
             Some(f) => Some(f).filter(|f| content::is_gmod(f)),
-            None => gmod(),
+            None => gmod(&settings),
         };
         reader.load_game(game);
     });
     let served = async {
-        Server { desk }
+        let last = Mutex::default();
+        let route = Arc::new(Route { desk, data, last });
+        Server { route }
             .serve(stdio())
             .await?
             .waiting()

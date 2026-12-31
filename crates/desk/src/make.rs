@@ -1,12 +1,13 @@
 //! Changing the map, and finding out whether it works.
 
 use crate::look::spot;
-use crate::{ask, lock, Desk, Game, Job, Reply, NO_MAP};
+use crate::{ask, lock, title, Desk, Effect, Game, Job, Reply, NO_MAP};
 use build::check::{Level, Problem};
 use scene::{Kind, Scene};
 use session::scripts;
 use std::collections::BTreeMap;
 use std::fmt::Write;
+use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 /// Plain lines become the inside of `build`. They stay on the same lines, so errors point right.
@@ -23,7 +24,7 @@ fn whole(code: &str) -> String {
     }
 }
 
-pub fn run_script(desk: &Desk, ask: ask::Script, _: &Job) -> Result<Reply, String> {
+pub fn run_script(desk: &Desk, ask: ask::Script, job: &Job) -> Result<Reply, String> {
     let code = match (&ask.code, &ask.name) {
         (Some(code), None) => whole(code),
         (None, Some(name)) => {
@@ -62,15 +63,26 @@ pub fn run_script(desk: &Desk, ask: ask::Script, _: &Job) -> Result<Reply, Strin
     desk.game();
     let (done, report) = scripts::run(&code, &copy, &call, &desk.content)?;
     let mut out = String::new();
+    let mut effect = None;
     if done.changed.is_empty() && done.removed.is_empty() {
         out += "The map did not change.";
     } else {
         let mut map = lock(&desk.map);
         let s = map.as_mut().ok_or(NO_MAP)?;
+        if job.stop.load(Ordering::Relaxed) {
+            return Err("This was stopped, so nothing changed.".into());
+        }
         if s.number() != number {
             return Err("The map changed in the meantime. Try again.".into());
         }
-        s.put(&report.name, &done);
+        let label = ask.label.as_deref().and_then(title::clean);
+        s.put_for_helper(&label.unwrap_or(report.name), &done);
+        effect = Some(Effect::Step {
+            before: number,
+            after: s.number(),
+            brushes: report.brushes,
+            entities: report.entities,
+        });
         let _ = write!(
             out,
             "Made {} blocks and {} entities, changed or removed {} things.",
@@ -85,14 +97,31 @@ pub fn run_script(desk: &Desk, ask: ask::Script, _: &Job) -> Result<Reply, Strin
     if !report.log.is_empty() {
         let _ = write!(out, "\nPrinted:\n{}", report.log.join("\n"));
     }
-    Ok(out.into())
+    Ok(Reply {
+        effect,
+        ..out.into()
+    })
 }
 
 pub fn undo(desk: &Desk, ask: ask::Undo, _: &Job) -> Result<Reply, String> {
     let mut map = lock(&desk.map);
     let s = map.as_mut().ok_or(NO_MAP)?;
-    let done = (0..ask.steps.max(1)).take_while(|_| if ask.redo { s.redo() } else { s.undo() });
-    let done = done.count();
+    let mut theirs = false;
+    let mut done = 0;
+    while done < ask.steps.max(1) {
+        // In the editor the person works on the same map. Their steps are not the helper's to undo.
+        let any = if ask.redo {
+            s.redo_name()
+        } else {
+            s.undo_name()
+        }
+        .is_some();
+        theirs = desk.live && any && !s.helper_is_next(ask.redo);
+        if theirs || !if ask.redo { s.redo() } else { s.undo() } {
+            break;
+        }
+        done += 1;
+    }
     let word = if ask.redo {
         "Brought back"
     } else {
@@ -106,7 +135,15 @@ pub fn undo(desk: &Desk, ask: ask::Undo, _: &Job) -> Result<Reply, String> {
                 s.done().len()
             )
         });
-    Ok(format!("{word} {done} changes. {last}").into())
+    let stop = match theirs {
+        true => " The person made the next one themselves, so it stays.",
+        false => "",
+    };
+    let text = format!("{word} {done} changes.{stop} {last}");
+    Ok(Reply {
+        effect: (done > 0).then_some(Effect::Undone),
+        ..text.into()
+    })
 }
 
 /// Names the game does not have, and props of a kind that does not fit their model.

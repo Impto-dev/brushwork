@@ -15,9 +15,12 @@ npx pnpm@10.34.8 dev
 `node scripts/check.mjs` runs every check. To run it before each commit: `git config core.hooksPath .githooks`
 
 ## Let an AI use it
-`brushwork-mcp` is Brushwork without a window. An AI program such as Claude Code or Codex starts it and can then build, look at, check and compile maps. It runs on your computer, needs no key and doesn't use the internet itself. The pictures and lists it makes do go to the AI you use.
+An AI program such as Claude Code or Codex starts `brushwork-mcp` and can then build, look at, check and compile maps, without a window or in the editor you have open. It runs on your computer, needs no key and doesn't use the internet itself. The pictures and lists it makes do go to the AI you use.
 
 - It saves only in one folder (`Documents\Brushwork`, or the one after `--maps`) and keeps the old version of every map it saves over. It can read `.vmf` files anywhere.
+- To watch it work, press **AI** in the editor and tick **Let an AI work on this map**. You see every step, can stop it, and can take back one step or all of them. It is off each time the editor starts.
+- For that the editor listens on this computer only (127.0.0.1), and only while it is on. A secret in your own settings folder keeps other programs and web pages out.
+- In the open editor the AI can't drop work you have not saved, can't undo your changes, and doesn't save over a map from another folder. It saves in `Documents\Brushwork` there.
 - It can't start the game or put maps in it. Open the map in Brushwork and press Play.
 
 ```
@@ -35,7 +38,7 @@ Codex stops waiting after a while, so add `tool_timeout_sec = 1800` under `[mcp_
 - `crates/script`: runs Lua tools that use those changes. They can reach only the open map. The ready-made ones are in `crates/script/tools`
 - `crates/session`: the open map with undo and safe saving, and where scripts are kept
 - `crates/picture`: draws a map without a window or graphics card
-- `crates/desk`: the tools an AI gets
+- `crates/desk`: the tools an AI gets, and the way into the open editor
 - `crates/mcp`: the program that offers those tools over the Model Context Protocol
 - `skill/brushwork`: teaches an AI how to map well
 - `crates/build`: checks a map, runs the game's compilers, explains what they say and starts the game

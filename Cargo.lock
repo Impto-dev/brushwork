@@ -178,6 +178,8 @@ version = "0.0.1"
 dependencies = [
  "build",
  "content",
+ "desk",
+ "dirs 6.0.0",
  "edit",
  "rfd",
  "scene",
@@ -577,6 +579,8 @@ version = "0.0.1"
 dependencies = [
  "build",
  "content",
+ "edit",
+ "getrandom 0.4.4",
  "picture",
  "scene",
  "schemars 1.2.3",

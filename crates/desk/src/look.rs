@@ -320,5 +320,6 @@ pub fn take_picture(desk: &Desk, ask: ask::Picture, _: &Job) -> Result<Reply, St
     Ok(Reply {
         text,
         picture: Some(picture.png()),
+        effect: None,
     })
 }

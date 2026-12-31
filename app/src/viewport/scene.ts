@@ -216,6 +216,11 @@ export class Viewport implements Views {
     return this.drag === null && this.tools.key(e);
   }
 
+  /** Whether you are in the middle of drawing, dragging or picking. */
+  get busy() {
+    return this.drag?.does === "pick" || this.tools.busy;
+  }
+
   /** Whether the keys are flying you around right now. */
   get flying() {
     return this.drag?.does === "look";

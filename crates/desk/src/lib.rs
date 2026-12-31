@@ -5,8 +5,10 @@ mod ask;
 mod files;
 mod find;
 mod guide;
+pub mod link;
 mod look;
 mod make;
+mod title;
 
 use content::Content;
 use picture::Store;
@@ -18,6 +20,10 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock, RwLockReadGuard};
 
 pub use guide::INTRODUCTION;
+pub use title::{title, Title};
+
+/// The name the editor uses for its folders.
+pub const APP: &str = "local.brushwork";
 
 /// Where things are on this computer.
 #[derive(Debug, Clone, Default)]
@@ -43,18 +49,45 @@ pub enum Game {
     },
 }
 
+/// What a tool did to the open map.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Effect {
+    /// Another map is open now.
+    Opened,
+    /// One undo step: the version before it and the one after.
+    Step {
+        before: u64,
+        after: u64,
+        brushes: usize,
+        entities: usize,
+    },
+    Undone,
+    Saved,
+}
+
 #[derive(Debug, Default)]
 pub struct Reply {
     pub text: String,
     /// A PNG file.
     pub picture: Option<Vec<u8>>,
+    /// Empty when the map is as it was.
+    pub effect: Option<Effect>,
+}
+
+impl Reply {
+    fn did(self, effect: Effect) -> Reply {
+        Reply {
+            effect: Some(effect),
+            ..self
+        }
+    }
 }
 
 impl From<String> for Reply {
     fn from(text: String) -> Reply {
         Reply {
             text,
-            picture: None,
+            ..Reply::default()
         }
     }
 }
@@ -82,17 +115,21 @@ pub struct Desk {
     pub map: Arc<Mutex<Option<Session>>>,
     pub content: Arc<RwLock<Content>>,
     pub places: Places,
+    /// The map is also open in the editor, and somebody is working on it there.
+    live: bool,
     game: Mutex<Game>,
     loaded: Condvar,
     store: Mutex<Store>,
     /// Only one map is built at a time.
-    building: Mutex<()>,
+    pub building: Mutex<()>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// For the person who finds a mistake of ours.
+pub const BROKE: &str = "Something in Brushwork broke. The map is as it was before this.";
 const NO_MAP: &str = "No map is open. Use new_map or open_map first.";
 
 impl Desk {
@@ -101,6 +138,7 @@ impl Desk {
             map: Arc::default(),
             content: Arc::default(),
             places,
+            live: false,
             game: Mutex::default(),
             loaded: Condvar::new(),
             store: Mutex::default(),
@@ -108,19 +146,31 @@ impl Desk {
         }
     }
 
+    /// A desk in the editor's window. The person's own work is safe from the helper there.
+    pub fn live(places: Places) -> Desk {
+        Desk {
+            live: true,
+            ..Desk::new(places)
+        }
+    }
+
+    /// Says how far reading the game's files is.
+    pub fn tell(&self, game: Game) {
+        *lock(&self.game) = game;
+        // What was missing before may be there now.
+        lock(&self.store).clear();
+        self.loaded.notify_all();
+    }
+
     /// Reads the game's files. This takes a while, so it belongs in its own thread. Tools that
     /// need those files wait until the game's own are there, but not for the Workshop.
     pub fn load_game(&self, gmod: Option<PathBuf>) {
-        let say = |game: Game| {
-            *lock(&self.game) = game;
-            self.loaded.notify_all();
-        };
         let Some(gmod) = gmod else {
-            return say(Game::Missing);
+            return self.tell(Game::Missing);
         };
         let game = Content::game(&gmod);
         *self.content.write().unwrap_or_else(|e| e.into_inner()) = game;
-        say(Game::Ready {
+        self.tell(Game::Ready {
             gmod: gmod.clone(),
             addons: None,
         });
@@ -129,10 +179,8 @@ impl Desk {
         {
             let mut content = self.content.write().unwrap_or_else(|e| e.into_inner());
             packs.into_iter().for_each(|p| content.add_pack(p));
-            // What was missing before may be there now.
-            lock(&self.store).clear();
         }
-        say(Game::Ready { gmod, addons });
+        self.tell(Game::Ready { gmod, addons });
     }
 
     fn game(&self) -> Game {

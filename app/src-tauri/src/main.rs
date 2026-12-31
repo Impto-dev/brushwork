@@ -1,10 +1,12 @@
 // No console window next to the editor in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod helper;
 mod recovery;
 mod reply;
 
 use content::{model::Model, Content};
+use desk::{Desk, Game, Places, APP};
 use edit::Command;
 use recovery::{Found, Recovery};
 use serde::{Deserialize, Serialize};
@@ -14,20 +16,35 @@ use session::Session;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, RwLock};
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 use std::{fs, thread};
 use tauri::{ipc::Response, AppHandle, Emitter, Manager, State, WebviewWindow, WindowEvent};
 
-#[derive(Default)]
 struct Editor {
-    map: Mutex<Option<Session>>,
+    /// The open map and the game's files. A helper uses the same ones as the window.
+    desk: Desk,
+    helper: helper::Helper,
     recovery: Mutex<Option<Recovery>>,
-    content: Arc<RwLock<Content>>,
     status: Mutex<GameStatus>,
-    /// Held while a map is being built, so there is never more than one.
-    building: Mutex<()>,
     stop_building: AtomicBool,
+}
+
+impl Editor {
+    fn new() -> Editor {
+        let own = |folder: Option<PathBuf>| folder.unwrap_or_else(std::env::temp_dir);
+        Editor {
+            desk: Desk::live(Places {
+                maps: own(dirs::document_dir()).join("Brushwork"),
+                scripts: own(dirs::config_dir()).join(APP).join("scripts"),
+                cache: own(dirs::data_local_dir()).join(APP),
+            }),
+            helper: Default::default(),
+            recovery: Mutex::default(),
+            status: Mutex::default(),
+            stop_building: AtomicBool::default(),
+        }
+    }
 }
 
 #[derive(Default, Clone, Serialize)]
@@ -84,6 +101,7 @@ fn whole(s: &Session, select: Option<Vec<u32>>) -> Response {
         "undo": s.undo_name(),
         "redo": s.redo_name(),
         "done": s.done(),
+        "versions": s.versions(),
         "select": select,
     });
     Response::new(reply::scene(&scene::build(s.map()), about))
@@ -92,7 +110,7 @@ fn whole(s: &Session, select: Option<Vec<u32>>) -> Response {
 /// Makes this the open map. The old one is gone, so the window asks first if it has changes.
 fn show(editor: &Editor, s: Session) -> Response {
     let reply = whole(&s, Some(Vec::new()));
-    let mut map = lock(&editor.map);
+    let mut map = lock(&editor.desk.map);
     if let Some(r) = lock(&editor.recovery).as_mut() {
         r.clear();
     }
@@ -129,14 +147,14 @@ fn run_script(
     call: &script::Call,
 ) -> Result<(edit::Applied, Report), String> {
     let code = scripts::code(&scripts_folder(app)?, id)?;
-    scripts::run(&code, map, call, &app.state::<Editor>().content)
+    scripts::run(&code, map, call, &app.state::<Editor>().desk.content)
 }
 
 /// What a change would do, without doing it. Only the changed things are sent.
 #[tauri::command(async)]
 fn preview(change: Change, app: AppHandle, editor: State<Editor>) -> Result<Response, String> {
     // A copy, so a slow preview never holds up saving.
-    let map = lock(&editor.map).as_ref().ok_or(NO_MAP)?.map().clone();
+    let map = lock(&editor.desk.map).as_ref().ok_or(NO_MAP)?.map().clone();
     let (done, report) = match &change {
         Change::Edit(command) => (edit::apply(&map, command)?, None),
         Change::Script { script, call } => {
@@ -154,7 +172,7 @@ fn preview(change: Change, app: AppHandle, editor: State<Editor>) -> Result<Resp
 fn edit_map(change: Change, app: AppHandle, editor: State<Editor>) -> Result<Response, String> {
     let (script, call) = match change {
         Change::Edit(command) => {
-            let mut map = lock(&editor.map);
+            let mut map = lock(&editor.desk.map);
             let s = map.as_mut().ok_or(NO_MAP)?;
             let done = s.edit(&command)?;
             return Ok(whole(s, done.select));
@@ -163,7 +181,7 @@ fn edit_map(change: Change, app: AppHandle, editor: State<Editor>) -> Result<Res
     };
     // It works on a copy, so a slow script never holds up saving.
     let (copy, number) = {
-        let map = lock(&editor.map);
+        let map = lock(&editor.desk.map);
         let s = map.as_ref().ok_or(NO_MAP)?;
         (s.map().clone(), s.number())
     };
@@ -171,7 +189,7 @@ fn edit_map(change: Change, app: AppHandle, editor: State<Editor>) -> Result<Res
     if done.changed.is_empty() && done.removed.is_empty() {
         return Err(format!("{} changed nothing.", report.name));
     }
-    let mut map = lock(&editor.map);
+    let mut map = lock(&editor.desk.map);
     let s = map.as_mut().ok_or(NO_MAP)?;
     if s.number() != number {
         return Err("The map changed in the meantime. Try again.".into());
@@ -217,7 +235,7 @@ fn open_scripts(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command(async)]
 fn undo(redo: bool, editor: State<Editor>) -> Result<Response, String> {
-    let mut map = lock(&editor.map);
+    let mut map = lock(&editor.desk.map);
     let s = map.as_mut().ok_or(NO_MAP)?;
     if redo {
         s.redo();
@@ -229,7 +247,7 @@ fn undo(redo: bool, editor: State<Editor>) -> Result<Response, String> {
 
 #[tauri::command(async)]
 fn save_map(editor: State<Editor>) -> Result<(), String> {
-    let mut map = lock(&editor.map);
+    let mut map = lock(&editor.desk.map);
     let s = map.as_mut().ok_or(NO_MAP)?;
     s.save()?;
     keep(&editor, s);
@@ -242,7 +260,7 @@ async fn save_map_as(
     window: WebviewWindow,
     editor: State<'_, Editor>,
 ) -> Result<Option<PathBuf>, String> {
-    let old = lock(&editor.map).as_ref().ok_or(NO_MAP)?.path.clone();
+    let old = lock(&editor.desk.map).as_ref().ok_or(NO_MAP)?.path.clone();
     let mut dialog = map_dialog(&window).set_title("Save the map as");
     let name = old.as_deref().and_then(Path::file_name);
     dialog = dialog.set_file_name(name.map_or("new_map.vmf".into(), |n| n.to_string_lossy()));
@@ -252,7 +270,7 @@ async fn save_map_as(
     let Some(file) = dialog.save_file().await else {
         return Ok(None);
     };
-    let mut map = lock(&editor.map);
+    let mut map = lock(&editor.desk.map);
     let s = map.as_mut().ok_or(NO_MAP)?;
     s.save_as(file.path())?;
     keep(&editor, s);
@@ -294,7 +312,7 @@ fn restore_work(folder: PathBuf, editor: State<Editor>) -> Result<Response, Stri
         .restore(&folder)?;
     let reply = show(&editor, s);
     // Keep our own copy before letting go of the old one.
-    let map = lock(&editor.map);
+    let map = lock(&editor.desk.map);
     if let (Some(s), Some(r)) = (map.as_ref(), lock(&editor.recovery).as_mut()) {
         if r.keep(s).is_ok() {
             let _ = r.forget(&folder);
@@ -306,7 +324,7 @@ fn restore_work(folder: PathBuf, editor: State<Editor>) -> Result<Response, Stri
 /// How the texture lies on one side.
 #[tauri::command]
 fn face_texture(face: edit::FaceId, editor: State<Editor>) -> Option<serde_json::Value> {
-    let map = lock(&editor.map).as_ref()?.map().clone();
+    let map = lock(&editor.desk.map).as_ref()?.map().clone();
     let (_, side) = scene::brush::sides(map.find(face.key)?)
         .into_iter()
         .nth(face.side)?;
@@ -320,6 +338,7 @@ fn face_texture(face: edit::FaceId, editor: State<Editor>) -> Option<serde_json:
 /// Closes for good. The window has already asked about unsaved work.
 #[tauri::command]
 fn quit(app: AppHandle, editor: State<Editor>) {
+    helper::close(&editor);
     if let Some(r) = lock(&editor.recovery).as_mut() {
         r.clear();
     }
@@ -329,7 +348,11 @@ fn quit(app: AppHandle, editor: State<Editor>) {
 /// Names of everything that can be put on the shelf, one on each line.
 #[tauri::command(async)]
 fn list_assets(models: bool, editor: State<Editor>) -> Response {
-    let content = editor.content.read().unwrap_or_else(|e| e.into_inner());
+    let content = editor
+        .desk
+        .content
+        .read()
+        .unwrap_or_else(|e| e.into_inner());
     let (folder, ending) = if models {
         ("models", ".mdl")
     } else {
@@ -340,7 +363,11 @@ fn list_assets(models: bool, editor: State<Editor>) -> Response {
 
 #[tauri::command(async)]
 fn load_picture(name: String, editor: State<Editor>) -> Response {
-    let content = editor.content.read().unwrap_or_else(|e| e.into_inner());
+    let content = editor
+        .desk
+        .content
+        .read()
+        .unwrap_or_else(|e| e.into_inner());
     Response::new(reply::picture(&content, &name))
 }
 
@@ -357,13 +384,21 @@ fn game_status(editor: State<Editor>) -> GameStatus {
 
 #[tauri::command(async)]
 fn load_material(name: String, editor: State<Editor>) -> Response {
-    let content = editor.content.read().unwrap_or_else(|e| e.into_inner());
+    let content = editor
+        .desk
+        .content
+        .read()
+        .unwrap_or_else(|e| e.into_inner());
     Response::new(reply::material(&content, &name))
 }
 
 #[tauri::command(async)]
 fn load_model(path: String, skin: usize, editor: State<Editor>) -> Response {
-    let content = editor.content.read().unwrap_or_else(|e| e.into_inner());
+    let content = editor
+        .desk
+        .content
+        .read()
+        .unwrap_or_else(|e| e.into_inner());
     Response::new(reply::model(Model::load(&content, &path, skin).as_ref()))
 }
 
@@ -380,12 +415,13 @@ struct Built {
 fn build_map(full: bool, anyway: bool, app: AppHandle) -> Result<Built, String> {
     let editor = app.state::<Editor>();
     let _one = editor
+        .desk
         .building
         .try_lock()
         .map_err(|_| "A map is being built already.")?;
     editor.stop_building.store(false, Ordering::Relaxed);
     let (map, path) = {
-        let map = lock(&editor.map);
+        let map = lock(&editor.desk.map);
         let s = map.as_ref().ok_or(NO_MAP)?;
         (s.map().clone(), s.path.clone())
     };
@@ -408,7 +444,11 @@ fn build_map(full: bool, anyway: bool, app: AppHandle) -> Result<Built, String> 
         let _ = app.emit("building", json!({ "step": step, "tenths": tenths }));
     };
     let outcome = {
-        let content = editor.content.read().unwrap_or_else(|e| e.into_inner());
+        let content = editor
+            .desk
+            .content
+            .read()
+            .unwrap_or_else(|e| e.into_inner());
         build::build(&map, &content, &settings, &editor.stop_building, &progress)
     };
     let done = outcome.and_then(|outcome| {
@@ -475,7 +515,11 @@ fn gmod_setting(app: &AppHandle) -> Option<PathBuf> {
 fn load_game(app: &AppHandle, gmod: Option<PathBuf>) {
     let editor = app.state::<Editor>();
     let game = gmod.as_deref().map(Content::game).unwrap_or_default();
-    *editor.content.write().unwrap_or_else(|e| e.into_inner()) = game;
+    *editor
+        .desk
+        .content
+        .write()
+        .unwrap_or_else(|e| e.into_inner()) = game;
     let status = GameStatus {
         workshop_loading: gmod.is_some(),
         gmod: gmod.clone(),
@@ -484,8 +528,12 @@ fn load_game(app: &AppHandle, gmod: Option<PathBuf>) {
     *lock(&editor.status) = status.clone();
     let _ = app.emit("game", status);
     let Some(gmod) = gmod else {
-        return;
+        return editor.desk.tell(Game::Missing);
     };
+    editor.desk.tell(Game::Ready {
+        gmod: gmod.clone(),
+        addons: None,
+    });
     let app = app.clone();
     thread::spawn(move || {
         let cache = app
@@ -501,9 +549,17 @@ fn load_game(app: &AppHandle, gmod: Option<PathBuf>) {
         }
         status.addons = packs.len();
         status.workshop_loading = false;
-        let mut content = editor.content.write().unwrap_or_else(|e| e.into_inner());
+        let mut content = editor
+            .desk
+            .content
+            .write()
+            .unwrap_or_else(|e| e.into_inner());
         packs.into_iter().for_each(|p| content.add_pack(p));
         drop(content);
+        editor.desk.tell(Game::Ready {
+            gmod,
+            addons: Some(status.addons),
+        });
         let _ = app.emit("game", status.clone());
     });
 }
@@ -513,7 +569,7 @@ fn keep_copies(app: AppHandle) {
     thread::spawn(move || loop {
         thread::sleep(Duration::from_secs(10));
         let editor = app.state::<Editor>();
-        let map = lock(&editor.map);
+        let map = lock(&editor.desk.map);
         if let Some(s) = map.as_ref() {
             keep(&editor, s);
         }
@@ -522,7 +578,7 @@ fn keep_copies(app: AppHandle) {
 
 fn main() {
     tauri::Builder::default()
-        .manage(Editor::default())
+        .manage(Editor::new())
         .setup(|app| {
             let app = app.handle();
             let chosen = gmod_setting(app).and_then(|f| fs::read_to_string(f).ok());
@@ -541,12 +597,18 @@ fn main() {
                 return;
             };
             let editor = window.state::<Editor>();
-            if lock(&editor.map).as_ref().is_some_and(Session::changed) {
+            if lock(&editor.desk.map)
+                .as_ref()
+                .is_some_and(Session::changed)
+            {
                 api.prevent_close();
                 let _ = window.emit("close-asked", ());
-            } else if let Some(r) = lock(&editor.recovery).as_mut() {
-                r.clear();
+                return;
             }
+            helper::close(&editor);
+            if let Some(r) = lock(&editor.recovery).as_mut() {
+                r.clear();
+            };
         })
         .invoke_handler(tauri::generate_handler![
             app_version,
@@ -562,6 +624,11 @@ fn main() {
             new_script,
             open_scripts,
             undo,
+            helper::helper_state,
+            helper::helper_on,
+            helper::helper_stop,
+            helper::current_map,
+            helper::undo_to,
             save_map,
             save_map_as,
             found_work,

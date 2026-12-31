@@ -6,10 +6,18 @@ use edit::{Applied, Command};
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use vmf::Document;
 
 /// Copies share everything that did not change, so many steps cost little memory.
 const MOST_STEPS: usize = 500;
+
+/// Goes on over all maps, so a number always means one version of one map.
+static LAST: AtomicU64 = AtomicU64::new(0);
+
+fn next() -> u64 {
+    LAST.fetch_add(1, Ordering::Relaxed) + 1
+}
 
 /// One version of the map. `number` is never used twice, so it can tell versions apart.
 #[derive(Clone)]
@@ -18,14 +26,22 @@ struct Version {
     number: u64,
 }
 
+/// A change that can be taken back or brought back.
+struct Step {
+    name: String,
+    /// The map on the other side of the change.
+    version: Version,
+    /// An AI helper did it.
+    helper: bool,
+}
+
 pub struct Session {
     /// `None` for a new map that has not been saved yet.
     pub path: Option<PathBuf>,
     now: Version,
-    /// The version before each change, with the name of the change.
-    undo: Vec<(String, Version)>,
-    redo: Vec<(String, Version)>,
-    last_number: u64,
+    /// Each holds the version before the change.
+    undo: Vec<Step>,
+    redo: Vec<Step>,
     saved: Option<u64>,
     /// What the file held when we last read or wrote it.
     on_disk: Vec<u8>,
@@ -41,13 +57,13 @@ impl Session {
     }
 
     fn with(path: Option<PathBuf>, map: Document, on_disk: Vec<u8>) -> Session {
+        let number = next();
         Session {
             path,
-            now: Version { map, number: 0 },
+            now: Version { map, number },
             undo: Vec::new(),
             redo: Vec::new(),
-            last_number: 0,
-            saved: Some(0),
+            saved: Some(number),
             on_disk,
         }
     }
@@ -87,16 +103,16 @@ impl Session {
     }
 
     pub fn undo_name(&self) -> Option<&str> {
-        self.undo.last().map(|u| u.0.as_str())
+        self.undo.last().map(|u| u.name.as_str())
     }
 
     /// Names of everything done so far, oldest first. The guide for a first map reads these.
     pub fn done(&self) -> Vec<&str> {
-        self.undo.iter().map(|u| u.0.as_str()).collect()
+        self.undo.iter().map(|u| u.name.as_str()).collect()
     }
 
     pub fn redo_name(&self) -> Option<&str> {
-        self.redo.last().map(|r| r.0.as_str())
+        self.redo.last().map(|r| r.name.as_str())
     }
 
     pub fn edit(&mut self, command: &Command) -> Result<Applied, String> {
@@ -107,34 +123,67 @@ impl Session {
 
     /// Makes a finished change the map as it is now.
     pub fn put(&mut self, name: &str, done: &Applied) {
-        self.last_number += 1;
-        let next = Version {
+        self.step(name, done, false);
+    }
+
+    /// The same for a change an AI helper made.
+    pub fn put_for_helper(&mut self, name: &str, done: &Applied) {
+        self.step(name, done, true);
+    }
+
+    fn step(&mut self, name: &str, done: &Applied, helper: bool) {
+        let after = Version {
             map: done.map.clone(),
-            number: self.last_number,
+            number: next(),
         };
-        self.undo
-            .push((name.into(), std::mem::replace(&mut self.now, next)));
+        self.undo.push(Step {
+            name: name.into(),
+            version: std::mem::replace(&mut self.now, after),
+            helper,
+        });
         if self.undo.len() > MOST_STEPS {
             self.undo.remove(0);
         }
         self.redo.clear();
     }
 
+    /// Whether an AI helper made the change that undo (or redo) comes to next.
+    pub fn helper_is_next(&self, redo: bool) -> bool {
+        let steps = if redo { &self.redo } else { &self.undo };
+        steps.last().is_some_and(|s| s.helper)
+    }
+
+    /// Every version undo can reach and the one now, oldest first. True when a helper made it.
+    pub fn versions(&self) -> Vec<(u64, bool)> {
+        let numbers = self.undo.iter().map(|s| s.version.number);
+        let made = std::iter::once(false).chain(self.undo.iter().map(|s| s.helper));
+        numbers.chain([self.now.number]).zip(made).collect()
+    }
+
+    /// Goes back to an older version. `redo` can still bring everything back.
+    pub fn undo_to(&mut self, number: u64) -> bool {
+        if !self.versions().iter().any(|v| v.0 == number) {
+            return false;
+        }
+        while self.now.number != number && self.undo() {}
+        true
+    }
+
     pub fn undo(&mut self) -> bool {
-        let Some((name, before)) = self.undo.pop() else {
+        let Some(mut step) = self.undo.pop() else {
             return false;
         };
-        self.redo
-            .push((name, std::mem::replace(&mut self.now, before)));
+        std::mem::swap(&mut self.now, &mut step.version);
+        self.redo.push(step);
         true
     }
 
     pub fn redo(&mut self) -> bool {
-        let Some((name, after)) = self.redo.pop() else {
+        let Some(mut step) = self.redo.pop() else {
             return false;
         };
-        self.undo
-            .push((name, std::mem::replace(&mut self.now, after)));
+        std::mem::swap(&mut self.now, &mut step.version);
+        self.undo.push(step);
         true
     }
 
@@ -322,5 +371,28 @@ pub mod tests {
         assert_eq!(m.map().to_bytes(), before);
         assert!(m.redo());
         assert_eq!(m.map().to_bytes(), after);
+    }
+
+    #[test]
+    fn going_back_past_a_helper_keeps_what_was_there_before() {
+        let mut m = Session::new_map();
+        m.edit(&block()).unwrap();
+        let mine = m.number();
+        let bytes = m.map().to_bytes();
+        for name in ["Walls", "Roof"] {
+            let done = edit::apply(m.map(), &block()).unwrap();
+            m.put_for_helper(name, &done);
+        }
+        assert!(m.helper_is_next(false) && !m.helper_is_next(true));
+        m.edit(&block()).unwrap();
+        assert!(!m.helper_is_next(false));
+        let by: Vec<bool> = m.versions().iter().map(|v| v.1).collect();
+        assert_eq!(by, [false, false, true, true, false]);
+        assert!(m.undo_to(mine) && m.map().to_bytes() == bytes);
+        assert!(m.helper_is_next(true));
+        assert!(!m.undo_to(Session::new_map().number()), "another map");
+        assert_eq!(m.number(), mine);
+        assert!(m.redo() && m.redo() && m.redo() && !m.redo());
+        assert_eq!(m.done().len(), 4);
     }
 }

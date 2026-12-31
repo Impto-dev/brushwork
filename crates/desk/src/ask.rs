@@ -75,6 +75,8 @@ fn one() -> usize {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Script {
+    /// What this makes, in two to six plain words, such as "Stairs down to the cellar". The person sees it in the list of steps. Always give it with code.
+    pub label: Option<String>,
     /// Lua code. Plain lines are enough, such as map.room { ... }. No tool { } or build function needed.
     pub code: Option<String>,
     /// A ready-made script instead of code, such as "spiral_stairs". The guide lists them.

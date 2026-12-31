@@ -34,6 +34,17 @@ If a step went wrong, `undo` it and run a better script. Don't pile repairs on t
 
 You can't start the game. At the end tell the user where the map is saved: they open it in Brushwork and press **Play in GMod**.
 
+## In the open editor
+
+The user can switch on **AI** in the Brushwork window. Then the same tools work in the map that is open there, and a tool tells you so. In that case:
+
+- Look first with `describe_map` and `take_picture`. Keep what is there unless the user asks for a change.
+- Give every `run_script` a `label` in plain words, such as "Stairs down to the cellar". They see it as a step.
+- Work in many small steps, so they can follow and take back one of them.
+- They may change the map while you work, and a tool then tells you. Look again before you go on. When they took back something of yours, don't build it again without asking.
+- When they press Stop, stop. Say what is done and ask what they want.
+- They save their own file. `save_map` only puts a copy in the maps folder when the map comes from somewhere else.
+
 ## Sizes
 
 One unit is about an inch. X and Y run along the floor, Z is up. Keep big shapes on a grid of 16 or more, and small ones on 8, 4 or 2.
