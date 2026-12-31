@@ -27,6 +27,7 @@ import { PlaceCard, SnapMenu } from "./Snapping";
 import { CodePanel, ScriptPanel } from "./ScriptPanels";
 import { listScripts, newScript, readScript, saveScript, valuesFor, type Report, type Script, type Setting, type Values } from "./scripts";
 import { PhotoFrame, ShareGuide, SharePanel, UpdateWindow, useShare } from "./SharePanels";
+import { Needs, useNeeds } from "./Games";
 import { Shelf } from "./Shelf";
 import type { ViewLayout } from "./viewport/layout";
 import { hasLand, landWith, readLand, type LandPart, type LandSettings } from "./viewport/land";
@@ -662,6 +663,8 @@ export function App() {
     [],
   );
   const frame = useCallback((key: number) => view.current?.frame([key]), []);
+  const usedProps = useMemo(() => [...new Set(map?.items.map((i) => i.model.toLowerCase().replace(/^models\//, "")).filter((m) => m.endsWith(".mdl")).map((m) => m.slice(0, -4)))].sort(), [map]);
+  const needs = useNeeds(map, assets);
   const used = useMemo(() => map?.materials.filter((m) => !m.startsWith("tools/")) ?? [], [map]);
 
   const prop = settings.entity.values.find(([k]) => k === "model")?.[1] ?? "";
@@ -691,7 +694,7 @@ export function App() {
   const next = useRef((_by: number) => {});
   next.current = (by) =>
     void listAssets(true).then((all) => {
-      const other = nextProp(all, prop, by);
+      const other = nextProp(all.names, prop, by);
       if (other) void useProp(other);
     }, () => {});
   const onNext = useCallback((by: number) => next.current(by), []);
@@ -1164,6 +1167,9 @@ export function App() {
                 onStopPicking={() => setPicking(null)}
                 classes={classes}
                 used={used}
+                usedProps={usedProps}
+                easy={easy}
+                idle={game?.idle ?? []}
                 material={settings.material}
                 entity={tool === "entity" ? settings.entity.class : ""}
                 prop={tool === "entity" ? prop : ""}
@@ -1312,6 +1318,7 @@ export function App() {
         )}
         <span className="space" />
         <span className="pointer">{pointer}</span>
+        {map && <Needs needs={needs} onShow={(keys) => (setSelection({ keys, faces: [] }), view.current?.frame(keys))} />}
         {map && <Loading game={game} loaded={missing} />}
         {map && <Counts map={map} />}
         <span>{version && `Version ${version}`}</span>

@@ -10,7 +10,7 @@ The tools come from the Brushwork MCP server: `guide`, `new_map`, `open_map`, `s
 ## How to work
 
 1. **Plan.** Decide rooms, sizes and how they connect, with coordinates, before building. Tell the user in a few lines. Pick a simple idea and do it well.
-2. **Find.** Look up textures and props with `find_assets`, with `pictures: true`. Never guess a name. A guessed name shows as purple squares. When a result says `players need` a game, only use it if the user wants that: everybody without that game sees errors.
+2. **Find.** Look up textures and props with `find_assets`, with `pictures: true`. Never guess a name. A guessed name shows as purple squares. When a result says `players need` a game, only use it if the user wants that: everybody without that game sees errors. Never use a result marked `BROKEN`: its texture is missing in the game.
 3. **Shell first.** Build floors, walls, ceilings and doorways with one script. Take a picture from the top and from the corner with `cut`, so you see inside.
 4. **Player start and light.** Then look again with `light: true`, from eye height.
 5. **Details.** Trim, stairs, pillars, props. A few things per script, then a picture.

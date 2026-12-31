@@ -60,6 +60,13 @@ pub fn find(desk: &Desk, ask: ask::Find, _: &Job) -> Result<Reply, String> {
         } else if let Some(t) = picture(&content, name, 64) {
             let _ = write!(out, " {}x{}", t.width, t.height);
         }
+        let whole = match models {
+            true => content::shelf::model_shows(&content, name),
+            false => content::shelf::material_shows(&content, name),
+        };
+        if !whole {
+            out += ", BROKEN: its texture is missing in the game, choose another";
+        }
         let file = match models {
             true => name.clone(),
             false => format!("materials/{name}.vmt"),

@@ -79,6 +79,27 @@ fn games_ticked_in_garrys_mod_are_used() {
     let c = Content::game(&f.join("GarrysMod"));
     // Garry's Mod first, then other games, then what the player put there.
     assert_eq!(c.list("materials", ".vmt"), ["z", "a", "mine"]);
+    let (sources, all) = content::shelf::list(&c, false);
+    let from: Vec<_> = all.iter().map(|(s, _)| sources[*s].id.as_str()).collect();
+    assert_eq!(from, ["gmod", "game zz_one", "own"]);
+    // None of these has the texture it should, but none asks for one either.
+    assert_eq!(content::shelf::broken(&c, false), [""; 0]);
+    put(
+        "GarrysMod/garrysmod/materials/bad.vmt",
+        "x { $basetexture no/where }",
+    );
+    put(
+        "GarrysMod/garrysmod/materials/good.vmt",
+        "x { $basetexture some }",
+    );
+    put("GarrysMod/garrysmod/materials/some.vtf", "");
+    put("GarrysMod/garrysmod/models/empty.mdl", "");
+    assert_eq!(content::shelf::broken(&c, false), ["bad"]);
+    assert_eq!(content::shelf::broken(&c, true), ["empty"]);
+    assert!(!c.idle_games().contains(&"zps".to_string()));
+    put("Zombies/zps/gameinfo.txt", "");
+    let again = Content::game(&f.join("GarrysMod"));
+    assert!(again.idle_games().contains(&"zps".to_string()));
     let text = |p: &str| c.read(p).map(|d| String::from_utf8(d).unwrap());
     assert_eq!(text("materials/a.vmt").as_deref(), Some("two"));
     assert_eq!(text("materials/z.vmt").as_deref(), Some("game"));

@@ -64,6 +64,19 @@ pub fn files(content: &Content, path: &str) -> Vec<String> {
     out
 }
 
+/// Has points and triangles. Files with only movements don't.
+pub(crate) fn has_shape(content: &Content, path: &str) -> bool {
+    let stem = path.strip_suffix(".mdl").unwrap_or(path);
+    let has = |e: &str| content.has(&format!("{stem}{e}"));
+    has(".vvd") && (has(".dx90.vtx") || has(".dx80.vtx") || has(".sw.vtx") || has(".vtx"))
+}
+
+/// The materials of the first skin, without looking at the shape.
+pub(crate) fn first_skin(content: &Content, path: &str) -> Option<Vec<String>> {
+    let exists = |name: &str| content.has(&format!("materials/{name}.vmt"));
+    materials(&content.read(path)?, 0, &exists)
+}
+
 fn materials(mdl: &[u8], skin: usize, exists: &dyn Fn(&str) -> bool) -> Option<Vec<String>> {
     let (textures, texture_at) = (bytes::size(mdl, 204)?, bytes::size(mdl, 208)?);
     let (folders, folder_at) = (bytes::size(mdl, 212)?, bytes::size(mdl, 216)?);

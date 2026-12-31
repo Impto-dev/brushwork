@@ -73,6 +73,8 @@ struct GameStatus {
     /// Workshop addons are still being listed.
     workshop_loading: bool,
     addons: usize,
+    /// Games that are installed, but not ticked in Garry's Mod.
+    idle: Vec<String>,
 }
 
 /// A panic in one command must not lock the others out.
@@ -422,21 +424,49 @@ fn quit(app: AppHandle, editor: State<Editor>) {
     app.exit(0);
 }
 
-/// Names of everything that can be put on the shelf, one on each line.
+fn content_of(editor: &Editor) -> content::Content {
+    let content = editor.desk.content.read();
+    content.unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Everything that can be put on the shelf: a line that says where things come from, then one
+/// line for each thing, with the number of its source.
 #[tauri::command(async)]
 fn list_assets(models: bool, editor: State<Editor>) -> Response {
-    let content = editor
-        .desk
-        .content
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone();
-    let (folder, ending) = if models {
-        ("models", ".mdl")
-    } else {
-        ("materials", ".vmt")
+    let (sources, all) = content::shelf::list(&content_of(&editor), models);
+    let mut text = json!(sources).to_string();
+    for (source, name) in all {
+        text += &format!("\n{source} {name}");
+    }
+    Response::new(text.into_bytes())
+}
+
+/// Things from the shelf that show purple or nothing. Takes a few seconds.
+#[tauri::command(async)]
+fn broken_assets(models: bool, editor: State<Editor>) -> Vec<String> {
+    content::shelf::broken(&content_of(&editor), models)
+}
+
+/// Reads the game's folders again, after a game was installed or ticked.
+#[tauri::command(async)]
+fn look_again(app: AppHandle, editor: State<Editor>) {
+    let gmod = lock(&editor.status).gmod.clone();
+    load_game(&app, gmod);
+}
+
+/// The other games somebody needs to see this map well, with what is from them.
+#[tauri::command(async)]
+fn map_needs(editor: State<Editor>) -> Vec<share::Group> {
+    let content = content_of(&editor);
+    if content.games().is_empty() {
+        return Vec::new();
+    }
+    let Some(map) = lock(&editor.desk.map).as_ref().map(|s| s.map().clone()) else {
+        return Vec::new();
     };
-    Response::new(content.list(folder, ending).join("\n").into_bytes())
+    let mut found = share::find(&map, &scene::build(&map), &content, "").groups;
+    found.retain(|g| g.whose == share::Whose::Game);
+    found
 }
 
 #[tauri::command(async)]
@@ -644,6 +674,8 @@ fn gmod_setting(app: &AppHandle) -> Option<PathBuf> {
 fn load_game(app: &AppHandle, gmod: Option<PathBuf>) {
     let editor = app.state::<Editor>();
     let game = gmod.as_deref().map(Content::game).unwrap_or_default();
+    let idle = game.idle_games().iter();
+    let idle = idle.map(|g| content::game_name(g)).collect();
     *editor
         .desk
         .content
@@ -655,6 +687,7 @@ fn load_game(app: &AppHandle, gmod: Option<PathBuf>) {
         workshop_loading: gmod.is_some(),
         gmod: gmod.clone(),
         addons: 0,
+        idle,
     };
     *lock(&editor.status) = status.clone();
     let _ = app.emit("game", status);
@@ -774,6 +807,9 @@ fn main() {
             face_texture,
             quit,
             list_assets,
+            broken_assets,
+            look_again,
+            map_needs,
             load_picture,
             terrain_materials,
             texture_parts,

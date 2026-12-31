@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Fall, Falling, Toward } from "./fall";
 import { Icon } from "./Icon";
-import { fileName } from "./map";
+import { fileName, gameOf } from "./map";
 import { percents, type Mixes } from "./mixes";
 import { useAway } from "./useAway";
 import { SIZES, type Brush, type PropPlacing } from "./viewport/props";
@@ -30,6 +30,7 @@ export function Range(p: { name: string; now: number; low: number; high: number;
 
 /** How a new prop stands. */
 export function PlacingPanel({ prop, placing, onChange }: { prop: string; placing: PropPlacing; onChange: (some: Partial<PropPlacing>) => void }) {
+  const game = gameOf(prop);
   return (
     <section className="panel grow" aria-label="Prop">
       <div className="bar title">
@@ -37,6 +38,11 @@ export function PlacingPanel({ prop, placing, onChange }: { prop: string; placin
       </div>
       <div className="easy">
         <p className="path">{fileName(prop)}</p>
+        {game && (
+          <p className="needs-note">
+            <Icon name="warn" /> <span>From {game}. Players without that game see a red ERROR sign.</span>
+          </p>
+        )}
         <div className="named">
           <span>Put it on</span>
           <div className="group" role="group" aria-label="Put it on">

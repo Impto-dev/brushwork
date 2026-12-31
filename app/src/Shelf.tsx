@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ALL, colorOf, count, inPart, PickSource, Tree, type Part } from "./Games";
 import { Icon, iconOr } from "./Icon";
-import { listAssets, type EntityClass } from "./map";
+import { brokenAssets, listAssets, type EntityClass, type Listed } from "./map";
 import type { Script } from "./scripts";
 import { forgetMissing, picture, type PictureKind } from "./pictures";
 
@@ -15,6 +16,12 @@ interface Props {
   version: number;
   classes: EntityClass[];
   used: string[];
+  /** Props in the map. */
+  usedProps: string[];
+  /** Beginner has one button for where things come from, Advanced a tree. */
+  easy: boolean;
+  /** Games that are installed, but not ticked in Garry's Mod. */
+  idle: string[];
   material: string;
   entity: string;
   prop: string;
@@ -33,12 +40,18 @@ interface Props {
   onStopPicking: () => void;
 }
 
+const NOTHING: Listed = { names: [], from: new Map(), sources: [] };
+const NONE: ReadonlySet<string> = new Set();
+
 export function Shelf(p: Props) {
   const [open, setTab] = useState<Tab>("Materials");
   const tab = p.only ?? open;
   const [search, setSearch] = useState("");
-  const [materials, setMaterials] = useState<string[]>([]);
-  const [models, setModels] = useState<string[]>([]);
+  const [materials, setMaterials] = useState(NOTHING);
+  const [models, setModels] = useState(NOTHING);
+  const [parts, setParts] = useState({ Materials: ALL, Props: ALL });
+  const [broken, setBroken] = useState<{ Materials?: ReadonlySet<string>; Props?: ReadonlySet<string> }>({});
+  const [showBroken, setShowBroken] = useState(false);
 
   useEffect(() => {
     let here = true;
@@ -48,22 +61,54 @@ export function Shelf(p: Props) {
     return () => void (here = false);
   }, [p.version]);
 
+  // Finding the broken ones takes some seconds, so it is only done for what you look at.
+  const kind = tab === "Props" || tab === "Materials" ? tab : null;
+  useEffect(() => {
+    if (!kind) return;
+    let here = true;
+    brokenAssets(kind === "Props").then((l) => here && setBroken((b) => ({ ...b, [kind]: new Set(l) })), () => {});
+    return () => void (here = false);
+  }, [kind, p.version]);
+
   // What you searched for before has nothing to do with this.
   useEffect(() => setSearch(""), [p.picking]);
+
+  const list = kind === "Props" ? models : materials;
+  const bad = (kind && broken[kind]) ?? NONE;
+  const usual = useMemo(() => (kind === "Props" ? models.names : materials.names.filter((n) => !ODD.test(n))), [kind, materials, models]);
+  const whole = useMemo(() => (showBroken ? usual : usual.filter((n) => !bad.has(n))), [usual, bad, showBroken]);
+  const sources = useMemo(() => count(list, whole), [list, whole]);
+  const mapHas = useMemo(() => (kind === "Props" ? p.usedProps : p.used.filter((n) => !ODD.test(n))), [kind, p.used, p.usedProps]);
+  const wanted = kind ? parts[kind] : ALL;
+  // A game or folder can go away, and Beginner has no folders and no list of what is used.
+  const there = wanted.source === "used" ? !p.easy && mapHas.length > 0 : sources.some((s) => s.id === wanted.source && (!wanted.folder || s.folders.some(([f]) => f === wanted.folder)));
+  const part = useMemo(() => (!there ? ALL : p.easy ? { source: wanted.source, folder: "" } : wanted), [there, p.easy, wanted]);
 
   const shown = useMemo(() => {
     const words = search.toLowerCase().split(/\s+/).filter(Boolean);
     const fits = (n: string) => words.every((w) => n.includes(w));
     if (tab === "Entities") return p.classes.filter((c) => fits(c.name)).map((c) => c.name);
     if (tab === "Scripts") return p.scripts.filter((s) => fits((s.tool?.name ?? s.id).toLowerCase())).map((s) => s.id);
-    if (tab === "Props") return models.filter(fits);
-    if (words.length) return materials.filter(fits);
+    if (part.source === "used") return mapHas.filter(fits);
+    const inside = inPart(list, part);
+    if (tab === "Props") return whole.filter((n) => fits(n) && inside(n));
+    if (words.length) return list.names.filter((n) => fits(n) && inside(n) && (showBroken || !bad.has(n)));
+    if (part.source) return whole.filter(inside);
     // What the map already uses comes first.
-    const used = new Set(p.used);
-    const rest = materials.filter((n) => !used.has(n) && !ODD.test(n));
+    const used = new Set(mapHas);
+    const rest = whole.filter((n) => !used.has(n));
     // Loose materials outside any folder are mostly leftovers from addons.
-    return [...p.used.filter((n) => !ODD.test(n)), ...rest.filter((n) => n.includes("/")), ...rest.filter((n) => !n.includes("/"))];
-  }, [tab, search, materials, models, p.classes, p.used, p.scripts]);
+    return [...mapHas, ...rest.filter((n) => n.includes("/")), ...rest.filter((n) => !n.includes("/"))];
+  }, [tab, search, list, whole, bad, showBroken, part, mapHas, p.classes, p.scripts]);
+
+  const picks = { sources, total: whole.length, part, onPart: (now: Part) => kind && setParts({ ...parts, [kind]: now }), idle: p.idle, broken: bad.size, showBroken, onShowBroken: setShowBroken };
+  const place = part.folder.slice(1) || (part.source === "used" ? "this map" : sources.find((s) => s.id === part.source)?.name);
+  const hint = `Search ${kind && place ? `in ${place}` : tab.toLowerCase()}`;
+  const mark = (n: string) => {
+    const s = list.from.get(n);
+    return s?.short ? { text: s.short, color: colorOf(s.id), about: `From ${s.name}. Players need that game too.` } : null;
+  };
+  const from = `${part.source} ${part.folder}`;
 
   return (
     <>
@@ -77,10 +122,11 @@ export function Shelf(p: Props) {
             </button>
           ))}
         </div>
+        {p.easy && kind && <PickSource {...picks} />}
         {p.picking && <button onClick={p.onStopPicking}>Stop picking</button>}
         <span className="muted">{shown.length.toLocaleString()}</span>
         {tab === "Scripts" && <button onClick={p.onScriptFolder}>Open scripts folder</button>}
-        <input className="shelf-search" type="search" placeholder={`Search ${tab.toLowerCase()}`} aria-label={`Search ${tab.toLowerCase()}`} value={search} onChange={(e) => setSearch(e.target.value)} />
+        <input className="shelf-search" type="search" placeholder={hint} aria-label={hint} value={search} onChange={(e) => setSearch(e.target.value)} />
       </div>
       {tab === "Scripts" ? (
         <div className="cards">
@@ -100,10 +146,15 @@ export function Shelf(p: Props) {
         </div>
       ) : tab === "Entities" ? (
         <Tiles key={`e ${search}`} names={shown} chosen={p.entity} label={(n) => n} title={(n) => p.classes.find((c) => c.name === n)?.about ?? n} onPick={(n) => p.onEntity(p.classes.find((c) => c.name === n)!)} />
-      ) : tab === "Props" ? (
-        <Tiles key={`p ${search}`} kind="prop" names={shown} chosen={p.prop.replace(/^models\//, "").replace(/\.mdl$/, "")} onPick={(n) => p.onProp(`models/${n}.mdl`)} />
       ) : (
-        <Tiles key={`m ${search}`} kind="material" names={shown} chosen={p.material} onPick={p.onMaterial} hint={p.only ? undefined : "Double-click to put it on what is selected"} />
+        <div className="shelf">
+          {!p.easy && <Tree {...picks} used={mapHas.length} />}
+          {tab === "Props" ? (
+            <Tiles key={`p ${search} ${from}`} mark={mark} kind="prop" names={shown} chosen={p.prop.replace(/^models\//, "").replace(/\.mdl$/, "")} onPick={(n) => p.onProp(`models/${n}.mdl`)} />
+          ) : (
+            <Tiles key={`m ${search} ${from}`} mark={mark} kind="material" names={shown} chosen={p.material} onPick={p.onMaterial} hint={p.only ? undefined : "Double-click to put it on what is selected"} />
+          )}
+        </div>
       )}
     </>
   );
@@ -116,11 +167,13 @@ interface TilesProps {
   hint?: string;
   label?: (name: string) => string;
   title?: (name: string) => string;
+  /** A few letters in the corner. */
+  mark?: (name: string) => { text: string; color: string; about: string } | null;
   onPick: (name: string, apply: boolean) => void;
 }
 
 /** A wall of tiles. Only the ones on screen exist. */
-function Tiles({ names, chosen, kind, hint, label, title, onPick }: TilesProps) {
+function Tiles({ names, chosen, kind, hint, label, title, mark, onPick }: TilesProps) {
   const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState([800, 120]);
   const [top, setTop] = useState(0);
@@ -141,22 +194,24 @@ function Tiles({ names, chosen, kind, hint, label, title, onPick }: TilesProps) 
         const at = first + i;
         const style = { left: 8 + (at % across) * wide, top: Math.floor(at / across) * tall };
         const text = label?.(n) ?? n.split("/").pop();
+        const m = mark?.(n);
         return (
           <button
             key={n}
             className={kind ? `tile ${kind}` : "row"}
             style={kind ? style : { ...style, right: "auto", width: wide - 6 }}
             aria-pressed={n === chosen}
-            title={[title?.(n) ?? n, hint].filter(Boolean).join("\n")}
+            title={[title?.(n) ?? n, m?.about, hint].filter(Boolean).join("\n")}
             onClick={(e) => e.detail < 2 && onPick(n, false)}
             onDoubleClick={() => onPick(n, true)}
           >
             {kind && <Picture kind={kind} name={kind === "prop" ? `models/${n}.mdl` : n} />}
             <span>{text}</span>
+            {m && <em style={{ background: m.color }}>{m.text}</em>}
           </button>
         );
       })}
-      {names.length === 0 && <p className="empty">Nothing here yet.</p>}
+      {names.length === 0 && <p className="empty">Nothing here.</p>}
     </div>
   );
 }

@@ -114,6 +114,39 @@ input[type="checkbox"] { accent-color: var(--active); width: 15px; height: 15px;
 .tile:hover:enabled { background: #3d3d3d; }
 .tile[aria-pressed="true"] { background: #3e5a8a; }
 .tile[aria-pressed="true"] .pic { outline: 2px solid #f29b4b; outline-offset: -2px; }
+.tile em { position: absolute; right: 3px; top: 3px; font: 700 10px/1.4 "Segoe UI", system-ui, sans-serif; color: #fff; border-radius: 3px; padding: 0 4px; pointer-events: none; }
+.shelf { flex: 1; min-height: 0; display: flex; }
+.tree { width: 240px; flex: none; overflow: auto; padding: 2px 4px 6px; border-right: 1px solid #222; }
+.tree button, .from-list [role="menu"] button { width: 100%; min-height: 24px; padding: 0 8px; background: none; justify-content: flex-start; min-width: 0; }
+.tree button:hover:enabled, .from-list [role="menu"] button:hover { background: #444; }
+.tree button[aria-pressed="true"], .from-list [aria-checked="true"] { background: #3e5a8a !important; }
+.tree button > span, .from-list button > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree b, .from-list b { margin-left: auto; font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; }
+.tree i, .from-list i, .needs-list i { width: 9px; height: 9px; border-radius: 2px; flex: none; }
+.tree .source { display: flex; }
+.tree .source:not(:has(.arrow)) { padding-left: 22px; }
+.tree .arrow { width: 22px; flex: none; padding: 0; justify-content: center; }
+.tree .folder { padding-left: 40px; color: #cfcfcf; }
+.tree .check, .from-list .check { display: flex; align-items: center; gap: 8px; padding: 6px 8px; color: var(--muted); }
+.from { position: relative; }
+.from-list { position: absolute; left: 0; bottom: calc(100% + 4px); width: 330px; max-height: 70vh; overflow: auto; background: #2b2b2b; border: 1px solid #555; border-radius: 6px; padding: 6px; z-index: 30; box-shadow: 0 8px 24px #0009; }
+.from-list [role="menu"] button { min-height: 30px; }
+.bar:has(.from) { overflow: visible; }
+.panel:has(.from) { overflow: visible; }
+.idle { border-top: 1px solid #444; margin-top: 4px; padding-top: 4px; }
+.idle > button.quiet { width: 100%; height: auto; padding: 5px 8px; text-align: left; justify-content: flex-start; background: none; color: #f0b06a; }
+.idle > button.quiet > span { white-space: normal; }
+.idle small, .needs-list small { display: block; color: var(--muted); font-size: 12px; }
+.idle .how { padding: 2px 8px 8px; display: grid; gap: 8px; justify-items: start; color: var(--muted); }
+.idle .how button { width: auto; min-height: 26px; padding: 0 10px; background: var(--active); justify-content: center; }
+.needs { color: #f0b06a; min-height: 20px; background: #3a3a3a; }
+.needs-list { position: fixed; right: 12px; bottom: 34px; width: 350px; max-height: 60vh; overflow: auto; background: #2b2b2b; color: var(--text); border: 1px solid #555; border-radius: 6px; padding: 12px; z-index: 30; box-shadow: 0 8px 24px #0009; display: grid; gap: 8px; white-space: normal; }
+.needs-list h3 { font-size: 13px; }
+.needs-list > div { display: flex; align-items: center; gap: 8px; }
+.needs-list > div button { margin-left: auto; }
+.needs-list p { color: var(--muted); }
+.needs-list > button { justify-self: end; }
+.needs-note { display: flex; gap: 8px; color: #f0b06a; }
 .class-row { position: static; width: 100%; }
 
 dialog { margin: auto; background: var(--panel); color: var(--text); border: 1px solid #555; border-radius: 8px; padding: 18px 20px; max-width: 420px; }

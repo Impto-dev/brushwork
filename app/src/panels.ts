@@ -9,7 +9,10 @@ export interface PanelSizes {
   code: number;
 }
 
-export const DEFAULT_SIZES: PanelSizes = { right: 320, shelf: 148, outliner: 300, code: 560 };
+export const DEFAULT_SIZES: PanelSizes = { right: 320, shelf: 240, outliner: 300, code: 560 };
+
+/** The default before the list of games was added. Every window saved it, so it was not chosen. */
+const OLD_SHELF = 148;
 
 const LIMITS: Record<keyof PanelSizes, [number, number]> = {
   right: [220, 560],
@@ -36,5 +39,6 @@ export function readSizes(saved: string | null): PanelSizes {
     const v = data[key];
     if (typeof v === "number" && Number.isFinite(v)) out[key] = clampSize(key, v);
   }
+  if (out.shelf === OLD_SHELF) out.shelf = DEFAULT_SIZES.shelf;
   return out;
 }

@@ -91,6 +91,8 @@ export interface GameStatus {
   gmod: string | null;
   workshop_loading: boolean;
   addons: number;
+  /** Games that are installed, but not ticked in Garry's Mod. */
+  idle: string[];
 }
 
 /** Splits a reply into its JSON header and where the data starts. */
@@ -212,7 +214,56 @@ export async function loadPicture(name: string, large = false, second = false): 
 /** Materials that blend two textures. */
 export const terrainMaterials = () => invoke<string[]>("terrain_materials");
 
-export async function listAssets(models: boolean): Promise<string[]> {
-  const text = new TextDecoder().decode(await invoke<ArrayBuffer>("list_assets", { models }));
-  return text ? text.split("\n") : [];
+/** Where props and textures come from. */
+export interface Source {
+  id: string;
+  name: string;
+  /** A few letters, only for games that players need too. */
+  short: string;
 }
+
+export interface Listed {
+  names: string[];
+  /** Nothing for a name that is not in the list. */
+  from: Map<string, Source>;
+  sources: Source[];
+}
+
+/** The last lists, for panels that show one thing. */
+const last: Record<"true" | "false", Listed | null> = { true: null, false: null };
+
+export function readList(text: string): Listed {
+  const [head, ...lines] = text.split("\n");
+  const sources = JSON.parse(head) as Source[];
+  const from = new Map<string, Source>();
+  for (const line of lines) {
+    const gap = line.indexOf(" ");
+    from.set(line.slice(gap + 1), sources[Number(line.slice(0, gap))]);
+  }
+  return { names: [...from.keys()], from, sources };
+}
+
+export async function listAssets(models: boolean): Promise<Listed> {
+  const list = readList(new TextDecoder().decode(await invoke<ArrayBuffer>("list_assets", { models })));
+  return (last[`${models}`] = list);
+}
+
+/** The game a prop comes from, when players need that game too. */
+export const gameOf = (prop: string) => {
+  const source = last.true?.from.get(prop.toLowerCase().replace(/^models\//, "").replace(/\.mdl$/, ""));
+  return source?.short ? source.name : "";
+};
+
+/** Names that show purple or nothing. */
+export const brokenAssets = (models: boolean) => invoke<string[]>("broken_assets", { models });
+
+/** A game that is needed to see the map well. */
+export interface Need {
+  id: string;
+  name: string;
+  /** Such as "2 models, 1 texture". */
+  what: string;
+  keys: number[];
+}
+
+export const mapNeeds = () => invoke<Need[]>("map_needs");

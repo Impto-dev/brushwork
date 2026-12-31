@@ -6,12 +6,13 @@ pub mod look;
 pub mod model;
 mod pack;
 pub mod parts;
+pub mod shelf;
 pub mod solid;
 pub mod vmt;
 pub mod vtf;
 
 pub use pack::Pack;
-use std::collections::BTreeSet;
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -22,6 +23,7 @@ use std::sync::Arc;
 pub struct Content {
     layers: Vec<Arc<Layer>>,
     games: Vec<(String, PathBuf)>,
+    idle: Vec<String>,
 }
 
 struct Layer {
@@ -35,7 +37,7 @@ enum Place {
 }
 
 /// Who a file comes from, and so who has it.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Origin {
     /// Comes with Garry's Mod, so every player has it.
     Game,
@@ -95,6 +97,12 @@ impl Content {
         found.map(Arc::as_ref)
     }
 
+    /// In an old addon that has to be unpacked before anything in it can be read.
+    fn squeezed(&self, path: &str) -> bool {
+        let layer = tidy(path).and_then(|p| self.holder(&p));
+        layer.is_some_and(|l| matches!(&l.place, Place::Pack(p) if p.is_squeezed()))
+    }
+
     /// Who the file the game would use comes from.
     pub fn origin(&self, path: &str) -> Option<&Origin> {
         Some(&self.holder(&tidy(path)?)?.origin)
@@ -121,6 +129,11 @@ impl Content {
     /// Folders of other games that are used, with the short name of the game.
     pub fn games(&self) -> &[(String, PathBuf)] {
         &self.games
+    }
+
+    /// Short names of games that are installed, but not ticked in Garry's Mod.
+    pub fn idle_games(&self) -> &[String] {
+        &self.idle
     }
 
     /// The game was not found.
@@ -154,6 +167,12 @@ impl Content {
     /// Every file in `folder` with this ending, without the folder and the ending. What comes
     /// with the game goes first, then other games, then what addons bring.
     pub fn list(&self, folder: &str, ending: &str) -> Vec<String> {
+        let all = self.listed(folder, ending).into_iter();
+        all.map(|(name, _)| name).collect()
+    }
+
+    /// The same, with who the file comes from.
+    pub fn listed(&self, folder: &str, ending: &str) -> Vec<(String, Origin)> {
         fn walk(at: &Path, name: &str, depth: usize, out: &mut Vec<String>) {
             for e in fs::read_dir(at).into_iter().flatten().flatten() {
                 let name = format!("{name}{}", e.file_name().to_string_lossy().to_lowercase());
@@ -165,34 +184,31 @@ impl Content {
                 }
             }
         }
-        let mut found = [Vec::new(), Vec::new(), Vec::new()];
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
         for l in &self.layers {
-            let to = match l.origin {
-                Origin::Game => &mut found[0],
-                Origin::Mounted(_) => &mut found[1],
-                _ => &mut found[2],
-            };
+            let mut names = Vec::new();
             match &l.place {
-                Place::Folder(f) => walk(&f.join(folder), "", 0, to),
+                Place::Folder(f) => walk(&f.join(folder), "", 0, &mut names),
                 Place::Pack(p) => {
                     let inside = p
                         .names()
                         .filter_map(|n| n.strip_prefix(folder)?.strip_prefix('/'));
-                    to.extend(inside.map(String::from));
+                    names.extend(inside.map(String::from));
+                }
+            }
+            for name in names.iter().filter_map(|n| n.strip_suffix(ending)) {
+                if seen.insert(name.to_string()) {
+                    out.push((name.to_string(), l.origin.clone()));
                 }
             }
         }
-        let mut seen = BTreeSet::new();
-        let mut out = Vec::new();
-        for mut names in found {
-            names.retain_mut(|n| {
-                let stem = n.strip_suffix(ending).map(str::len);
-                n.truncate(stem.unwrap_or(0));
-                stem.is_some() && seen.insert(n.clone())
-            });
-            names.sort_unstable();
-            out.append(&mut names);
-        }
+        let group = |o: &Origin| match o {
+            Origin::Game => 0,
+            Origin::Mounted(_) => 1,
+            _ => 2,
+        };
+        out.sort_unstable_by(|a, b| (group(&a.1), &a.0).cmp(&(group(&b.1), &b.0)));
         out
     }
 
@@ -220,7 +236,7 @@ impl Content {
             c.try_pack(Pack::vpk(&vpk), Origin::Game);
         }
         c.folder(engine, Origin::Game);
-        c.games = mounted(gmod);
+        (c.games, c.idle) = mounted(gmod);
         for (name, folder) in c.games.clone() {
             let origin = Origin::Mounted(name);
             for vpk in vpks(&folder) {
@@ -272,9 +288,42 @@ fn vpks(folder: &Path) -> Vec<PathBuf> {
     all
 }
 
+/// Games that Garry's Mod can use, by their folder. Half-Life 2 and Counter-Strike: Source come
+/// with it.
+const USABLE: [&str; 27] = [
+    "ageofchivalry",
+    "berimbau",
+    "bms",
+    "csgo",
+    "dinodday",
+    "diprip",
+    "dod",
+    "dystopia",
+    "fof",
+    "gstringv2",
+    "hl1",
+    "hl1mp",
+    "hl2mp",
+    "infra",
+    "insurgency",
+    "left4dead",
+    "left4dead2",
+    "nucleardawn",
+    "portal",
+    "portal2",
+    "pvkii",
+    "swarm",
+    "tf",
+    "thestanleyparable",
+    "treason",
+    "vietnam",
+    "zps",
+];
+
 /// Folders of the other games the player uses in Garry's Mod: those written in `mount.cfg`, and
-/// those ticked in the game's own list. A ticked game that is not installed is left out.
-fn mounted(gmod: &Path) -> Vec<(String, PathBuf)> {
+/// those ticked in the game's own list. A ticked game that is not installed is left out. Also
+/// the names of games that are installed but not ticked.
+fn mounted(gmod: &Path) -> (Vec<(String, PathBuf)>, Vec<String>) {
     let pairs = |file: &str, block: &str| {
         let doc = fs::read(gmod.join("garrysmod/cfg").join(file)).ok();
         let doc = doc.and_then(|d| vmf::Document::parse(&d).ok());
@@ -290,21 +339,22 @@ fn mounted(gmod: &Path) -> Vec<(String, PathBuf)> {
             (name.to_lowercase(), f)
         })
         .collect();
-    // Half-Life 2 comes with Garry's Mod.
     let mut ticked = pairs("mountdepots.txt", "gamedepotsystem");
     ticked.retain(|(name, on)| on != "0" && name != "hl2" && tidy(name).as_ref() == Some(name));
-    if ticked.is_empty() {
-        return all;
-    }
     let mut homes: Vec<PathBuf> = gmod.parent().map(sorted).unwrap_or_default();
-    for library in libraries() {
-        homes.extend(sorted(&library.join("steamapps/common")));
+    for library in libraries().iter().map(|l| l.join("steamapps/common")) {
+        homes.extend(sorted(&library));
     }
-    for (name, _) in ticked {
-        let Some(home) = homes
-            .iter()
-            .find(|h| h.join(&name).join("gameinfo.txt").is_file())
-        else {
+    let home = |name: &str| {
+        let has = |h: &&PathBuf| h.join(name).join("gameinfo.txt").is_file();
+        homes.iter().find(has)
+    };
+    let known = |name: &str| all.iter().any(|(n, _)| n == name);
+    let on = |name: &str| known(name) || ticked.iter().any(|(n, _)| n == name);
+    let idle = USABLE.iter().filter(|n| !on(n) && home(n).is_some());
+    let idle = idle.map(|n| n.to_string()).collect();
+    for (name, _) in &ticked {
+        let Some(home) = home(name) else {
             continue;
         };
         // Newer files are in folders beside it, and win.
@@ -315,10 +365,10 @@ fn mounted(gmod: &Path) -> Vec<(String, PathBuf)> {
             folder.starts_with(&format!("{name}_dlc"))
                 || (folder == "update" && name.starts_with("left4dead"))
         });
-        let folders = more.into_iter().rev().chain([home.join(&name)]);
+        let folders = more.into_iter().rev().chain([home.join(name)]);
         all.extend(folders.map(|f| (name.clone(), f)));
     }
-    all
+    (all, idle)
 }
 
 /// What people call the game in this folder.
@@ -335,6 +385,22 @@ pub fn game_name(folder: &str) -> String {
         "portal2" => "Portal 2".into(),
         "left4dead" => "Left 4 Dead".into(),
         "left4dead2" => "Left 4 Dead 2".into(),
+        "ageofchivalry" => "Age of Chivalry".into(),
+        "berimbau" => "Blade Symphony".into(),
+        "csgo" => "Counter-Strike: Global Offensive".into(),
+        "dinodday" => "Dino D-Day".into(),
+        "diprip" => "D.I.P.R.I.P.".into(),
+        "dystopia" => "Dystopia".into(),
+        "fof" => "Fistful of Frags".into(),
+        "gstringv2" => "G String".into(),
+        "infra" => "INFRA".into(),
+        "insurgency" => "Insurgency".into(),
+        "nucleardawn" => "Nuclear Dawn".into(),
+        "pvkii" => "Pirates, Vikings and Knights II".into(),
+        "thestanleyparable" => "The Stanley Parable".into(),
+        "treason" => "Klaus Veen's Treason".into(),
+        "vietnam" => "Military Conflict: Vietnam".into(),
+        "zps" => "Zombie Panic! Source".into(),
         "hl1" => "Half-Life: Source".into(),
         "hl1mp" => "Half-Life Deathmatch: Source".into(),
         "swarm" => "Alien Swarm".into(),
