@@ -151,6 +151,10 @@
         "Stretches the texture so it covers a side exactly once, such as on a door. Unused black edges are left out. Without a side, all of them."
       ],
       [
+        "map.fit(things, \"-y\", \"Window\")",
+        "Shows only one part of the texture, straight and exactly once. Many of the game's building textures have parts such as \"Window\", \"With sill\" or \"Door\". A wrong name tells you which there are."
+      ],
+      [
         "map.hole { from = a, to = b }",
         "Cuts a doorway or window through walls: everything inside the box goes. through = things cuts only those."
       ],

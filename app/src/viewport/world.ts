@@ -4,6 +4,7 @@ import type { FaceId } from "../commands";
 import { isTool, type Item, type MapData } from "../map";
 import type { Assets, Model } from "./assets";
 import { bulb } from "./light";
+import { Spots } from "./snap";
 
 const SELECTED = 0xff9a3c;
 const MARK = 16;
@@ -47,6 +48,8 @@ export class World {
   private highlight = [new THREE.Group(), new THREE.Group()];
   private places = new Map<number, number>();
   private hidden = new Set<number>();
+  private spotList: Spots | null = null;
+  private blockList: Map<number, { box: THREE.Box3; faces: { start: number; end: number; material: number }[] }> | null = null;
   private picked: { keys: number[]; faces: FaceId[] } = { keys: [], faces: [] };
 
   constructor(
@@ -85,7 +88,10 @@ export class World {
       return !model;
     });
     for (const [model, list] of ready) this.addModel(model, list);
-    if (ready.size) this.drawHighlight();
+    if (ready.size) {
+      this.spotList = null;
+      this.drawHighlight();
+    }
   }
 
   /** Puts new light on everything. */
@@ -162,7 +168,7 @@ export class World {
           continue;
         }
         const thick = [0, 1, 2].reduce((n, i) => n + Math.abs(normal.getComponent(i)) * (item.high[i] - item.low[i]), 0);
-        if (isInside(all, p.copy(middle).addScaledVector(normal, -thick - 1))) this.cut.push(f);
+        if (isInside(all, pastWalls(all, p.copy(middle).addScaledVector(normal, -thick - 1), normal))) this.cut.push(f);
         else edges.push(f);
       }
       this.joints.push(...edges.filter((f) => ofRooms.has(faces[f])));
@@ -192,6 +198,73 @@ export class World {
     if (!hit) return null;
     const [item, side] = this.faceAt(hit.faceIndex! * 3);
     return { item, side, point: hit.point, normal: hit.face!.normal.clone(), distance: hit.distance };
+  }
+
+  /** Corners, middles and origins to click onto. */
+  get spots(): Spots {
+    return (this.spotList ??= new Spots(this.map, this.modelLines));
+  }
+
+  /** Places in `items` of these things and of the brushes that belong to them. */
+  members(keys: number[]): Set<number> {
+    const all = new Set(keys);
+    const { items } = this.map;
+    return new Set([...items.keys()].filter((i) => all.has(items[i].key) || (items[i].parent !== null && all.has(items[items[i].parent!].key))));
+  }
+
+  /** Low and high ends of everything else you can see, for things to line up with. */
+  *around(skip: Set<number>): Iterable<{ low: Item["low"]; high: Item["high"] }> {
+    for (const [i, item] of this.map.items.entries()) if (item.kind === "brush" && !item.hidden && !skip.has(i) && this.isShown(i)) yield item;
+  }
+
+  /** Clips and triggers can be left out of the 3D view. */
+  isShown(item: number): boolean {
+    const { kind, materials } = this.map.items[item];
+    return kind !== "brush" || this.assets.materials.toolsShown || !materials.every((m) => isTool(this.map.materials[m]));
+  }
+
+  /** Whether nothing is between two points. `skip` are items to look through. */
+  sees(from: THREE.Vector3, to: THREE.Vector3, skip: Set<number>): boolean {
+    const way = to.clone().sub(from);
+    const far = way.length() - 1;
+    if (far <= 0) return true;
+    const ray = new THREE.Ray(from, way.normalize());
+    const solid = this.solidParts.geometry.index!.array;
+    const { vertices } = this.map;
+    const [a, b, c, hit] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    // Asking the box around each brush first is many times faster than trying every triangle of the map.
+    for (const [item, { box, faces }] of this.blocks()) {
+      if (skip.has(item) || !(box.containsPoint(from) || (ray.intersectBox(box, hit) && hit.distanceTo(from) < far))) continue;
+      for (const { start, end, material } of faces) {
+        const { visible, side } = this.brushes.material[material];
+        for (let i = start; visible && i < end; i += 3) {
+          a.fromArray(vertices, solid[i] * 9);
+          b.fromArray(vertices, solid[i + 1] * 9);
+          c.fromArray(vertices, solid[i + 2] * 9);
+          if (ray.intersectTriangle(a, b, c, side === THREE.FrontSide, hit) && hit.distanceTo(from) < far) return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  /** The faces of every brush, with a box around them. */
+  private blocks() {
+    if (this.blockList) return this.blockList;
+    const { faces, indices, vertices } = this.map;
+    const { groups } = this.brushes.geometry;
+    const out: NonNullable<World["blockList"]> = new Map();
+    const p = new THREE.Vector3();
+    let group = 0;
+    for (let f = 0; f < faces.length; f += 4) {
+      const [item, start, end] = [faces[f], faces[f + 1], faces[f + 1] + faces[f + 2]];
+      while (group < groups.length - 1 && groups[group + 1].start <= start) group++;
+      const block = out.get(item) ?? { box: new THREE.Box3(), faces: [] };
+      block.faces.push({ start, end, material: groups[group].materialIndex! });
+      for (let i = start; i < end; i++) block.box.expandByPoint(p.fromArray(vertices, indices[i] * 9));
+      out.set(item, block);
+    }
+    return (this.blockList = out);
   }
 
   select(keys: number[], faces: FaceId[]) {
@@ -254,14 +327,7 @@ export class World {
 
   /** Corners of one side, in order around it. */
   outline(face: FaceId): THREE.Vector3[] {
-    const { faces, indices, vertices } = this.map;
-    const item = this.places.get(face.key);
-    for (let f = 0; f < faces.length; f += 4) {
-      if (faces[f] !== item || faces[f + 3] !== face.side) continue;
-      const ids = [...new Set(indices.subarray(faces[f + 1], faces[f + 1] + faces[f + 2]))];
-      return ids.map((i) => new THREE.Vector3().fromArray(vertices, i * 9));
-    }
-    return [];
+    return outlineOf(this.map, face, this.places.get(face.key));
   }
 
   bounds(keys: number[] | null): THREE.Box3 {
@@ -476,11 +542,40 @@ export class World {
   }
 }
 
+/** Where a side starts in `indices`, and how many there are. */
+function sideOf(map: MapData, { key, side }: FaceId, item = map.items.findIndex((i) => i.key === key)): Uint32Array {
+  const { faces, indices } = map;
+  for (let f = 0; f < faces.length; f += 4) if (faces[f] === item && faces[f + 3] === side) return indices.subarray(faces[f + 1], faces[f + 1] + faces[f + 2]);
+  return new Uint32Array();
+}
+
+/** Corners of one side, in order around it. */
+export const outlineOf = (map: MapData, face: FaceId, item?: number): THREE.Vector3[] => [...new Set(sideOf(map, face, item))].map((i) => new THREE.Vector3().fromArray(map.vertices, i * 9));
+
+export function normalOf(map: MapData, face: FaceId): THREE.Vector3 {
+  const [first] = sideOf(map, face);
+  return first === undefined ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3().fromArray(map.vertices, first * 9 + 3);
+}
+
 type Box = Pick<Item, "low" | "high">;
 
 function isSolid(walls: Iterable<Box>, { x, y, z }: THREE.Vector3): boolean {
   for (const { low, high } of walls) if (x > low[0] && x < high[0] && y > low[1] && y < high[1] && z > low[2] && z < high[2]) return true;
   return false;
+}
+
+/** Goes on through what is right behind a wall, so something stuck on a house is not taken for a wall of a room. */
+export function pastWalls(walls: Box[], p: THREE.Vector3, normal: THREE.Vector3): THREE.Vector3 {
+  for (let i = 0; i < 4; i++) {
+    const wall = walls.find((w) => isSolid([w], p));
+    if (!wall) break;
+    const out = [0, 1, 2].map((n) => {
+      const way = -normal.getComponent(n);
+      return Math.abs(way) < 1e-6 ? Infinity : ((way > 0 ? wall.high[n] : wall.low[n]) - p.getComponent(n)) / way;
+    });
+    p.addScaledVector(normal, -Math.min(...out) - 1);
+  }
+  return p;
 }
 
 /** Looks along each axis. A room can be open on one side and still be a room. */

@@ -134,12 +134,16 @@ pub enum Command {
         turn: f64,
     },
     /// Stretches the texture to cover each side once. `size` is the texture's size in pixels.
+    /// A size below zero mirrors it, and then `start` is the other edge.
     FitTexture {
         faces: Vec<FaceId>,
         size: [f64; 2],
         /// Pixels where the part to show starts, when `size` is only a part.
         #[serde(default)]
         start: [f64; 2],
+        /// Lays the texture straight first.
+        #[serde(default)]
+        straight: bool,
     },
     /// Lays the texture straight again.
     AlignTexture {
@@ -478,13 +482,18 @@ impl Edit {
                     );
                 }
             }),
-            Command::FitTexture { faces, size, start } => self.fit(faces, *size, *start),
-            Command::AlignTexture { faces } => self.each_side(faces, |side, normal| {
-                let (u, v) = world_axes(normal);
-                write_axis(side, "uaxis", &u);
-                write_axis(side, "vaxis", &v);
-                side.set("rotation", "0");
-            }),
+            Command::FitTexture {
+                faces,
+                size,
+                start,
+                straight,
+            } => {
+                if *straight {
+                    self.straighten(faces)?;
+                }
+                self.fit(faces, *size, *start)
+            }
+            Command::AlignTexture { faces } => self.straighten(faces),
             Command::SetValues { keys, values } => {
                 for k in keys {
                     let b = self.out.map.find_mut(*k).ok_or(GONE)?;
@@ -976,6 +985,15 @@ impl Edit {
         Ok(())
     }
 
+    fn straighten(&mut self, faces: &[FaceId]) -> Result<(), String> {
+        self.each_side(faces, |side, normal| {
+            let (u, v) = world_axes(normal);
+            write_axis(side, "uaxis", &u);
+            write_axis(side, "vaxis", &v);
+            side.set("rotation", "0");
+        })
+    }
+
     fn fit(&mut self, faces: &[FaceId], size: [f64; 2], start: [f64; 2]) -> Result<(), String> {
         for f in faces {
             let solid = self.out.map.find(f.key).ok_or(GONE)?;
@@ -986,7 +1004,7 @@ impl Edit {
                     let along = corners.iter().map(|c| dot(*c, a.dir));
                     let low = along.clone().fold(f64::MAX, f64::min);
                     let wide = along.fold(f64::MIN, f64::max) - low;
-                    if wide > 0.01 && size[i] > 0.0 {
+                    if wide > 0.01 && size[i].abs() > 0.01 {
                         a.scale = wide / size[i];
                         a.shift = start[i] - low / a.scale;
                         write_axis(side, key, &a);

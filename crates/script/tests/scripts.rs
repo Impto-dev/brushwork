@@ -20,6 +20,11 @@ fn game() -> Game {
             name.contains("door")
                 .then_some(script::Shown { start, size })
         }),
+        parts: Rc::new(|name| {
+            let (start, size) = ([64.0, 32.0], [128.0, 256.0]);
+            let window = ("Window".into(), script::Shown { start, size });
+            name.contains("wall").then(|| vec![window])
+        }),
     }
 }
 
@@ -406,6 +411,24 @@ fn covers_once(texture: &str, start: f32) {
         &call(&HERE),
     );
     assert!(bad.contains("size of odd"), "{bad}");
+}
+
+#[test]
+fn a_part_of_a_texture_goes_on_a_side() {
+    let body = "map.fit(map.block { from = at, to = at + vec(64, 8, 128), texture = 'wall' }, '-y', 'window')";
+    let out = go(&build(body), &edit::new_map(), &call(&HERE));
+    let s = scene::build(&out.applied.map);
+    let all = s.vertices.as_chunks::<9>().0.iter();
+    let front: Vec<_> = all.filter(|v| v[4] < -0.9).collect();
+    assert!(!front.is_empty());
+    for v in front {
+        let [u, w] = [v[6].round() as i64, v[7].round() as i64];
+        assert!([64, 192].contains(&u) && [32, 288].contains(&w), "{u} {w}");
+    }
+    let bad = wrong(&build(&body.replace("'window'", "'door'")), &call(&HERE));
+    assert!(bad.contains("It has \"Window\""), "{bad}");
+    let bad = wrong(&build(&body.replace("'wall'", "'odd'")), &call(&HERE));
+    assert!(bad.contains("no marked parts"), "{bad}");
 }
 
 #[test]

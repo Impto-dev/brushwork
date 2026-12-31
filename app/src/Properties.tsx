@@ -1,7 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useMemo, useState } from "react";
 import type { Command } from "./commands";
-import { loadPicture, type ClassKey, type EntityClass, type Item, type MapData } from "./map";
+import { type ClassKey, type EntityClass, type Item, type MapData } from "./map";
+import { PartsPanel } from "./PartsPanel";
+import { fitTo, loadSheet } from "./parts";
 import { Picture } from "./Shelf";
 import type { Selection } from "./viewport/tools";
 
@@ -12,6 +14,8 @@ interface Props {
   material: string;
   textureLock: boolean;
   onCommand: (command: Command) => void;
+  /** Starts the tool that shows the parts beside the mouse. */
+  onPart?: () => void;
 }
 
 export function Properties(p: Props) {
@@ -235,7 +239,7 @@ interface FaceTexture {
   scale: [number, number];
 }
 
-function FaceProperties({ map, selection: { faces }, material, onCommand }: Props) {
+function FaceProperties({ map, selection: { faces }, material, onCommand, onPart }: Props) {
   const [now, setNow] = useState<FaceTexture | null>(null);
   const [face] = faces;
   useEffect(() => {
@@ -252,8 +256,8 @@ function FaceProperties({ map, selection: { faces }, material, onCommand }: Prop
   };
   const turn = (by: number) => onCommand({ do: "texture", faces, shift: [null, null], scale: [null, null], turn: by });
   const fit = async () => {
-    const p = await loadPicture(now.material);
-    if (p) onCommand({ do: "fitTexture", faces, size: p.size });
+    const s = await loadSheet(now.material);
+    if (s) onCommand({ ...fitTo(faces, s.whole, s, [0, 0], false), straight: false });
   };
   return (
     <div className="props">
@@ -275,6 +279,15 @@ function FaceProperties({ map, selection: { faces }, material, onCommand }: Prop
         <button onClick={() => turn(-15)}>Turn left</button>
         <button onClick={() => turn(15)}>Turn right</button>
       </div>
+      <h3>Parts of this texture</h3>
+      <PartsPanel material={now.material} map={map} faces={faces} onCommand={onCommand} />
+      {onPart && (
+        <div className="buttons">
+          <button onClick={onPart} title="Shows the parts beside the mouse while you point at faces">
+            Pick in the view
+          </button>
+        </div>
+      )}
     </div>
   );
 }

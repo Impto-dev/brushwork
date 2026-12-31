@@ -16,14 +16,18 @@ import { LookButtons, LookMenu } from "./LookMenu";
 import { fileName, loadModel, type About, type EntityClass, type GameStatus, type MapData } from "./map";
 import { Outliner } from "./Outliner";
 import { clampSize, DEFAULT_SIZES, readSizes, type PanelSizes } from "./panels";
+import { FittingCard, type Fitting } from "./PartsPanel";
+import { forgetSheets } from "./parts";
 import { Properties } from "./Properties";
+import { PlaceCard, SnapMenu } from "./Snapping";
 import { CodePanel, ScriptPanel } from "./ScriptPanels";
 import { listScripts, newScript, readScript, saveScript, valuesFor, type Report, type Script, type Setting, type Values } from "./scripts";
 import { Shelf } from "./Shelf";
 import type { ViewLayout } from "./viewport/layout";
 import { LOOK, type Look } from "./viewport/light";
 import type { Viewport } from "./viewport/scene";
-import { NOTHING, type Selection, type ToolName, type ToolSettings } from "./viewport/tools";
+import { EASY_SNAP, readSnap, type SnapTo } from "./viewport/snap";
+import { NOTHING, type Placing, type Selection, type ToolName, type ToolSettings } from "./viewport/tools";
 import { ViewportPanel } from "./viewport/ViewportPanel";
 import type { World } from "./viewport/world";
 
@@ -45,21 +49,22 @@ const TOOLS: { icon: IconName; name: string; tool?: ToolName; key?: ActionId; ga
 
 const TIPS: Partial<Record<ToolName, string>> = {
   select: "Click to select, Shift adds. In a flat view, drag to move or to draw a frame.",
-  move: "Drag an arrow. Hold Shift to move a copy.",
+  move: "Drag what is selected, or an arrow. Hold Shift to move a copy.",
   rotate: "Drag a ring.",
   scale: "Drag a square. The other side stays put.",
   block: "Drag a shape on the ground or a wall, then pull it out or push it in and click.",
   extrude: "Drag a face. Hold Shift for a new block.",
   cut: "Drag a line across a block to cut it in two.",
   entity: "Click where it should go.",
+  part: "Point at a side, scroll to the part you want, then click. Hold Shift to mirror it.",
 };
 
-const GRIDS = [1, 2, 4, 8, 16, 32, 64, 128, 256];
+const GRIDS = [1 / 16, 1 / 8, 1 / 4, 1 / 2, 1, 2, 4, 8, 16, 32, 64, 128, 256];
 const NEW_BLOCK = "dev/dev_measuregeneric01b";
 /** Working out what is behind each wall takes too long above this. */
 const MOST_WALLS = 1500;
 /** Beginner mode has no buttons for the rest, so their keys would only confuse. */
-const EASY_KEYS: ActionId[] = ["move", "rotate", "scale", "copy", "delete", "select", "frame", "fit", "views", "inside", "look", "undo", "redo", "play"];
+const EASY_KEYS: ActionId[] = ["move", "rotate", "scale", "copy", "place", "delete", "select", "part", "frame", "fit", "views", "inside", "look", "undo", "redo", "play"];
 
 export type Mode = "beginner" | "advanced";
 
@@ -75,6 +80,7 @@ export function App() {
     tool: "select",
     grid: 16,
     snap: true,
+    snapTo: EASY_SNAP,
     faces: false,
     textureLock: true,
     material: NEW_BLOCK,
@@ -97,6 +103,17 @@ export function App() {
   const look = useMemo(() => ({ ...(easy ? LOOK : lookSettings), lit: lit[mode] }), [easy, lookSettings, lit, mode]);
   const [light, setLight] = useState<{ lamps: number | null; working: boolean }>({ lamps: null, working: false });
   const onLight = useCallback((lamps: number | null, working: boolean) => setLight({ lamps, working }), []);
+  /** What you ticked in Advanced. */
+  const [snapTo, setSnapTo] = useState<SnapTo>(() => readSnap(localStorage.getItem("snap to")));
+  const [showSnaps, setShowSnaps] = useState(false);
+  const closeSnaps = useCallback(() => setShowSnaps(false), []);
+  const [placing, setPlacing] = useState<Placing | null>(null);
+  const [fitting, setFitting] = useState<Fitting | null>(null);
+  /** The texture whose parts were shown last. */
+  const [fitted, setFitted] = useState("");
+  useEffect(() => {
+    if (fitting) setFitted(fitting.sheet.material);
+  }, [fitting]);
   const [showLooks, setShowLooks] = useState(false);
   const closeLooks = useCallback(() => setShowLooks(false), []);
   const [pictures, setPictures] = useState<{ plain: string; lit: string } | null>(null);
@@ -254,6 +271,8 @@ export function App() {
 
   useEffect(() => localStorage.setItem("view", layout), [layout]);
   useEffect(() => localStorage.setItem("quality", quality), [quality]);
+  useEffect(() => localStorage.setItem("snap to", JSON.stringify(snapTo)), [snapTo]);
+  useEffect(() => change(easy ? { snap: true, snapTo: EASY_SNAP } : { snapTo }), [easy, snapTo, change]);
   useEffect(() => localStorage.setItem("mode", mode), [mode]);
   useEffect(() => localStorage.setItem("keys", JSON.stringify(keySettings)), [keySettings]);
   useEffect(() => {
@@ -303,6 +322,7 @@ export function App() {
     const later = listen<GameStatus>("game", (e) => {
       heard(e.payload);
       // New places to look: the game was found, or its Workshop addons are ready.
+      forgetSheets();
       view.current?.assets.retryMissing();
       view.current?.relight();
     });
@@ -415,6 +435,11 @@ export function App() {
   }, [settings.tool]);
 
   const play = useCallback(() => void startBuild(easy ? "quick" : quality, false), [startBuild, easy, quality]);
+  const usePart = () => {
+    setSelection(NOTHING);
+    setFitted("");
+    change({ tool: "part", faces: false });
+  };
   /** Everything a key can be set to. */
   const act = (action: ActionId) => {
     if (action === "views") return setLayout((l) => (l === "one" ? "four" : "one"));
@@ -433,6 +458,7 @@ export function App() {
       case "rotate":
       case "scale":
       case "copy":
+      case "place":
         return void view.current?.act(action);
       case "pull":
         return view.current?.act("pull") ? undefined : change({ tool: "extrude" });
@@ -445,6 +471,8 @@ export function App() {
         return change({ tool: action, faces: action === "select" && settings.faces });
       case "faces":
         return change({ faces: !settings.faces, tool: "select" });
+      case "part":
+        return usePart();
       case "detail":
         return keys.length ? command({ do: "tie", keys, class: "func_detail" }) : undefined;
       case "untie":
@@ -558,6 +586,8 @@ export function App() {
     setMode(next);
     setShowKeys(false);
     setShowLooks(false);
+    setShowSnaps(false);
+    view.current?.cancel();
     // Both modes show the same map. Only a tool the other one does not have is put away.
     const known = settings.tool === "script" ? next === "advanced" || !script?.own : next === "beginner" ? !!easyTool(settings.tool) : TOOLS.some((t) => t.tool === settings.tool);
     setCoding(false);
@@ -583,7 +613,7 @@ export function App() {
   const { tool } = settings;
   const walls = useMemo(() => map?.items.filter((i) => i.kind === "brush" && i.parent === null).length ?? 0, [map]);
   const keyFor = (id: ActionId) => (label(keymap, id) ? ` (${label(keymap, id)})` : "");
-  const shelf = picking ? (picking.kind === "model" ? ("Props" as const) : ("Materials" as const)) : !easy ? "all" : !map ? null : tool === "paint" ? ("Materials" as const) : tool === "entity" ? ("Props" as const) : null;
+  const shelf = picking ? (picking.kind === "model" ? ("Props" as const) : ("Materials" as const)) : !easy ? "all" : !map ? null : tool === "paint" || tool === "part" ? ("Materials" as const) : tool === "entity" ? ("Props" as const) : null;
   const viewButtons = (
     <div className="group" role="group" aria-label="View layout">
       <button aria-pressed={layout === "one"} onClick={() => setLayout("one")} title={`One 3D view${keyFor("views")}`}>
@@ -714,13 +744,18 @@ export function App() {
                   Faces
                 </button>
               </div>
-              <button aria-pressed={settings.snap} disabled={!map} onClick={() => change({ snap: !settings.snap })} title={`Snap to the grid${keyFor("snap")}`}>
-                Snap
-              </button>
+              <div className="group snaps" role="group" aria-label="Snapping">
+                <button aria-pressed={settings.snap} disabled={!map} onClick={() => change({ snap: !settings.snap })} title={`Things click into place while you move them${keyFor("snap")}`}>
+                  <Icon name="magnet" /> Snap
+                </button>
+                <button aria-pressed={showSnaps} disabled={!map} aria-label="What to snap to" title="Grid, corners, edges and more" onClick={() => setShowSnaps(!showSnaps)}>
+                  <Icon name="down" size={11} />
+                </button>
+              </div>
               <select value={settings.grid} disabled={!map} aria-label="Grid size" title={`Grid size${keyFor("finer")}${keyFor("coarser")}`} onChange={(e) => change({ grid: Number(e.target.value) })}>
                 {GRIDS.map((g) => (
                   <option key={g} value={g}>
-                    Grid {g}
+                    Grid {g < 1 ? `1/${1 / g}` : g}
                   </option>
                 ))}
               </select>
@@ -767,10 +802,12 @@ export function App() {
               onLight={onLight}
               onLoad={setMissing}
               onPin={onPin}
+              onPlacing={setPlacing}
+              onFitting={setFitting}
               onReport={setReport}
             />
             {map && tool === "script" && scriptTip && <p className="say">{scriptTip}</p>}
-            {easy && map && tool !== "script" && <p className="say">{tool === "entity" && prop ? `Click where the ${fileName(prop).replace(/\.mdl$/, "").replaceAll("_", " ")} should go` : easyTool(tool)?.tip}</p>}
+            {easy && map && tool !== "script" && <p className="say">{tool === "entity" && prop ? `Click where the ${fileName(prop).replace(/\.mdl$/, "").replaceAll("_", " ")} should go` : (easyTool(tool)?.tip ?? TIPS[tool])}</p>}
             {easy && (
               <div className="corner" onMouseDown={(e) => e.preventDefault()}>
                 {viewButtons}
@@ -792,6 +829,17 @@ export function App() {
                 onClose={closeLooks}
               />
             )}
+            {showSnaps && !easy && map && (
+              <SnapMenu
+                snap={snapTo}
+                pointKey={keyFor("place")}
+                onChange={(some) => setSnapTo({ ...snapTo, ...some })}
+                onPoint={selection.keys.length ? () => (setShowSnaps(false), view.current?.act("place")) : undefined}
+                onClose={closeSnaps}
+              />
+            )}
+            {fitting && <FittingCard fitting={fitting} />}
+            {placing && <PlaceCard placing={placing} onAim={(to) => view.current?.aimPlace(to)} onPlace={() => view.current?.endPlace()} onStop={() => view.current?.cancel()} />}
             {showKeys && !easy && <KeysPanel settings={keySettings} onChange={setKeySettings} onClose={() => setShowKeys(false)} />}
             {!easy && (
               <div className="tools" role="toolbar" aria-label="Tools" aria-orientation="vertical" onMouseDown={(e) => e.preventDefault()}>
@@ -913,7 +961,7 @@ export function App() {
           {helperPanel}
           {!helperPanel && guide && <Guide steps={steps(map, about?.done ?? [], begun, played)} onShow={showMe} onHide={() => (localStorage.setItem("guide", "off"), setGuide(false))} />}
           {map && !helperPanel && scriptPanel}
-          {map && !helperPanel && !scriptPanel && <EasyPanel map={map} selection={selection} classes={classes} material={settings.material} onCommand={command} onTexture={() => pickTool("paint")} />}
+          {map && !helperPanel && !scriptPanel && <EasyPanel map={map} selection={selection} classes={classes} material={settings.material} onCommand={command} onTexture={() => pickTool("paint")} tool={tool} fitted={fitted} onPart={usePart} />}
         </aside>
       ) : (
         <>
@@ -949,7 +997,7 @@ export function App() {
                     <Icon name="box" /> Properties
                   </div>
                   {map ? (
-                    <Properties map={map} selection={selection} classes={classes} material={settings.material} textureLock={settings.textureLock} onCommand={command} />
+                    <Properties map={map} selection={selection} classes={classes} material={settings.material} textureLock={settings.textureLock} onCommand={command} onPart={usePart} />
                   ) : (
                     <p className="empty">Nothing selected.</p>
                   )}

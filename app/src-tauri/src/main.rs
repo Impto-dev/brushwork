@@ -5,7 +5,7 @@ mod helper;
 mod recovery;
 mod reply;
 
-use content::{model::Model, Content};
+use content::{model::Model, parts, Content};
 use desk::{Desk, Game, Places, APP};
 use edit::Command;
 use recovery::{Found, Recovery};
@@ -155,8 +155,10 @@ fn run_script(
     id: &str,
     call: &script::Call,
 ) -> Result<(edit::Applied, Report), String> {
-    let code = scripts::code(&scripts_folder(app)?, id)?;
-    scripts::run(&code, map, call, &app.state::<Editor>().desk.content)
+    let folder = scripts_folder(app)?;
+    let code = scripts::code(&folder, id)?;
+    let content = &app.state::<Editor>().desk.content;
+    scripts::run(&code, map, call, content, &folder)
 }
 
 /// What a change would do, without doing it. Only the changed things are sent.
@@ -401,13 +403,34 @@ fn list_assets(models: bool, editor: State<Editor>) -> Response {
 }
 
 #[tauri::command(async)]
-fn load_picture(name: String, editor: State<Editor>) -> Response {
+fn load_picture(name: String, large: bool, editor: State<Editor>) -> Response {
     let content = editor
         .desk
         .content
         .read()
         .unwrap_or_else(|e| e.into_inner());
-    Response::new(reply::picture(&content, &name))
+    Response::new(reply::picture(&content, &name, large))
+}
+
+/// The marked parts of a texture, such as each window of a wall.
+#[tauri::command(async)]
+fn texture_parts(name: String, app: AppHandle) -> Result<parts::Parts, String> {
+    let own = scripts::parts_file(&scripts_folder(&app)?);
+    let content = &app.state::<Editor>().desk.content;
+    let content = content.read().unwrap_or_else(|e| e.into_inner());
+    Ok(parts::find(&content, &own, &name))
+}
+
+/// Keeps the user's own marks, or goes back to the ready-made ones.
+#[tauri::command(async)]
+fn save_texture_parts(
+    name: String,
+    list: Option<Vec<parts::Part>>,
+    app: AppHandle,
+) -> Result<parts::Parts, String> {
+    let own = scripts::parts_file(&scripts_folder(&app)?);
+    parts::save(&own, &name, list)?;
+    texture_parts(name, app)
 }
 
 #[tauri::command(async)]
@@ -680,6 +703,8 @@ fn main() {
             quit,
             list_assets,
             load_picture,
+            texture_parts,
+            save_texture_parts,
             entity_classes,
             game_status,
             load_material,

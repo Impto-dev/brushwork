@@ -23,7 +23,7 @@ Before you say it is done, take one lit picture from eye height in **every** roo
 
 - Can a player walk everywhere: 64 wide paths, doors free, the first and last step of the stairs open from the front with 64 of floor before them?
 - Does anything float, stick through a wall, or block a door or a window?
-- Do doors and signs show their whole picture once? If not, use `map.fit`.
+- Do doors and signs show their whole picture once? If not, use `map.fit`. Textures of whole walls with windows in them have named parts: `map.fit(block, "-y", "Window")` puts just the window on a side.
 - Is a room too dark to find your way, or all the same brightness?
 - Is there a large empty wall or floor, or one texture everywhere?
 - Do windows, boards and trim line up on both sides of the wall?

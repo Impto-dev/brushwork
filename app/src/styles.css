@@ -262,3 +262,33 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top
 .looks .working .icon { animation: turn 2s linear infinite; }
 @keyframes turn { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) { .looks .working .icon { animation: none; opacity: 0.5; } }
+
+.snap-menu { left: 8px; right: auto; width: 220px; gap: 9px; }
+.look-menu h3 { font-size: 12px; color: var(--muted); font-weight: 600; }
+.place-card { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); background: #2b2b2bf7; border: 1px solid #4a4a4a; border-radius: 6px; padding: 10px 12px; z-index: 1; display: grid; gap: 8px; font-weight: 600; }
+.stage:has(> .corner) .place-card { bottom: 50px; }
+.place-card div { display: flex; gap: 8px; }
+.place-card label { display: flex; align-items: center; gap: 6px; }
+.place-card input { width: 86px; }
+.place-card .x { color: #ff7a75; }
+.place-card .y { color: #8fd16a; }
+.place-card .z { color: #7fa8ff; }
+
+.parts { display: grid; gap: 8px; }
+.parts .buttons { margin: 0; display: flex; flex-wrap: wrap; gap: 4px; }
+.parts .check { display: flex; align-items: center; gap: 8px; }
+.sheet { position: relative; width: 100%; max-width: 420px; background-size: 100% 100%; border-radius: 4px; overflow: hidden; }
+.sheet button, .sheet i { position: absolute; min-height: 0; padding: 0; background: none; border: 2px solid #ffffffb0; box-shadow: 0 0 0 1px #0009; border-radius: 2px; }
+.sheet button:hover:enabled { background: #ffffff30; }
+.sheet button[aria-pressed="true"], .sheet i { border-color: #ff9a3c; background: #ff9a3c33; }
+.sheet button:disabled { pointer-events: none; opacity: 0.6; }
+.sheet.marking { cursor: crosshair; touch-action: none; }
+.named-part { display: flex; gap: 6px; }
+.named-part input { flex: 1; }
+.fitting { position: absolute; background: #2b2b2bf7; border: 1px solid #4a4a4a; border-radius: 6px; padding: 8px 10px; z-index: 1; display: grid; gap: 6px; pointer-events: none; box-shadow: 0 8px 24px #0007; }
+.fitting h3 { font-size: 12px; font-weight: 600; color: var(--muted); }
+.fitting > div { display: flex; gap: 6px; }
+.fitting p { color: var(--muted); }
+.fitting figure { margin: 0; border: 2px solid #4a4a4a; border-radius: 5px; padding: 4px; display: grid; align-content: space-between; justify-items: center; gap: 4px; }
+.fitting figure[aria-current="true"] { border-color: #5b8def; background: #5b8def30; }
+.fitting figcaption { font-size: 12px; white-space: nowrap; }

@@ -446,8 +446,8 @@ fn counted<A: FromLuaMulti, R: IntoLuaMulti>(
 ) -> Result<Function> {
     let most = match name {
         "made" | "selected" | "all" => 0,
-        "fit" | "move" | "copy" | "set" | "tie" => 2,
-        "paint" | "swap" | "turn" => 3,
+        "move" | "copy" | "set" | "tie" => 2,
+        "fit" | "paint" | "swap" | "turn" => 3,
         _ => 1,
     };
     lua.create_function(move |lua, given: MultiValue| {
@@ -729,7 +729,12 @@ pub fn install(lua: &Lua, run: Option<Shared>) -> Result<()> {
         })?;
         Ok(())
     });
-    give!("fit", |lua, (what, side): (Value, Option<String>)| {
+    give!("fit", |lua,
+                  (what, side, part): (
+        Value,
+        Option<String>,
+        Option<String>
+    )| {
         let keys = keys(&what)?;
         let run = shared(lua)?;
         let mut run = run.borrow_mut();
@@ -738,13 +743,31 @@ pub fn install(lua: &Lua, run: Option<Shared>) -> Result<()> {
             let solid = run.map()?.find(face.key);
             let side = solid.and_then(|s| s.blocks("side").nth(face.side));
             let name = side.and_then(|s| s.get("material")).unwrap_or_default();
-            let Some(shown) = (run.game.texture)(&name) else {
-                return fail(format!("The size of {name} is not known."));
+            let shown = match &part {
+                None => (run.game.texture)(&name)
+                    .ok_or_else(|| Error::runtime(format!("The size of {name} is not known.")))?,
+                Some(part) => {
+                    let all = (run.game.parts)(&name).unwrap_or_default();
+                    let found = all.iter().find(|p| p.0.eq_ignore_ascii_case(part));
+                    let Some(found) = found else {
+                        let names: Vec<_> = all.iter().map(|p| format!("\"{}\"", p.0)).collect();
+                        return fail(if names.is_empty() {
+                            format!("{name} has no marked parts.")
+                        } else {
+                            format!(
+                                "{name} has no part \"{part}\". It has {}.",
+                                names.join(", ")
+                            )
+                        });
+                    };
+                    found.1
+                }
             };
             run.run(Command::FitTexture {
                 faces: vec![face],
                 size: shown.size,
                 start: shown.start,
+                straight: part.is_some(),
             })?;
         }
         Ok(())

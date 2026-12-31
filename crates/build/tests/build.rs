@@ -328,6 +328,7 @@ fn shapes_made_by_scripts_compile() {
         let game = script::Game {
             model: std::rc::Rc::new(models),
             texture: std::rc::Rc::new(|_| None),
+            parts: std::rc::Rc::new(|_| None),
         };
         let done = script::run(code, &map, &call, game);
         map = done.unwrap_or_else(|p| panic!("{name}: {p}")).applied.map;

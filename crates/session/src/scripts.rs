@@ -114,15 +114,22 @@ pub struct Report {
     pub ms: u64,
 }
 
-/// Runs a script on a copy of the map. `Session::put` makes the result real.
+/// Where the user's marked parts of textures are: next to the scripts.
+pub fn parts_file(folder: &Path) -> PathBuf {
+    folder.with_file_name("texture parts.json")
+}
+
+/// Runs a script on a copy of the map. `folder` has the user's own scripts. `Session::put` makes the result real.
 pub fn run(
     code: &str,
     map: &vmf::Document,
     call: &script::Call,
     content: &Arc<RwLock<Content>>,
+    folder: &Path,
 ) -> Result<(edit::Applied, Report), String> {
     let start = Instant::now();
-    let done = script::run(code, map, call, game(content)).map_err(|p| p.to_string())?;
+    let done = script::run(code, map, call, game(content, parts_file(folder)))
+        .map_err(|p| p.to_string())?;
     let report = Report {
         name: script::read(code).map_or("Script".into(), |t| t.name),
         brushes: done.brushes,
@@ -135,8 +142,8 @@ pub fn run(
 }
 
 /// What a script may learn from the game's files.
-fn game(content: &Arc<RwLock<Content>>) -> script::Game {
-    let (a, b) = (content.clone(), content.clone());
+fn game(content: &Arc<RwLock<Content>>, own: PathBuf) -> script::Game {
+    let (a, b, c) = (content.clone(), content.clone(), content.clone());
     let model = move |path: &str| {
         let content = a.read().unwrap_or_else(|e| e.into_inner());
         let m = model::Model::load(&content, path, 0)?;
@@ -163,9 +170,19 @@ fn game(content: &Arc<RwLock<Content>>) -> script::Game {
             size: [right - left, bottom - top],
         })
     };
+    let parts = move |name: &str| {
+        let content = c.read().unwrap_or_else(|e| e.into_inner());
+        let found = content::parts::find(&content, &own, name).list.into_iter();
+        let part = |p: content::parts::Part| {
+            let (start, size) = (p.start, p.size);
+            (p.name, script::Shown { start, size })
+        };
+        Some(found.map(part).collect())
+    };
     script::Game {
         model: Rc::new(model),
         texture: Rc::new(texture),
+        parts: Rc::new(parts),
     }
 }
 

@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { Command } from "../commands";
 import type { MapData } from "../map";
+import type { Fitting } from "../PartsPanel";
 import type { Report } from "../scripts";
 import type { ViewLayout } from "./layout";
 import type { Look } from "./light";
 import { Viewport } from "./scene";
-import type { Selection, ToolSettings } from "./tools";
+import type { Placing, Selection, ToolSettings } from "./tools";
 import type { World } from "./world";
 
 interface Props {
@@ -29,11 +30,13 @@ interface Props {
   onLight: (lamps: number | null, working: boolean) => void;
   onLoad: (missing: ReturnType<World["missing"]>) => void;
   onPin: (pinned: boolean) => void;
+  onPlacing: (placing: Placing | null) => void;
+  onFitting: (fitting: Fitting | null) => void;
   onReport: (report: Report | string | null) => void;
 }
 
 export function ViewportPanel(p: Props) {
-  const { layout, shown, selection, settings, toolSurfaces, floor, inside, look, peek, view, onPointer, onSelect, onCommand, onLight, onLoad, onPin, onReport } = p;
+  const { layout, shown, selection, settings, toolSurfaces, floor, inside, look, peek, view, onPointer, onSelect, onCommand, onLight, onLoad, onPin, onPlacing, onFitting, onReport } = p;
   const canvas = useRef<HTMLCanvasElement>(null);
   const overlay = useRef<HTMLCanvasElement>(null);
   const [error, setError] = useState("");
@@ -41,7 +44,7 @@ export function ViewportPanel(p: Props) {
   useEffect(() => {
     try {
       const v = new Viewport(canvas.current!, overlay.current!);
-      Object.assign(v, { onPointer, onSelect, onCommand, onLight, onLoad, onPin, onReport });
+      Object.assign(v, { onPointer, onSelect, onCommand, onLight, onLoad, onPin, onPlacing, onFitting, onReport });
       view.current = v;
       return () => {
         v.dispose();
@@ -50,7 +53,7 @@ export function ViewportPanel(p: Props) {
     } catch (e) {
       setError(String(e));
     }
-  }, [view, onPointer, onSelect, onCommand, onLight, onLoad, onPin, onReport]);
+  }, [view, onPointer, onSelect, onCommand, onLight, onLoad, onPin, onPlacing, onFitting, onReport]);
 
   useEffect(() => view.current?.setLayout(layout), [view, layout]);
   useEffect(() => view.current?.showTools(toolSurfaces), [view, toolSurfaces]);

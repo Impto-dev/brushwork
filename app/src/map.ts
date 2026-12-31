@@ -196,10 +196,12 @@ export interface Picture {
   /** Size of the full texture. */
   size: [number, number];
   data: Uint8ClampedArray<ArrayBuffer>;
+  /** Left, top, right and bottom without an unused black edge. Only for large ones. */
+  shown: [number, number, number, number] | null;
 }
 
-export async function loadPicture(name: string): Promise<Picture | null> {
-  const reply = await invoke<ArrayBuffer>("load_picture", { name });
+export async function loadPicture(name: string, large = false): Promise<Picture | null> {
+  const reply = await invoke<ArrayBuffer>("load_picture", { name, large });
   const { head, at } = unpack(reply);
   const p = head as Omit<Picture, "data"> | null;
   return p && { ...p, data: new Uint8ClampedArray(reply, at, p.width * p.height * 4) };

@@ -1,9 +1,10 @@
 // The parts of the screen only Beginner mode has: named tools, a guide, and the settings people change most.
 import { useEffect, useState, type ReactNode } from "react";
-import type { Command } from "./commands";
+import type { Command, FaceId } from "./commands";
 import type { Step } from "./guide";
 import { Icon, iconOr, type IconName } from "./Icon";
 import { fileName, loadModel, type EntityClass, type Item, type MapData } from "./map";
+import { PartsPanel } from "./PartsPanel";
 import { Three, Properties } from "./Properties";
 import type { Script } from "./scripts";
 import { Picture } from "./Shelf";
@@ -14,7 +15,7 @@ export const EASY: { title?: string; tools: { tool: ToolName; icon: IconName; na
   {
     tools: [
       { tool: "select", icon: "select", name: "Select", tip: "Click something to change it" },
-      { tool: "move", icon: "move", name: "Move", tip: "Click something, then drag an arrow" },
+      { tool: "move", icon: "move", name: "Move", tip: "Click something, then drag it or one of its arrows" },
       { tool: "rotate", icon: "rotate", name: "Turn", tip: "Click something, then drag a ring" },
       { tool: "scale", icon: "scale", name: "Resize", tip: "Click something, then drag a square" },
     ],
@@ -122,8 +123,13 @@ interface EasyProps {
   material: string;
   onCommand: (command: Command) => void;
   onTexture: () => void;
+  tool: ToolName;
+  /** The texture whose parts you last looked at. */
+  fitted: string;
+  onPart: () => void;
 }
 
+const NO_FACES: FaceId[] = [];
 const NAMES: [RegExp, string, IconName][] = [
   [/^light/, "Light", "light"],
   [/^info_player/, "Player start", "player"],
@@ -132,7 +138,7 @@ const NAMES: [RegExp, string, IconName][] = [
 ];
 
 export function EasyPanel(p: EasyProps) {
-  const { map, selection, onCommand, onTexture } = p;
+  const { map, selection, onCommand, onTexture, tool, fitted, material, onPart } = p;
   const [all, setAll] = useState(false);
   const { keys } = selection;
   const chosen = new Set(keys);
@@ -144,6 +150,30 @@ export function EasyPanel(p: EasyProps) {
   const materials = [...new Set(parts.flatMap((i) => i.materials))].map((m) => map.materials[m]);
   const set = (...values: [string, string][]) => onCommand({ do: "setValues", keys: [first.key], values });
   let body: ReactNode = null;
+  if (tool === "paint" || tool === "part") {
+    const name = tool === "part" && fitted ? fitted : material;
+    return (
+      <section className="panel grow" aria-label="Texture">
+        <div className="bar title">
+          <Icon name="paint" /> Texture
+        </div>
+        <div className="easy">
+          {tool === "part" && !fitted ? <p className="muted">Point at a side in the map to see the parts of its texture.</p> : <span className="path">{fileName(name)}</span>}
+          {tool === "part" ? (
+            fitted && <PartsPanel material={name} map={map} faces={NO_FACES} onCommand={onCommand} />
+          ) : (
+            <>
+              <Picture kind="material" name={name} />
+              <button className="primary" onClick={onPart}>
+                <Icon name="fit" /> Fit a part
+              </button>
+              <p className="muted">Many textures show a whole wall with windows. This puts just one window or door on a side.</p>
+            </>
+          )}
+        </div>
+      </section>
+    );
+  }
   if (all) body = <Properties {...p} textureLock />;
   else if (first) {
     const one = items.length === 1 && first.kind === "entity";

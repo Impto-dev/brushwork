@@ -61,13 +61,14 @@ pub fn light(b: Option<&Baked>) -> Vec<u8> {
 }
 
 /// A small picture of a material for the asset shelf.
-pub fn picture(content: &Content, name: &str) -> Vec<u8> {
+pub fn picture(content: &Content, name: &str, large: bool) -> Vec<u8> {
     let texture = look::picture(content, name, LARGEST_TEXTURE);
     let Some(t) = texture else {
         return join(&(), &[]);
     };
-    let small = t.small(128);
-    let head = json!({ "width": small.width, "height": small.height, "size": [t.width, t.height] });
+    let small = t.small(if large { 512 } else { 128 });
+    let shown = large.then(|| look::shown(&t));
+    let head = json!({ "width": small.width, "height": small.height, "size": [t.width, t.height], "shown": shown });
     join(&head, &[small.data])
 }
 

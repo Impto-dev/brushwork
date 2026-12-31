@@ -26,7 +26,7 @@ export type Command =
   | { do: "stairs" | "ramp"; low: Vec3; high: Vec3; up: { axis: number; back: boolean }; material: string }
   | { do: "paint"; faces: FaceId[]; keys: number[]; material: string }
   | { do: "texture"; faces: FaceId[]; shift: [number | null, number | null]; scale: [number | null, number | null]; turn: number }
-  | { do: "fitTexture"; faces: FaceId[]; size: [number, number] }
+  | { do: "fitTexture"; faces: FaceId[]; size: [number, number]; start?: [number, number]; straight?: boolean }
   | { do: "alignTexture"; faces: FaceId[] }
   | { do: "setValues"; keys: number[]; values: [string, string][] }
   | { do: "tie"; keys: number[]; class: string }

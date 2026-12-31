@@ -3,10 +3,13 @@
 import * as THREE from "three";
 import type { Command, FaceId } from "../commands";
 import type { Vec3 } from "../map";
+import type { Fitting } from "../PartsPanel";
+import { choices, fitTo, shapeOf, type Sheet } from "../parts";
 import type { Place, Values } from "../scripts";
 import { hang, joinRooms, openingAt, WALL } from "./building";
 import { about, alongLine, AXIS, mainAxis, onPlane, rectangle, rows, snapOn, snapTo, tidy, vec } from "./geometry";
 import type { Pane } from "./layout";
+import { lineUp, meeting, SNAP, type SnapTo, type Spot } from "./snap";
 import type { Hit, World } from "./world";
 import { distanceToLine } from "./world";
 
@@ -14,14 +17,16 @@ export type ToolName =
   | ("select" | "move" | "rotate" | "scale" | "block" | "extrude" | "cut" | "entity")
   // Parts of a building, for beginners.
   | ("room" | "wall" | "door" | "window" | "stairs" | "ramp" | "paint" | "light" | "player")
+  // Puts part of a texture on a side.
+  | "part"
   // One of the scripts. Which one is in the settings.
   | "script";
 
 /** Things a key starts right where the mouse is. */
-export type Act = "move" | "copy" | "rotate" | "scale" | "pull";
+export type Act = "move" | "copy" | "rotate" | "scale" | "pull" | "place";
 
 /** Tools that show what a click would do while you point. */
-const AIMED: ToolName[] = ["door", "window", "paint", "light", "player", "entity"];
+const AIMED: ToolName[] = ["door", "window", "paint", "part", "light", "player", "entity"];
 /** A soft lamp that fills a room. */
 export const LAMP: [string, string][] = [
   ["_light", "255 217 160 300"],
@@ -35,6 +40,7 @@ export interface ToolSettings {
   tool: ToolName;
   grid: number;
   snap: boolean;
+  snapTo: SnapTo;
   /** Clicks pick single sides instead of whole things. */
   faces: boolean;
   textureLock: boolean;
@@ -56,6 +62,15 @@ export interface At {
   pane: Pane;
   x: number;
   y: number;
+  /** Ctrl is down: snapping is the other way round. */
+  other?: boolean;
+}
+
+/** Moving something from one point to another. */
+export interface Placing {
+  from: Vec3;
+  /** Nothing while you still pick the first point. */
+  to: Vec3 | null;
 }
 
 /** What the tools need from the views. */
@@ -76,11 +91,15 @@ export interface Views {
   /** A script has a spot now, or lost it. */
   onPin(pinned: boolean): void;
   onSelect(selection: Selection): void;
+  onPlacing(placing: Placing | null): void;
+  /** The parts of a texture. Undefined while they load, and then the tools are asked again. */
+  sheet(material: string): Sheet | null | undefined;
+  onFitting(fitting: Fitting | null): void;
 }
 
-type Color = "x" | "y" | "z" | "main" | "face" | "leak";
+type Color = "x" | "y" | "z" | "main" | "face" | "leak" | "snap";
 export type Mark =
-  | { kind: "line"; points: THREE.Vector3[]; color: Color; closed?: boolean; fill?: boolean; wide?: boolean }
+  | { kind: "line"; points: THREE.Vector3[]; color: Color; closed?: boolean; fill?: boolean; wide?: boolean; dash?: boolean }
   | { kind: "dot"; point: THREE.Vector3; color: Color; square?: boolean }
   | { kind: "text"; text: string; at: At; problem?: string }
   | { kind: "frame"; from: At; to: At };
@@ -109,11 +128,15 @@ interface Action {
   done?(at: At): Action | null;
 }
 
+/** A spot of what you move, and where it was on screen when you took hold. */
+type Held = Spot & { x: number; y: number };
+
 const COLORS = ["x", "y", "z"] as const;
 const REACH = 9;
+const NONE = new Set<number>();
 
 export class Tools {
-  settings: ToolSettings = { tool: "select", grid: 16, snap: true, faces: false, textureLock: true, material: "", entity: { class: "", values: [] }, script: null };
+  settings: ToolSettings = { tool: "select", grid: 16, snap: true, snapTo: SNAP, faces: false, textureLock: true, material: "", entity: { class: "", values: [] }, script: null };
   selection: Selection = NOTHING;
   private action: Action | null = null;
   private press: { at: At; shift: boolean; moved: boolean } | null = null;
@@ -126,6 +149,14 @@ export class Tools {
   /** How low and high new blocks from a flat view are. Follows what you last drew or selected. */
   private depth = [new THREE.Vector2(0, 64), new THREE.Vector2(0, 64), new THREE.Vector2(0, 64)];
 
+  /** The spot the mouse clicked onto. */
+  private caught: THREE.Vector3 | null = null;
+  /** Where point to point goes when it was typed. */
+  private exact: Vec3 | null = null;
+  private placing = false;
+  /** Which part of the texture the scroll wheel picked, for one side. */
+  private part = { face: "", at: 0, of: 0 };
+
   constructor(private views: Views) {}
 
   get busy() {
@@ -133,7 +164,11 @@ export class Tools {
   }
 
   private get grid() {
-    return this.settings.snap ? this.settings.grid : 0;
+    return this.snaps && this.settings.snapTo.grid ? this.settings.grid : 0;
+  }
+
+  private get snaps() {
+    return this.settings.snap !== !!this.last?.other;
   }
 
   /** New settings from the buttons. Changing tool stops what you were doing. */
@@ -218,6 +253,7 @@ export class Tools {
 
   down(at: At, shift: boolean) {
     this.last = at;
+    this.caught = null;
     if (this.action?.modal) return this.finish(at, shift);
     const action = this.start(at, shift);
     if (action) return this.begin(action, at, shift);
@@ -226,6 +262,7 @@ export class Tools {
 
   move(at: At, shift: boolean) {
     this.last = at;
+    this.caught = null;
     if (this.action) return this.run(at, shift);
     const p = this.press;
     if (p) {
@@ -268,6 +305,7 @@ export class Tools {
 
   private dropAim() {
     if (this.aimed?.command) this.views.preview(null);
+    if (this.settings.tool === "part") this.views.onFitting(null);
     if (this.aimed) this.views.redraw();
     this.aimed = null;
   }
@@ -278,6 +316,7 @@ export class Tools {
     if (!this.action) return false;
     this.action = null;
     this.lastCommand = null;
+    this.stopPlacing();
     this.settle();
     this.views.redraw();
     return true;
@@ -289,6 +328,7 @@ export class Tools {
   key(e: { code: string; key: string; shiftKey: boolean; ctrlKey: boolean }): boolean {
     const a = this.action;
     if (!a) {
+      if (["ArrowLeft", "ArrowRight"].includes(e.code) && this.scroll(e.code === "ArrowLeft" ? -1 : 1)) return true;
       if (!this.pin || e.ctrlKey) return false;
       if (e.code === "Escape") return this.settings.script?.place !== "selection" && this.unpin();
       if (e.code !== "Enter" && e.code !== "NumpadEnter") return false;
@@ -307,6 +347,19 @@ export class Tools {
     return true;
   }
 
+  /** Another part of the texture. Says whether there was one to go to. */
+  scroll(by: number): boolean {
+    if (this.settings.tool !== "part" || !this.aimed || !this.last || this.part.of < 2) return false;
+    this.part.at = (this.part.at + by + this.part.of) % this.part.of;
+    this.aimAgain();
+    return true;
+  }
+
+  /** What it shows depends on something that is different now. */
+  aimAgain() {
+    if (this.aimed && this.last && !this.action) this.move(this.last, false);
+  }
+
   /** Starts something where the mouse is. Says whether it could. */
   act(name: Act): boolean {
     const { keys } = this.selection;
@@ -317,6 +370,14 @@ export class Tools {
       const hit = at.pane.id === "3d" ? this.views.world?.pick(this.views.ray(at)) : null;
       if (hit && hit.side >= 0) this.begin({ ...this.pull(hit, at), modal: true }, at, false);
       return at.pane.id === "3d";
+    }
+    if (name === "place") {
+      const item = keys.length ? null : this.itemAt(at);
+      const from = item === null ? keys : [this.views.world!.owner(item)];
+      if (!from.length || !this.views.world?.spots.of(this.views.world.members(from)).length) return false;
+      if (item !== null) this.views.onSelect({ keys: from, faces: [] });
+      this.begin(this.pickPoint(from), at, false);
+      return true;
     }
     if (!keys.length) return false;
     const action =
@@ -338,6 +399,7 @@ export class Tools {
     const a = this.action!;
     a.marks = [];
     a.problem = undefined;
+    this.caught = null;
     this.lastCommand = a.command(at, shift);
     this.views.preview(this.lastCommand);
     this.views.redraw();
@@ -351,6 +413,7 @@ export class Tools {
     const command = this.lastCommand;
     this.action = null;
     this.lastCommand = null;
+    this.stopPlacing();
     if (command?.do === "script") this.hold(command.at);
     else if (command) this.views.commit(command);
     else this.settle();
@@ -390,10 +453,11 @@ export class Tools {
   /** Dragging without a handle: move things in a flat view, or draw a frame to select. */
   private startDrag(at: At, shift: boolean): Action | null {
     const axes = this.views.axes(at.pane);
-    if (!axes || !this.picks) return null;
+    if (!this.picks || !this.views.world || (!axes && this.settings.tool !== "move")) return null;
     const item = this.itemAt(at);
-    const world = this.views.world!;
+    const { world } = this.views;
     if (item !== null && this.selection.keys.includes(world.owner(item))) return this.slide(at, null, this.selection.keys, shift);
+    if (!axes) return null;
     const from = this.views.ray(at).origin;
     let found: number[] = [];
     return this.make("Select", (now, a) => {
@@ -486,6 +550,7 @@ export class Tools {
       const label = this.materialOf(hit) === material && !shift ? "Already has this texture" : shift ? "Whole block" : "";
       return { command: { do: "paint", faces: shift ? [] : [face], keys: shift ? [key] : [], material }, label, marks };
     }
+    if (tool === "part") return this.aimPart(hit, at, shift);
     if (tool !== "door" && tool !== "window") return null;
     const name = tool === "door" ? "Doorway" : "Window";
     const place = openingAt(world, hit, tool, this.grid);
@@ -500,18 +565,36 @@ export class Tools {
     };
   }
 
+  private aimPart(hit: Hit, at: At, mirror: boolean): Aim | null {
+    this.views.onFitting(null);
+    if (hit.side < 0) return null;
+    const world = this.views.world!;
+    const face = { key: world.map.items[hit.item].key, side: hit.side };
+    const corners = world.outline(face);
+    const marks: Mark[] = [{ kind: "line", points: corners, color: "face", closed: true }];
+    const sheet = this.views.sheet(this.materialOf(hit));
+    if (!sheet) return { command: null, label: sheet === null ? "Your game does not have this texture" : "Loading its picture", marks };
+    const shape = shapeOf(corners, hit.normal);
+    const list = choices(sheet, shape);
+    const name = `${face.key} ${face.side}`;
+    if (this.part.face !== name || this.part.of !== list.length) this.part = { face: name, at: 0, of: list.length };
+    this.views.onFitting({ sheet, list, at: this.part.at, x: at.x, y: at.y });
+    return { command: fitTo([face], list[this.part.at], sheet, shape, mirror), label: "", marks };
+  }
+
   private aimEntity(at: At): Aim | null {
     const { entity } = this.settings;
     const spot = this.surface(at);
     if (!spot || !entity.class) return null;
-    const point = this.snapSpot(spot);
+    const on = this.snapSpot(spot, at);
+    const point = on.clone();
     // Props and players stand on the surface. Other things float just off it, where you can see them.
     const floor = spot.normal.z > 0.7;
     const prop = entity.values.some(([k]) => k === "model");
     if (floor && prop) point.z += entity.lift ?? 0;
     else if (!prop && !(floor && entity.class.startsWith("info_player"))) point.addScaledVector(spot.normal, 16);
     const command: Command = { do: "addEntity", class: entity.class, origin: vec(point), values: entity.values };
-    return { command, label: "", marks: [{ kind: "dot", point: this.snapSpot(spot), color: "main" }] };
+    return { command, label: "", marks: [{ kind: "dot", point: on, color: "main" }] };
   }
 
   // Finding places
@@ -540,8 +623,67 @@ export class Tools {
     return this.views.world?.cast(from, AXIS[2].clone().negate())?.point ?? spot.point;
   }
 
-  private snapSpot(s: { point: THREE.Vector3; normal: THREE.Vector3 }) {
-    return snapOn(s.point, s.point, s.normal, this.grid);
+  /** A corner near the mouse that is on the same surface, or else the grid. */
+  private snapSpot(s: { point: THREE.Vector3; normal: THREE.Vector3 }, at: At, on = s.point) {
+    const flat = this.views.axes(at.pane);
+    const near = this.spotAt(at, NONE, (p) => !!flat || Math.abs(p.clone().sub(on).dot(s.normal)) < 0.1);
+    if (!near) return snapOn(s.point, on, s.normal, this.grid);
+    this.caught = flat ? near.point.setComponent(flat.depth, on.getComponent(flat.depth)) : near.point;
+    return this.caught.clone();
+  }
+
+  /** How far a corner near the mouse is along a line, for tools that change one size. */
+  private levelAt(at: At, from: THREE.Vector3, way: THREE.Vector3, skip: Set<number>): number | null {
+    const near = this.spotAt(at, skip);
+    if (!near) return null;
+    this.caught = near.point;
+    return tidy(near.point.clone().sub(from).dot(way));
+  }
+
+  /** What a point on screen can click onto. */
+  private spotAt(at: At, skip: Set<number>, fits: (p: THREE.Vector3) => boolean = () => true, kinds = this.settings.snapTo): Spot | null {
+    return this.snaps ? (this.spotsAt(at, skip, fits, kinds, 1)[0] ?? null) : null;
+  }
+
+  private spotsAt(at: At, skip: Set<number>, fits: (p: THREE.Vector3) => boolean, kinds: SnapTo, most: number): (Spot & { px: number })[] {
+    const { world } = this.views;
+    if (!world || !(kinds.corner || kinds.middle || kinds.origin)) return [];
+    const ray = this.views.ray(at);
+    const flat = !!this.views.axes(at.pane);
+    const found = world.spots.near(ray, this.pixels(at.pane, ray), kinds, (i) => !skip.has(i) && (flat || world.isShown(i)));
+    return this.inSight(found.filter((s) => fits(s.point)), flat, ray, skip, most);
+  }
+
+  /** Leaves out what is behind something. Only the nearest are tried, because looking takes time on big maps. */
+  private inSight<T extends { point: THREE.Vector3 }>(found: T[], flat: boolean, ray: THREE.Ray, skip: Set<number>, most: number): T[] {
+    if (flat) return found.slice(0, most);
+    const out: T[] = [];
+    const seen = new Map<string, boolean>();
+    for (const s of found) {
+      const name = vec(s.point).join();
+      if (!seen.has(name) && seen.size >= 6) break;
+      const sees = seen.get(name) ?? this.views.world!.sees(ray.origin, s.point, skip);
+      seen.set(name, sees);
+      if (sees) out.push(s);
+      if (out.length >= most) break;
+    }
+    return out;
+  }
+
+  /** Map units for one pixel, at a distance along a ray. */
+  private pixels(pane: Pane, ray: THREE.Ray): (t: number) => number {
+    if (this.views.axes(pane)) {
+      const flat = this.views.scaleAt(pane, ray.origin);
+      return () => flat;
+    }
+    const each = this.views.scaleAt(pane, ray.at(1024, new THREE.Vector3())) / 1024;
+    return (t) => each * t;
+  }
+
+  private stopPlacing() {
+    if (this.placing) this.views.onPlacing(null);
+    this.placing = false;
+    this.exact = null;
   }
 
   // The tools
@@ -580,16 +722,27 @@ export class Tools {
 
   /** Move, or make a copy and move that. */
   private slide(start: At, axis: number | null, keys: number[], copy = false): Action {
+    const world = this.views.world!;
     const box = this.box(keys);
     const middle = box.getCenter(new THREE.Vector3());
     // Brushes keep their corner on the grid. A single prop or light keeps its own position on it.
-    const only = keys.length === 1 ? this.views.world!.item(keys[0]) : null;
-    const corner = only?.kind === "entity" && only.origin && !only.sides && !this.hasBrushes(only.key) ? new THREE.Vector3(...only.origin) : box.min;
+    const only = keys.length === 1 ? world.item(keys[0]) : null;
+    const point = only?.kind === "entity" && !!only.origin && !only.sides && !this.hasBrushes(only.key);
+    const corner = point ? new THREE.Vector3(...only.origin!) : box.min;
     const axes = this.views.axes(start.pane);
     const ray = this.views.ray(start);
     // Without a chosen axis, slide along the ground, or along a wall when you look at it straight on.
     const sheet = axes ? axes.depth : Math.abs(ray.direction.z) > 0.25 ? 2 : Math.abs(ray.direction.x) > Math.abs(ray.direction.y) ? 0 : 1;
     const from = onPlane(ray, middle, AXIS[sheet]);
+    const own = world.members(keys);
+    const { snapTo: kinds } = this.settings;
+    const spots = world.spots.of(own);
+    // You mean the outside of something made of many parts, unless it is turned and has no straight outside.
+    const outer = spots.filter((s) => s.kind !== "corner" || isCorner(box, s.point));
+    const best = outer.filter((s) => s.kind === "corner").length >= 4 ? outer : spots;
+    const grabs = this.nearest(start, best.filter((s) => (s.kind === "origin" ? point || kinds.origin : kinds[s.kind])));
+    // A copy can also click onto what it was copied from.
+    const skip = copy ? NONE : own;
     const a = this.make(copy ? "Copy" : "Move", (at, a) => {
       const now = this.views.ray(at);
       const by = new THREE.Vector3();
@@ -600,20 +753,184 @@ export class Tools {
         const to = onPlane(now, middle, AXIS[sheet]);
         if (to && from) by.copy(to).sub(from).setComponent(sheet, 0);
       }
-      for (let i = 0; i < 3; i++) {
+      const meets = a.typed || !this.snaps ? null : this.meet(at, start, grabs, by, a.axis, box, skip);
+      const guides: Mark[] = [];
+      for (let i = 0; i < 3 && !meets; i++) {
         const low = corner.getComponent(i);
         const moves = a.axis === null ? i !== sheet : i === a.axis;
-        by.setComponent(i, moves ? snapTo(low + by.getComponent(i), this.grid) - low : 0);
+        const free = by.getComponent(i);
+        by.setComponent(i, moves ? snapTo(low + free, this.grid) - low : 0);
+        if (!moves || !this.snaps || !kinds.edge || a.typed) continue;
+        const guide = lineUp(box.clone().translate(by.clone().setComponent(i, free)), world.around(skip), i, 8 * this.views.scaleAt(at.pane, middle));
+        // The grid wins when it is closer.
+        if (!guide || (this.grid && Math.abs(guide.by) > Math.abs(by.getComponent(i) - free) + 1e-6)) continue;
+        by.setComponent(i, free + guide.by);
+        guides.push({ kind: "line", points: guide.line, color: "snap", dash: true });
       }
       const typedAxis = a.axis ?? (sheet === 0 ? 1 : 0);
       if (a.typed) by.set(0, 0, 0).setComponent(typedAxis, this.amount(a, 0));
-      a.label = vec(by).map((n, i) => (n ? `${"XYZ"[i]} ${Math.round(n * 100) / 100}` : "")).filter(Boolean).join("  ") || "0";
+      a.label = this.amounts(by) + (meets ? `.  ${meets.label}` : "");
       if (a.axis !== null) a.marks.push(axisLine(middle, a.axis));
+      if (by.lengthSq()) a.marks.push(...guides);
+      if (meets) this.caught = meets.point;
+      if (this.snaps && kinds.corner && by.lengthSq()) {
+        const met = world.spots.meets(spots.filter((s) => s.kind === "corner").map((s) => s.point.clone().add(by)), skip);
+        a.marks.push(...met.map((point): Mark => ({ kind: "dot", point, color: "snap", square: true })));
+        if (met.length >= 4) a.label = `${this.amounts(by)}.  Fits exactly`;
+      }
       if (copy) return { do: "duplicate", keys, by: vec(by) };
-      return by.lengthSq() ? { do: "transform", keys, matrix: rows(new THREE.Matrix4().makeTranslation(by)), textureLock: this.settings.textureLock } : null;
+      return this.shift(keys, by);
     });
     a.axis = axis;
     return a;
+  }
+
+  private amounts(by: THREE.Vector3) {
+    return vec(by).map((n, i) => (n ? `${"XYZ"[i]} ${Math.round(n * 100) / 100}` : "")).filter(Boolean).join("  ") || "0";
+  }
+
+  private shift(keys: number[], by: THREE.Vector3): Command | null {
+    return vec(by).some((n) => n) ? { do: "transform", keys, matrix: rows(new THREE.Matrix4().makeTranslation(new THREE.Vector3(...vec(by)))), textureLock: this.settings.textureLock } : null;
+  }
+
+  /** Where these spots are on screen, the closest to the mouse first. Others only when they are nearly as close. */
+  private nearest(at: At, spots: Spot[]): Held[] {
+    const eye = this.views.ray(at).origin;
+    const all = spots.flatMap((s) => {
+      const p = this.views.project(at.pane, s.point);
+      return p ? [{ ...s, x: p[0], y: p[1], px: Math.hypot(p[0] - at.x, p[1] - at.y), away: s.point.distanceTo(eye) }] : [];
+    });
+    all.sort((a, b) => (Math.abs(a.px - b.px) < 0.5 ? a.away - b.away : a.px - b.px));
+    return all.filter((s) => s.px < all[0].px + 24).slice(0, 4);
+  }
+
+  /**
+   * Whether something that moves clicks onto something else here. Changes `by` when it does.
+   * What counts is where the corners nearest to where you took hold would be on screen.
+   */
+  private meet(at: At, start: At, grabs: Held[], by: THREE.Vector3, axis: number | null, box: THREE.Box3, skip: Set<number>): { point: THREE.Vector3; label: string } | null {
+    const kinds = this.settings.snapTo;
+    if (!grabs.length) return null;
+    if (axis !== null) {
+      // Along one axis nothing can reach the spot itself, so line up with the one under the mouse.
+      const [near] = this.spotsAt(at, skip, () => true, kinds, 1);
+      if (!near) return null;
+      const to = near.point.getComponent(axis);
+      const free = by.getComponent(axis);
+      const gaps = [box.min, box.max, grabs[0].point].map((p) => to - p.getComponent(axis));
+      by.setComponent(axis, gaps.reduce((a, b) => (Math.abs(b - free) < Math.abs(a - free) ? b : a)));
+      return { point: near.point, label: `In line with this ${near.kind}` };
+    }
+    const flat = this.views.axes(at.pane);
+    const hand = (grab: Held) => ({ ...at, x: grab.x + at.x - start.x, y: grab.y + at.y - start.y });
+    const land = (grab: Held, to: THREE.Vector3) => {
+      const gap = to.clone().sub(grab.point);
+      return flat ? gap.setComponent(flat.depth, 0) : gap;
+    };
+    const world = this.views.world!;
+    const corners = world.spots.of(world.members(this.selection.keys)).filter((s) => s.kind === "corner").map((s) => s.point);
+    // Of spots nearly on top of each other, the one where most corners meet is the one you mean.
+    const near = grabs.flatMap((grab) => this.spotsAt(hand(grab), skip, () => true, kinds, 2).map((s) => ({ ...s, grab })));
+    const found = near.map((s) => {
+      const gap = land(s.grab, s.point);
+      return { ...s, gap, score: s.px - 3 * Math.min(8, world.spots.meets(corners.map((c) => c.clone().add(gap)), skip).length) };
+    });
+    const best = found.sort((a, b) => a.score - b.score)[0];
+    if (best) {
+      by.copy(best.gap);
+      return { point: best.grab.point.clone().add(by), label: meeting(best.grab.kind, best.kind) };
+    }
+    if (!kinds.edge || flat) return null;
+    const [grab] = grabs;
+    const ray = this.views.ray(hand(grab));
+    const edges = world.spots.edges(ray, this.pixels(at.pane, ray), (i) => !skip.has(i) && world.isShown(i), 9);
+    const [edge] = this.inSight(edges, false, ray, skip, 1);
+    if (!edge) return null;
+    by.copy(this.alongEdge(edge).sub(grab.point));
+    return { point: grab.point.clone().add(by), label: meeting(grab.kind, "edge") };
+  }
+
+  /** Keeps to the grid along an edge. */
+  private alongEdge({ point, ends: [a, b] }: { point: THREE.Vector3; ends: [THREE.Vector3, THREE.Vector3] }): THREE.Vector3 {
+    const way = b.clone().sub(a);
+    const main = mainAxis(way);
+    const t = (snapTo(point.getComponent(main), this.grid) - a.getComponent(main)) / way.getComponent(main);
+    return a.clone().addScaledVector(way, THREE.MathUtils.clamp(t, 0, 1));
+  }
+
+  // Point to point
+
+  /** First step: which point of the thing. */
+  private pickPoint(keys: number[]): Action {
+    const world = this.views.world!;
+    const spots = world.spots.of(world.members(keys));
+    let from: Spot | null = null;
+    this.placing = true;
+    const a = this.make(
+      "Point to point",
+      (at, a) => {
+        from = this.nearest(at, spots)[0] ?? null;
+        a.label = `Click the ${from?.kind ?? "corner"} to move`;
+        a.marks.push(...spots.filter((s) => s.kind === "corner").map((s): Mark => ({ kind: "dot", point: s.point, color: "main" })));
+        this.caught = from && from.point;
+        if (from) this.views.onPlacing({ from: vec(from.point), to: null });
+        return null;
+      },
+      () => from && this.placePoint(keys, from),
+    );
+    a.modal = true;
+    return a;
+  }
+
+  /** Second step: where that point goes. */
+  private placePoint(keys: number[], from: Spot): Action {
+    const world = this.views.world!;
+    const own = world.members(keys);
+    const all: SnapTo = { ...this.settings.snapTo, corner: true, middle: true, origin: true };
+    const find = (at: At): Spot | null => {
+      const flat = this.views.axes(at.pane);
+      const [near] = this.spotsAt(at, own, () => true, all, 1);
+      if (near) return near;
+      const ray = this.views.ray(at);
+      if (!flat) {
+        const edges = world.spots.edges(ray, this.pixels(at.pane, ray), (i) => !own.has(i) && world.isShown(i), 8);
+        const [edge] = this.inSight(edges, false, ray, own, 1);
+        if (edge) return { kind: "edge", point: this.alongEdge(edge) };
+      }
+      const hit = flat ? null : world.pick(ray);
+      const [on, normal] = hit && !own.has(hit.item) ? [hit.point, hit.normal] : [from.point, AXIS[flat?.depth ?? 2]];
+      const p = onPlane(ray, on, normal);
+      return p && { kind: "corner", point: snapOn(p, on, normal, this.grid) };
+    };
+    const a = this.make("Point to point", (at, a) => {
+      const to = from.point.clone();
+      const flat = this.views.axes(at.pane);
+      const spot = this.exact ? null : find(at);
+      if (this.exact) to.fromArray(this.exact);
+      else if (spot) for (let i = 0; i < 3; i++) if (a.axis === null ? i !== flat?.depth : i === a.axis) to.setComponent(i, spot.point.getComponent(i));
+      if (a.typed && !this.exact) to.copy(from.point).setComponent(a.axis ?? 0, from.point.getComponent(a.axis ?? 0) + this.amount(a, 0));
+      const by = to.clone().sub(from.point);
+      a.label = `${tidy(Math.round(by.length() * 100) / 100)} units`;
+      if (a.axis !== null) a.marks.push(axisLine(from.point, a.axis));
+      a.marks.push({ kind: "line", points: [from.point, to], color: "main", wide: true }, { kind: "dot", point: from.point, color: "main", square: true });
+      this.caught = to;
+      this.views.onPlacing({ from: vec(from.point), to: vec(to) });
+      return this.shift(keys, by);
+    });
+    a.modal = true;
+    return a;
+  }
+
+  /** A typed spot for point to point. */
+  aimPlace(to: Vec3) {
+    if (!this.placing || !this.action || !this.last) return;
+    this.exact = to;
+    this.run(this.last, false);
+  }
+
+  /** Done with point to point, from its card. */
+  endPlace() {
+    if (this.placing && this.last) this.finish(this.last, false);
   }
 
   private turn(start: At, axis: number): Action {
@@ -632,7 +949,7 @@ export class Tools {
       const axis = a.axis ?? 2;
       let degrees = THREE.MathUtils.radToDeg(angle(at, axis) - angle(start, axis));
       degrees = ((((degrees + 180) % 360) + 360) % 360) - 180;
-      degrees = this.amount(a, this.settings.snap ? snapTo(degrees, 15) : tidy(degrees));
+      degrees = this.amount(a, this.snaps ? snapTo(degrees, this.settings.snapTo.turn) : tidy(degrees));
       a.label = `${tidy(degrees)}°`;
       a.marks.push(ring(pivot, axis, this.views.scaleAt(at.pane, pivot) * 80), axisLine(pivot, axis));
       if (!degrees) return null;
@@ -653,7 +970,7 @@ export class Tools {
     };
     return this.make("Resize", (at, a) => {
       const mouse = away(at) / away(start);
-      const by = this.amount(a, this.settings.snap ? Math.max(0.25, snapTo(mouse, 0.25)) : tidy(mouse));
+      const by = this.amount(a, this.snaps ? Math.max(0.25, snapTo(mouse, 0.25)) : tidy(mouse));
       a.label = `× ${tidy(by)}`;
       if (a.axis !== null) a.marks.push(axisLine(middle, a.axis));
       if (by === 1 || by <= 0) return null;
@@ -672,11 +989,12 @@ export class Tools {
     const [low, high] = [box.min.getComponent(axis), box.max.getComponent(axis)];
     const [fixed, moving] = end > 0 ? [low, high] : [high, low];
     const middle = box.getCenter(new THREE.Vector3());
+    const own = this.views.world!.members(keys);
     const a = this.make("Resize", (at, a) => {
       const line = middle.clone().setComponent(axis, 0);
       const t = alongLine(this.views.ray(at), line, AXIS[axis]);
       const least = this.grid || 1;
-      let to = t === null ? moving : snapTo(t, this.grid);
+      let to = this.levelAt(at, new THREE.Vector3(), AXIS[axis], own) ?? (t === null ? moving : snapTo(t, this.grid));
       to = end > 0 ? Math.max(low + least, to) : Math.min(high - least, to);
       if (a.typed) to = fixed + end * Math.max(0.1, Math.abs(this.amount(a, 0)));
       a.label = `${"XYZ"[axis]} size ${tidy(Math.abs(to - fixed))}`;
@@ -699,10 +1017,13 @@ export class Tools {
     const from = alongLine(this.views.ray(start), hit.point, hit.normal) ?? 0;
     const main = mainAxis(hit.normal);
     const straight = Math.abs(hit.normal.getComponent(main)) > 0.9999;
+    const own = new Set([hit.item]);
     return this.make("Pull", (at, a, shift) => {
       const t = alongLine(this.views.ray(at), hit.point, hit.normal);
       let by = t === null ? 0 : t - from;
-      if (straight) {
+      const level = this.levelAt(at, hit.point, hit.normal, own);
+      if (level !== null) by = level;
+      else if (straight) {
         // Land on the grid, not a grid step away from a crooked start.
         const [place, way] = [hit.point.getComponent(main), Math.sign(hit.normal.getComponent(main))];
         by = (snapTo(place + by * way, this.grid) - place) * way;
@@ -721,7 +1042,7 @@ export class Tools {
   private drawBase(start: At): Action | null {
     const spot = this.surface(start);
     if (!spot) return null;
-    const from = this.snapSpot(spot);
+    const from = this.snapSpot(spot, start);
     const axes = this.views.axes(start.pane);
     const { hit, normal } = spot;
     let corners: THREE.Vector3[] = [];
@@ -736,7 +1057,7 @@ export class Tools {
       "Draw",
       (at, a) => {
         const p = onPlane(this.views.ray(at), from, normal);
-        if (p) to = snapOn(p, from, normal, this.grid);
+        if (p) to = this.snapSpot({ point: p, normal }, at, from);
         corners = rectangle(from, to, normal);
         const size = to.clone().sub(from).toArray().map((n) => tidy(Math.abs(n)));
         const main = axes?.depth ?? mainAxis(normal);
@@ -766,7 +1087,7 @@ export class Tools {
   /** The point of the ground under the mouse, on the grid. */
   private onGround(at: At, z: number): THREE.Vector3 | null {
     const p = onPlane(this.views.ray(at), new THREE.Vector3(0, 0, z), AXIS[2]);
-    return p && new THREE.Vector3(snapTo(p.x, this.grid), snapTo(p.y, this.grid), z);
+    return p && this.snapSpot({ point: p, normal: AXIS[2] }, at);
   }
 
   /** A whole room at once: drag its floor, then pick how high it is. */
@@ -807,7 +1128,7 @@ export class Tools {
     const from = alongLine(this.views.ray(start), on, AXIS[2]) ?? 0;
     const a = this.make("Height", (at, a) => {
       const t = alongLine(this.views.ray(at), on, AXIS[2]);
-      const mouse = snapTo(tall + (t === null ? 0 : t - from), this.grid);
+      const mouse = this.levelAt(at, on, AXIS[2], NONE) ?? snapTo(tall + (t === null ? 0 : t - from), this.grid);
       const done = command(a, tidy(this.amount(a, Math.max(this.grid || 1, mouse))));
       if (done) a.label += ". Click when it is right";
       return done;
@@ -906,7 +1227,7 @@ export class Tools {
     const own = face && this.materialOf(hit!);
     const a = this.make("Raise", (at, a) => {
       const t = alongLine(this.views.ray(at), on, normal);
-      const by = tidy(this.amount(a, snapTo(t === null ? 0 : t - from, this.grid)));
+      const by = tidy(this.amount(a, this.levelAt(at, on, normal, NONE) ?? snapTo(t === null ? 0 : t - from, this.grid)));
       a.label = face && by < 0 ? `Hole ${-by} deep` : `${Math.abs(by)} tall`;
       const top = corners.map((p) => p.clone().addScaledVector(normal, by));
       a.marks.push({ kind: "line", points: corners, color: "main", closed: true }, { kind: "line", points: top, color: "main", closed: true, wide: true });
@@ -937,10 +1258,10 @@ export class Tools {
     let keys = this.selection.keys.length ? this.selection.keys : item === null ? [] : [world.owner(item)];
     const search = !keys.length;
     if (!spot || (!axes && !spot.hit)) return null;
-    const from = this.snapSpot(spot);
+    const from = this.snapSpot(spot, start);
     return this.make("Cut", (at, a) => {
       const p = onPlane(this.views.ray(at), from, spot.normal);
-      const to = p ? snapOn(p, from, spot.normal, this.grid) : from;
+      const to = p ? this.snapSpot({ point: p, normal: spot.normal }, at, from) : from;
       a.marks.push({ kind: "line", points: [from, to], color: "main", wide: true }, { kind: "dot", point: from, color: "main" }, { kind: "dot", point: to, color: "main" });
       const way = to.clone().sub(from);
       // A line usually starts outside a block, so look for the first one it crosses.
@@ -1018,7 +1339,8 @@ export class Tools {
     const a = this.action;
     if (a) {
       const here = this.last && this.last.pane.id === pane.id;
-      return [...a.marks, ...(here ? [{ kind: "text", text: a.typed ? `${a.label}  (typed)` : a.label, at: this.last!, problem: a.problem } as const] : [])];
+      const caught: Mark[] = this.caught ? [{ kind: "dot", point: this.caught, color: "snap", square: true }] : [];
+      return [...a.marks, ...caught, ...(here ? [{ kind: "text", text: a.typed ? `${a.label}  (typed)` : a.label, at: this.last!, problem: a.problem } as const] : [])];
     }
     const out: Mark[] = this.handles(pane).flatMap((h): Mark[] => {
       const color = COLORS[h.axis];
@@ -1040,11 +1362,14 @@ export class Tools {
       const item = this.views.world!.map.items[hover.item];
       if (hover.side >= 0 && item && (tool === "extrude" || settings.faces || tool === "block"))
         out.push({ kind: "line", points: this.views.world!.outline({ key: item.key, side: hover.side }), color: "face", closed: true, fill: tool === "extrude" });
-      if (tool === "block" || tool === "cut") out.push({ kind: "dot", point: this.snapSpot(hover), color: "main" });
+      if (tool === "block" || tool === "cut") out.push({ kind: "dot", point: this.snapSpot(hover, this.last!), color: "main" });
     }
+    if (this.caught && (aimed || hover)) out.push({ kind: "dot", point: this.caught, color: "snap", square: true });
     return out;
   }
 }
+
+const isCorner = (box: THREE.Box3, p: THREE.Vector3) => [0, 1, 2].every((i) => [box.min, box.max].some((end) => Math.abs(end.getComponent(i) - p.getComponent(i)) < 0.01));
 
 function ring(middle: THREE.Vector3, axis: number, size: number): Mark {
   const [u, v] = [AXIS[(axis + 1) % 3], AXIS[(axis + 2) % 3]];

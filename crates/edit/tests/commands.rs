@@ -384,6 +384,7 @@ fn painting_and_fitting() {
             faces: vec![face],
             size: [512.0, 256.0],
             start: [0.0; 2],
+            straight: false,
         },
     );
     let (_, s) = brush::sides(fit.find(key).unwrap()).swap_remove(face.side);
@@ -397,6 +398,30 @@ fn painting_and_fitting() {
             .all(|[u, v]| [0, 512].contains(u) && [0, 256].contains(v)),
         "{uv:?}"
     );
+    // A turned texture is laid straight, and the part is mirrored.
+    let (turned, _) = run(
+        &map,
+        Command::Texture {
+            faces: vec![face],
+            shift: [None; 2],
+            scale: [None; 2],
+            turn: 30.0,
+        },
+    );
+    let (part, _) = run(
+        &turned,
+        Command::FitTexture {
+            faces: vec![face],
+            size: [-100.0, 50.0],
+            start: [140.0, 10.0],
+            straight: true,
+        },
+    );
+    let (_, s) = brush::sides(part.find(key).unwrap()).swap_remove(face.side);
+    for c in &s.corners {
+        let [u, v] = s.uv(*c).map(|n| n.round() as i64);
+        assert!([40, 140].contains(&u) && [10, 60].contains(&v), "{u} {v}");
+    }
     let (all, _) = run(
         &map,
         Command::Paint {

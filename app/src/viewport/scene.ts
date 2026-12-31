@@ -2,12 +2,14 @@
 // Source's axes are used as they are: X right, Y forward, Z up, in map units.
 import * as THREE from "three";
 import { previewMap, type Command } from "../commands";
+import type { Fitting } from "../PartsPanel";
+import { sheetNow } from "../parts";
 import type { Report } from "../scripts";
 import { loadLight, type MapData, type Vec3 } from "../map";
 import { Assets } from "./assets";
 import { gridStep, paneAt, panesFor, type Pane, type PaneId, type ViewLayout } from "./layout";
 import { LOOK, type Look } from "./light";
-import { Tools, type Act, type At, type Mark, type Selection, type ToolSettings, type Views } from "./tools";
+import { Tools, type Act, type At, type Mark, type Placing, type Selection, type ToolSettings, type Views } from "./tools";
 import { World } from "./world";
 
 /** Source maps end 16384 units from the centre. */
@@ -16,7 +18,7 @@ const BACK_3D = 0x393939;
 const BACK_FLAT = 0x262626;
 const MINOR = 0x333333;
 const MAJOR = 0x454545;
-const MARKS = { x: "#ec4b5e", y: "#86c232", z: "#4a8ff0", main: "#ffd23f", face: "#ff9a3c", leak: "#ff3b30" };
+const MARKS = { x: "#ec4b5e", y: "#86c232", z: "#4a8ff0", main: "#ffd23f", face: "#ff9a3c", leak: "#ff3b30", snap: "#62d98b" };
 const AXES = [0x9c3b4a, 0x5f8a2b, 0x35659f];
 
 /** Right, forward and up for each key while looking around. */
@@ -43,6 +45,8 @@ export class Viewport implements Views {
   /** Carry out a command. `shown` is the last one that worked in the preview. */
   onCommand: (command: Command, shown: Command | null) => void = () => {};
   onPin: (pinned: boolean) => void = () => {};
+  onPlacing: (placing: Placing | null) => void = () => {};
+  onFitting: (fitting: Fitting | null) => void = () => {};
   /** What a script would do, or why it cannot. */
   onReport: (report: Report | string | null) => void = () => {};
   /** How many lamps there are, when that is known, and whether better light is on its way. */
@@ -331,7 +335,24 @@ export class Viewport implements Views {
     this.tools.place();
   }
 
+  /** Where point to point should go, typed as numbers. */
+  aimPlace(to: Vec3) {
+    this.tools.aimPlace(to);
+  }
+
+  endPlace() {
+    this.tools.endPlace();
+  }
+
+  cancel() {
+    this.tools.cancel();
+  }
+
   // What the tools need
+
+  sheet(material: string) {
+    return sheetNow(material, () => this.tools.aimAgain());
+  }
 
   preview(command: Command | null) {
     this.wanted = command;
@@ -576,12 +597,19 @@ export class Viewport implements Views {
       const p = this.project(pane, m.point);
       if (!p) return;
       c.beginPath();
+      c.setLineDash([]);
+      if (m.color === "snap") {
+        c.lineWidth = 2.5;
+        c.strokeRect(p[0] - 6, p[1] - 6, 12, 12);
+        return;
+      }
       if (m.square) c.rect(p[0] - 6, p[1] - 6, 12, 12);
       else c.arc(...p, m.color === "main" ? 4 : 7, 0, Math.PI * 2);
       c.fill();
       return;
     }
     c.lineWidth = m.wide ? 2.5 : 1.25;
+    c.setLineDash(m.dash ? [7, 5] : []);
     const points = m.points.map((p) => this.project(pane, p));
     if (m.closed && points.every((p) => p)) {
       c.beginPath();
@@ -690,7 +718,7 @@ export class Viewport implements Views {
   private at(e: PointerEvent): At | null {
     const pane = (this.tools.busy || this.drag?.does === "pick" ? this.held : null) ?? paneAt(this.panes, e.offsetX, e.offsetY);
     if (pane) this.held = pane;
-    return pane ? { pane, x: e.offsetX, y: e.offsetY } : null;
+    return pane ? { pane, x: e.offsetX, y: e.offsetY, other: e.ctrlKey } : null;
   }
 
   private pointerDown(e: PointerEvent) {
@@ -751,6 +779,7 @@ export class Viewport implements Views {
     e.preventDefault();
     const pane = paneAt(this.panes, e.offsetX, e.offsetY);
     if (!pane) return;
+    if (!this.drag && e.deltaY && this.tools.scroll(Math.sign(e.deltaY))) return;
     const by = Math.exp(THREE.MathUtils.clamp(e.deltaY, -200, 200) * 0.0015);
     if (pane.id === "3d") this.distance = THREE.MathUtils.clamp(this.distance * by, 16, WORLD * 2);
     else {

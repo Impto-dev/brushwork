@@ -2,13 +2,17 @@ import * as THREE from "three";
 import { beforeEach, expect, it } from "vitest";
 import type { Command } from "../commands";
 import { AXIS } from "./geometry";
-import { LAMP, Tools, type Selection, type ToolSettings, type Views } from "./tools";
+import { LAMP, Tools, type Placing, type Selection, type ToolSettings, type Views } from "./tools";
+import { EASY_SNAP, SNAP, Spots } from "./snap";
+import { mapOf } from "./testmap";
 import type { World } from "./world";
 
 // One block, 64 wide, seen from the top. One pixel is one unit, and 0 0 is in the corner.
 const pane = { id: "top" as const, x: 0, y: 0, w: 500, h: 500 };
 const box = new THREE.Box3(new THREE.Vector3(96, 96, 0), new THREE.Vector3(160, 160, 32));
 const map = { items: [{ key: 7, kind: "brush", parent: null, sides: 6 }] };
+/** The block, and one more that is not on the grid, for things to click onto. */
+const data = mapOf([box, new THREE.Box3(new THREE.Vector3(301, 96, 0), new THREE.Vector3(365, 160, 32))]);
 const world = {
   map,
   item: () => map.items[0],
@@ -18,12 +22,18 @@ const world = {
   inside: () => [7],
   boxes: () => [{ low: [96, 96, 0], high: [160, 160, 32] }],
   cast: () => null,
+  spots: new Spots(data, new Map()),
+  members: (keys: number[]) => new Set(keys.includes(7) ? [0] : []),
+  around: (skip: Set<number>) => data.items.filter((_, i) => !skip.has(i)),
+  isShown: () => true,
+  sees: () => true,
 } as unknown as World;
 
 let done: Command[];
 let shown: (Command | null)[];
 let picked: Selection[];
 let pinned: boolean[];
+let placed: (Placing | null)[];
 let tools: Tools;
 const views: Views = {
   world,
@@ -36,6 +46,9 @@ const views: Views = {
   preview: (c) => void shown.push(c),
   commit: (c) => void done.push(c),
   onPin: (p) => void pinned.push(p),
+  onPlacing: (p) => void placed.push(p),
+  onFitting: () => {},
+  sheet: () => null,
   onSelect: (s) => void picked.push(s),
 };
 const at = (x: number, y: number) => ({ pane, x, y });
@@ -50,7 +63,7 @@ const use = (some: Partial<ToolSettings>) => tools.set({ ...tools.settings, ...s
 const moved = (c: Command) => (c.do === "transform" ? [c.matrix[3], c.matrix[7], c.matrix[11]] : null);
 
 beforeEach(() => {
-  [done, shown, picked, pinned] = [[], [], [], []];
+  [done, shown, picked, pinned, placed] = [[], [], [], [], []];
   tools = new Tools(views);
 });
 
@@ -69,6 +82,52 @@ it("drags what is selected along the grid", () => {
   drag(120, 120, 143, 119);
   expect(done.map(moved)).toEqual([[16, 0, 0]]);
   expect(shown.at(-1)).toEqual(done[0]);
+});
+
+it("clicks a corner onto a corner that is off the grid", () => {
+  tools.select({ keys: [7], faces: [] });
+  // Taken by its lower left corner, to within a few pixels of the other block's.
+  drag(100, 100, 308, 103);
+  expect(done.map(moved)).toEqual([[205, 0, 0]]);
+  const free = { ...at(308, 103), other: true };
+  tools.down(at(100, 100), false);
+  tools.move(free, false);
+  tools.up(free, false);
+  expect(done.map(moved)[1]).toEqual([208, 3, 0]);
+  use({ snapTo: { ...SNAP, corner: false } });
+  drag(100, 100, 308, 103);
+  expect(done.map(moved)[2]).toEqual([208, 0, 0]);
+});
+
+it("lines sides up with what is near", () => {
+  tools.select({ keys: [7], faces: [] });
+  use({ snapTo: EASY_SNAP });
+  drag(120, 120, 262, 150);
+  expect(done.map(moved)).toEqual([[141, 32, 0]]);
+});
+
+it("moves something from one point to another, clicked or typed", () => {
+  tools.select({ keys: [7], faces: [] });
+  tools.move(at(150, 150), false);
+  tools.act("place");
+  expect(placed.at(-1)).toMatchObject({ from: [160, 160, expect.any(Number)], to: null });
+  drag(158, 158, 158, 158);
+  tools.move(at(303, 98), false);
+  expect(placed.at(-1)?.to?.slice(0, 2)).toEqual([301, 96]);
+  drag(303, 98, 303, 98);
+  expect(done.map(moved)).toEqual([[141, -64, 0]]);
+  expect(placed.at(-1)).toBeNull();
+  tools.act("place");
+  drag(158, 158, 158, 158);
+  tools.aimPlace([10, 20, 30]);
+  // The mouse no longer matters.
+  tools.move(at(400, 400), false);
+  tools.endPlace();
+  const by = moved(done[1])!;
+  expect(by.slice(0, 2)).toEqual([-150, -140]);
+  tools.act("place");
+  expect(press("Escape")).toBe(true);
+  expect([done.length, placed.at(-1)]).toEqual([2, null]);
 });
 
 it("moves by a typed amount along one axis", () => {

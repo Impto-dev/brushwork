@@ -90,6 +90,10 @@ export class Materials {
     while (!this.stopped && [...this.entries.values()].some((e) => e.state === "waiting")) await new Promise((r) => setTimeout(r, 30));
   }
 
+  get toolsShown() {
+    return this.tools;
+  }
+
   showTools(show: boolean) {
     this.tools = show;
     for (const e of this.entries.values()) if (isTool(e.name)) e.material.visible = show;

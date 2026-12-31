@@ -142,6 +142,8 @@ pub struct Shown {
 pub struct Game {
     pub model: Lookup<Model>,
     pub texture: Lookup<Shown>,
+    /// Named parts of a texture, such as one window of a wall.
+    pub parts: Lookup<Vec<(String, Shown)>>,
 }
 
 pub struct Outcome {

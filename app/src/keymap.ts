@@ -1,7 +1,7 @@
 // Which key does what. Two ready-made sets, and one of your own.
 export type ActionId =
-  | ("move" | "rotate" | "scale" | "copy" | "delete")
-  | ("select" | "block" | "pull" | "cut" | "entity" | "faces")
+  | ("move" | "rotate" | "scale" | "copy" | "place" | "delete")
+  | ("select" | "block" | "pull" | "cut" | "entity" | "faces" | "part")
   | ("detail" | "untie" | "hollow")
   | ("frame" | "fit" | "views" | "inside" | "look" | "snap" | "finer" | "coarser")
   | ("undo" | "redo" | "play");
@@ -11,6 +11,7 @@ export const ACTIONS: [ActionId, string][] = [
   ["rotate", "Turn"],
   ["scale", "Resize"],
   ["copy", "Copy and move"],
+  ["place", "Point to point"],
   ["delete", "Delete"],
   ["select", "Select tool"],
   ["block", "Block tool"],
@@ -18,6 +19,7 @@ export const ACTIONS: [ActionId, string][] = [
   ["cut", "Cut tool"],
   ["entity", "Entity tool"],
   ["faces", "Switch objects and faces"],
+  ["part", "Fit part of a texture"],
   ["detail", "Make detail"],
   ["untie", "Back to brushes"],
   ["hollow", "Make room from block"],
@@ -26,7 +28,7 @@ export const ACTIONS: [ActionId, string][] = [
   ["views", "Switch one and four views"],
   ["inside", "See inside rooms"],
   ["look", "Switch plain and lit"],
-  ["snap", "Snap to grid"],
+  ["snap", "Snap on or off"],
   ["finer", "Smaller grid"],
   ["coarser", "Bigger grid"],
   ["undo", "Undo"],
@@ -47,6 +49,8 @@ const BOTH = {
   views: ["Space"],
   inside: ["KeyI"],
   look: ["KeyZ"],
+  place: ["KeyV"],
+  part: ["KeyT"],
 };
 
 export const PRESETS: Record<Exclude<PresetName, "own">, Keys> = {

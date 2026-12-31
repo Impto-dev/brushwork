@@ -61,7 +61,7 @@ pub fn run_script(desk: &Desk, ask: ask::Script, job: &Job) -> Result<Reply, Str
         material: ask.texture.unwrap_or("dev/dev_measuregeneric01b".into()),
     };
     desk.game();
-    let (done, report) = scripts::run(&code, &copy, &call, &desk.content)?;
+    let (done, report) = scripts::run(&code, &copy, &call, &desk.content, &desk.places.scripts)?;
     let mut out = String::new();
     let mut effect = None;
     if done.changed.is_empty() && done.removed.is_empty() {

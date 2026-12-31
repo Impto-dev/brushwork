@@ -1,6 +1,7 @@
 // How the 3D view shows the map: plain and bright, or lit as in the game.
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 import { Icon } from "./Icon";
+import { useAway } from "./useAway";
 import type { Look } from "./viewport/light";
 
 interface Props {
@@ -16,23 +17,7 @@ export const brightnessName = (n: number) => (n === 0 ? "Same as game" : `${2 **
 
 export function LookMenu({ look, lamps, pictures, onChange, onClose }: Props) {
   const box = useRef<HTMLElement>(null);
-  useEffect(() => {
-    const away = (e: PointerEvent) => {
-      const on = e.target as Element;
-      if (!box.current?.contains(on) && !on.closest(".looks")) onClose();
-    };
-    const key = (e: KeyboardEvent) => {
-      if (e.code !== "Escape") return;
-      e.stopPropagation();
-      onClose();
-    };
-    window.addEventListener("pointerdown", away, true);
-    window.addEventListener("keydown", key, true);
-    return () => {
-      window.removeEventListener("pointerdown", away, true);
-      window.removeEventListener("keydown", key, true);
-    };
-  }, [onClose]);
+  useAway(box, ".looks", onClose);
   return (
     <section className="look-menu" aria-label="Look of the 3D view" ref={box}>
       <div className="thumbs">

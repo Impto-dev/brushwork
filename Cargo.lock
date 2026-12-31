@@ -399,6 +399,7 @@ version = "0.0.1"
 dependencies = [
  "lzma-rs",
  "serde",
+ "serde_json",
  "vmf",
  "winreg",
 ]
