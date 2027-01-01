@@ -25,6 +25,14 @@ Buttons that open doors, lamps that come on, alarms: pick something, press **Mak
 
 The cog opens **Preferences**, where you choose which of these you see, for Beginner and Advanced each.
 
+## Walk around
+
+Press **Walk** (or `` Shift+` ``) to go through your map on foot. You are as tall and as fast as in the game: walls and props stop you, stairs and ladders work, `Space` jumps, `Ctrl` ducks and `Shift` runs.
+
+- Your mouse stays free, so every tool keeps working. Hold the right mouse button to look around, and `WASD` walks
+- In Preferences you can choose **Like in the game**: then the mouse always looks around and you build at the cross. `Esc` stops
+- While you **Try it**, `E` opens doors and presses buttons, and zones notice you
+
 ## Make land
 
 **Terrain** makes hills, peaks, a valley, an island or a crater in one go, or takes the shape of a picture: light is high, dark is low. On an empty map it adds sky, sun and a player start, so you can play it right away. After that you shape it with a brush, paint it with two textures, and lay footpaths, roads and riverbeds over it. In Advanced, **Make terrain** turns any flat side with four corners into land.

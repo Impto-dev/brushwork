@@ -187,6 +187,11 @@ export class World {
     return isInside([...this.walls()], point);
   }
 
+  /** What is not in its own place right now. */
+  moved(): Set<number> {
+    return new Set([...this.tried.keys(), ...this.posed.keys()]);
+  }
+
   /** Whether a point is in a wall. Goes by the box around each brush. */
   isSolid(point: THREE.Vector3) {
     return isSolid(this.walls(), point);
@@ -356,7 +361,7 @@ export class World {
     return at && t && t.move !== HIDDEN ? at.applyMatrix4(t.move) : at;
   }
 
-  private placeOf(item: number): THREE.Matrix4 {
+  placeOf(item: number): THREE.Matrix4 {
     return this.posed.get(item) ?? placement(this.map.items[item]);
   }
 

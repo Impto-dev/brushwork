@@ -1,4 +1,5 @@
 const PATHS = {
+  walk: "M8.5 1.2a1.6 1.6 0 1 0 0 3.2 1.6 1.6 0 0 0 0-3.2zM8 6L7 10l3 2v3M7 10l-1.5 2L3 15M8 6L5 7.5V10M8 6l2 2.5h2.5",
   select: "M4 2l9 6-4 1-2 4z",
   measure: "M1 11L11 1l4 4L5 15zM4 8l2 2M7 5l2 2",
   move: "M8 1v14M1 8h14M8 1L6 3M8 1l2 2M8 15l-2-2M8 15l2-2M1 8l2-2M1 8l2 2M15 8l-2-2M15 8l-2 2",

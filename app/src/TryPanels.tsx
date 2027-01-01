@@ -8,7 +8,7 @@ import type { Logic } from "./useLogic";
 /** How much time fits on the line, before and after now. */
 const SPAN = [5, 5] as const;
 
-export function TryBar({ logic, play }: { logic: Logic; play: Playing }) {
+export function TryBar({ logic, play, walking }: { logic: Logic; play: Playing; walking: boolean }) {
   const { paused, slow } = logic;
   const [from, to] = [play.time - SPAN[0], play.time + SPAN[1]];
   const x = (t: number) => `${((t - from) / (to - from)) * 100}%`;
@@ -27,7 +27,7 @@ export function TryBar({ logic, play }: { logic: Logic; play: Playing }) {
       <div className="try-note" role="status">
         <Icon name="play" />
         <span>
-          <b>Trying it out.</b> {play.stuck ? "It got stuck." : play.usable().length ? "Click what is green. Your map stays the same." : "There is nothing to press or walk into here."}
+          <b>Trying it out.</b> {play.stuck ? "It got stuck." : play.usable().length ? walking ? "Walk into the green zones, and press E at doors and buttons." : "Click what is green. Your map stays the same." : "There is nothing to press or walk into here."}
         </span>
         <button onClick={logic.quit}>Stop</button>
       </div>
@@ -83,7 +83,7 @@ export function TryPanel({ logic, play, onPlay }: { logic: Logic; play: Playing;
         <Icon name="play" /> What happened
       </div>
       <div className="easy tried" aria-live="polite">
-        {!count && <p className="muted">Nothing yet. Click something green in the map.</p>}
+        {!count && <p className="muted">Nothing yet. Use something green in the map.</p>}
         {play.log.slice(-120).map((h, i) => {
           const item = items.get(h.key);
           return (

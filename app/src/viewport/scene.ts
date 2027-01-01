@@ -7,7 +7,7 @@ import { sheetNow } from "../parts";
 import { poseAt, type Fall } from "../fall";
 import type { Pose } from "../play";
 import type { Report } from "../scripts";
-import { loadLight, type MapData, type Vec3 } from "../map";
+import { loadLight, propShape, type MapData, type Vec3 } from "../map";
 import { Assets } from "./assets";
 import { gridStep, paneAt, panesFor, type Pane, type PaneId, type ViewLayout } from "./layout";
 import type { LandSettings } from "./land";
@@ -15,6 +15,7 @@ import { LOOK, type Look } from "./light";
 import { Tools, type Act, type At, type Mark, type Placing, type Selection, type ToolSettings, type Views } from "./tools";
 import type { Brush } from "./props";
 import { bow, counting, MOST_LABELS, type Wire } from "./wires";
+import { REST, Solids, Walker } from "./walk";
 import { distanceToLine, World, type Hit } from "./world";
 
 /** Source maps end 16384 units from the centre. */
@@ -38,6 +39,14 @@ const FLY: Record<string, [number, number, number]> = {
   KeyQ: [0, 0, -1],
 };
 
+/** What else you do on foot. */
+const FEET = /^(Space|Control(Left|Right)|Shift(Left|Right))$/;
+/** How far you can reach on foot. */
+const REACH = 100;
+
+/** How you walk: with a free mouse and the right button to look, or as in the game, where the mouse always looks. */
+export type WalkStyle = "free" | "game";
+
 interface FlatView {
   /** Axis numbers (0 X, 1 Y, 2 Z) that point right and up. */
   right: number;
@@ -51,6 +60,8 @@ export interface Trying {
   poses: Pose[];
   signs: { key: number; text: string; good: boolean }[];
   usable: number[];
+  /** Another one for each time you start. */
+  run: object;
 }
 
 /** Moves it, or turns it around a point. */
@@ -81,6 +92,8 @@ export class Viewport implements Views {
   onWire: (id: string) => void = () => {};
   /** You clicked something players can use, while trying the map. */
   onUse: (key: number) => void = () => {};
+  /** You started walking, or stopped. */
+  onWalk: (style: WalkStyle | null) => void = () => {};
   /** What a script would do, or why it cannot. */
   onReport: (report: Report | string | null) => void = () => {};
   /** How many lamps there are, when that is known, and whether better light is on its way. */
@@ -126,6 +139,18 @@ export class Viewport implements Views {
   private wiresFixed = false;
   /** Where the things are that you can use. */
   private usable = new Map<number, THREE.Box3>();
+  /** Walking through the map, instead of flying. */
+  private walker: Walker | null = null;
+  private style: WalkStyle = "free";
+  private solids: { world: World; all: Solids } | null = null;
+  /** Collision shapes of props. Nothing while they are on their way. */
+  private shapes = new Map<string, Vec3[][] | null>();
+  /** The first movement after the mouse is taken is how it got to the middle, not yours. */
+  private skip = false;
+  /** Whether you moved in the last picture. */
+  private moving = false;
+  /** Zones you stand in while trying the map. */
+  private within = new Set<number>();
   /** Only the map itself is shown. */
   private photo = false;
   private toolSurfaces = false;
@@ -189,15 +214,22 @@ export class Viewport implements Views {
     on("pointerup", (e) => this.pointerUp(e));
     on("contextmenu", (e) => e.preventDefault(), false);
     const held = (e: KeyboardEvent) => {
-      if (this.drag?.does !== "look" || !(e.code in FLY || e.code.startsWith("Shift"))) return;
+      if (!this.takes(e)) return;
       e.preventDefault();
+      if (this.walker && e.code === "KeyE") return e.type === "keydown" && !e.repeat ? this.reach() : undefined;
       if (e.type === "keyup") this.keys.delete(e.code);
       else this.keys.add(e.code);
       this.redraw();
     };
     window.addEventListener("keydown", held, { signal: this.stop.signal });
     window.addEventListener("keyup", held, { signal: this.stop.signal });
-    window.addEventListener("blur", () => this.endDrag(), { signal: this.stop.signal });
+    window.addEventListener("blur", () => (this.endDrag(), this.keys.clear()), { signal: this.stop.signal });
+    // Esc always gives the mouse back, and that ends a walk like in the game.
+    const lock = () => {
+      this.skip = this.locked;
+      if (!this.locked && this.walker && this.style === "game") this.endWalk();
+    };
+    document.addEventListener("pointerlockchange", lock, { signal: this.stop.signal });
     on("pointercancel", () => this.endDrag());
     on("pointerleave", () => {
       this.onPointer("");
@@ -220,6 +252,8 @@ export class Viewport implements Views {
       this.world.dispose();
     }
     this.world = null;
+    this.solids = null;
+    if (fresh || !map) this.endWalk();
     if (fresh) {
       this.assets.light.set(null);
       this.assets.light.show(false);
@@ -373,6 +407,7 @@ export class Viewport implements Views {
     if (on === this.photo) return;
     this.tools.cancel();
     this.tools.leave();
+    if (on) this.endWalk();
     this.photo = on;
     (this.scene.fog as THREE.Fog).color.set(on ? SKY : BACK_3D);
     this.assets.materials.showTools(!on && this.toolSurfaces);
@@ -431,6 +466,7 @@ export class Viewport implements Views {
   tryOut(now: Trying | null) {
     const { world } = this;
     if (!now && !this.trying) return;
+    if (now?.run !== this.trying?.run) this.within.clear();
     if (now && !this.trying) {
       this.tools.cancel();
       this.tools.leave();
@@ -442,22 +478,196 @@ export class Viewport implements Views {
     this.redraw();
   }
 
+  // Walking
+
+  get walking(): WalkStyle | null {
+    return this.walker && this.style;
+  }
+
+  private get locked() {
+    return document.pointerLockElement === this.canvas;
+  }
+
+  /** Whether this key moves you right now, so it does nothing else. */
+  takes(e: KeyboardEvent): boolean {
+    const { code } = e;
+    if (this.walker && this.trying && code === "KeyE" && !document.querySelector("dialog[open]") && !(e.target instanceof HTMLElement && e.target.matches("input, textarea, select"))) return true;
+    if (this.drag?.does !== "look" && !(this.walker && this.locked)) return false;
+    return code in FLY || (this.walker ? FEET.test(code) : code.startsWith("Shift"));
+  }
+
+  /** Starts to walk where you look. Says whether there is a place to stand. */
+  walk(style: WalkStyle): boolean {
+    const { world } = this;
+    if (!world || this.photo) return false;
+    this.shapes.clear();
+    this.solids = null;
+    const walker = new Walker(() => this.walls());
+    if (!this.land(walker)) return false;
+    this.tools.leave();
+    this.keys.clear();
+    // Else Space would press the button that started this.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    [this.walker, this.style, this.moving] = [walker, style, false];
+    this.distance = 256;
+    if (style === "game") {
+      // Not every computer lets go of the mouse. Then it stays free.
+      const failed = () => {
+        if (this.walker !== walker) return;
+        this.style = "free";
+        this.onWalk("free");
+      };
+      try {
+        void Promise.resolve(this.canvas.requestPointerLock()).catch(failed);
+      } catch {
+        failed();
+      }
+    }
+    this.onWalk(style);
+    this.redraw();
+    return true;
+  }
+
+  /** You fly again, from where you are. */
+  endWalk() {
+    if (!this.walker) return;
+    this.walker = null;
+    this.keys.clear();
+    if (this.locked) document.exitPointerLock();
+    // You are no longer in them.
+    for (const key of this.within) this.useSoon(key);
+    this.within.clear();
+    this.onWalk(null);
+    this.redraw();
+  }
+
+  private walls(): Solids {
+    const world = this.world!;
+    if (this.solids?.world !== world) this.solids = { world, all: new Solids(world, (path) => this.shapeOf(path)) };
+    return this.solids.all;
+  }
+
+  private shapeOf(path: string): Vec3[][] | null {
+    const known = this.shapes.get(path);
+    if (known !== undefined) return known;
+    this.shapes.set(path, null);
+    const got = (parts: Vec3[][]) => {
+      this.shapes.set(path, parts);
+      if (this.walker) this.redraw();
+    };
+    propShape(path).then(got, () => got([]));
+    return null;
+  }
+
+  /** Finds a place to stand: here, else at what is in the middle of the view, else where players start. */
+  private land(walker: Walker): boolean {
+    const world = this.world!;
+    const eye = this.outward().multiplyScalar(this.distance).add(this.target);
+    // Looking into a room from outside, it is the room you want to be in.
+    if ((!this.inside || world.isInside(eye)) && walker.stand([eye.x, eye.y, eye.z - 64], 160)) return true;
+    // The middle can be the top of a wall. Then something close to it will do.
+    for (const [x, y] of [[0, 0], [0, -0.15], [-0.15, -0.1], [0.15, -0.1], [0, -0.35]]) {
+      const caster = new THREE.Raycaster();
+      caster.setFromCamera(new THREE.Vector2(x, y), this.camera);
+      const hit = world.pick(caster.ray);
+      if (!hit) continue;
+      const at = hit.point.clone().addScaledVector(hit.normal, 24);
+      for (const up of [1, -48, -72]) if (walker.stand([at.x, at.y, (hit.normal.z > 0.7 ? hit.point.z : at.z) + up])) return true;
+    }
+    for (const { label, origin, angles } of world.map.items) {
+      if (!origin || !/^info_player/i.test(label) || !walker.stand([origin[0], origin[1], origin[2] + 1])) continue;
+      this.yaw = THREE.MathUtils.degToRad(angles[1]) + Math.PI;
+      this.pitch = 0;
+      return true;
+    }
+    return false;
+  }
+
+  /** Walks over to something, to a side where there is room. Says whether there is one. */
+  private walkTo(box: THREE.Box3): boolean {
+    const middle = box.getCenter(new THREE.Vector3());
+    const half = box.getSize(new THREE.Vector3()).multiplyScalar(0.5);
+    const looks = this.outward();
+    const from = Math.atan2(looks.y, looks.x);
+    for (const away of [96, 48, 160])
+      for (const turn of [0, 1, -1, 2, -2, 3, -3, 4]) {
+        const a = from + (turn * Math.PI) / 4;
+        const [x, y] = [middle.x + Math.cos(a) * (half.x + away), middle.y + Math.sin(a) * (half.y + away)];
+        for (const z of [middle.z, box.min.z + 1, box.max.z + 1]) {
+          if (!this.walker!.stand([x, y, z], 512)) continue;
+          const to = middle.clone().sub(new THREE.Vector3(...this.walker!.eye));
+          this.yaw = Math.atan2(to.y, to.x) + Math.PI;
+          this.pitch = THREE.MathUtils.clamp(-Math.atan2(to.z, Math.hypot(to.x, to.y)), -1.5, 1.5);
+          return true;
+        }
+      }
+    return false;
+  }
+
+  /** Not while drawing, as it changes what is drawn. */
+  private useSoon(key: number) {
+    setTimeout(() => this.trying && this.onUse(key));
+  }
+
+  /** Uses the door or button in front of you. */
+  private reach() {
+    if (!this.trying) return;
+    const at = this.center();
+    const key = at && this.usableAt(at, REACH);
+    if (key !== null) this.onUse(key);
+  }
+
+  /** The middle of the 3D view, where you point when the mouse looks. */
+  private center(): At | null {
+    const pane = this.panes.find((p) => p.id === "3d");
+    return pane ? { pane, x: pane.x + pane.w / 2, y: pane.y + pane.h / 2, other: false } : null;
+  }
+
+  /** Walks for one picture, and puts the camera at your eyes. */
+  private pace(walker: Walker, seconds: number) {
+    const on = (code: string) => (this.keys.has(code) ? 1 : 0);
+    const some = (name: string) => [...this.keys].some((k) => k.startsWith(name));
+    const wish = this.keys.size ? { ahead: on("KeyW") - on("KeyS"), right: on("KeyD") - on("KeyA"), run: some("Shift"), duck: some("Control"), jump: this.keys.has("Space") } : REST;
+    this.walls().update();
+    // After a pause there is no last picture to count from.
+    this.moving = walker.step(this.moving ? seconds : 1 / 60, wish, this.yaw + Math.PI, -this.pitch);
+    this.target.set(...walker.eye).addScaledVector(this.outward(), -this.distance);
+    if (this.trying) this.zones(walker);
+    if (this.moving) this.redraw();
+  }
+
+  /** Walks into and out of zones while you try the map. */
+  private zones(walker: Walker) {
+    const you = new THREE.Box3(new THREE.Vector3(...walker.low), new THREE.Vector3(...walker.high));
+    for (const [key, box] of this.usable) {
+      if (!this.isZone(key) || box.intersectsBox(you) === this.within.has(key)) continue;
+      if (!this.within.delete(key)) this.within.add(key);
+      this.useSoon(key);
+    }
+  }
+
+  private isZone(key: number) {
+    return !!this.world?.item(key)?.label.toLowerCase().startsWith("trigger_");
+  }
+
   /** The thing here that players can use. */
-  private usableAt(at: At): number | null {
+  private usableAt(at: At, reach = Infinity): number | null {
     const { world } = this;
     if (!world || at.pane.id !== "3d") return null;
     const ray = this.ray(at);
     const hit = world.pick(ray);
-    if (hit) {
+    if (hit && hit.point.distanceTo(ray.origin) <= reach) {
       const key = world.owner(hit.item);
       if (this.usable.has(key)) return key;
     }
+    // On foot you walk into them.
+    if (this.walker) return null;
     // Zones can't be seen, so it is their box that counts.
     let near = hit ? hit.point.distanceTo(ray.origin) + 8 : Infinity;
     let best: number | null = null;
     const p = new THREE.Vector3();
     for (const [key, box] of this.usable) {
-      if (!world.item(key)?.label.toLowerCase().startsWith("trigger_") || !ray.intersectBox(box, p)) continue;
+      if (!this.isZone(key) || !ray.intersectBox(box, p)) continue;
       const away = p.distanceTo(ray.origin);
       if (away < near) [near, best] = [away, key];
     }
@@ -749,13 +959,19 @@ export class Viewport implements Views {
   }
 
   /** Moves every view so one thing, or the whole map, fills it. */
-  frame(keys: number[] | null, box = this.world?.bounds(keys)) {
+  frame(keys: number[] | null, place?: THREE.Box3) {
+    const whole = keys === null && !place;
+    const box = place ?? this.world?.bounds(keys);
     if (!box) return;
     if (box.isEmpty()) return;
     const [center, size] = [box.getCenter(new THREE.Vector3()), box.getSize(new THREE.Vector3())];
-    this.target.copy(center);
-    this.distance = THREE.MathUtils.clamp(size.length() * 0.9, 64, WORLD * 2);
-    if (keys === null) this.pitch = Math.max(this.pitch, 0.45);
+    // The whole map can't be seen on foot.
+    if (this.walker && (whole || !this.walkTo(box))) this.endWalk();
+    if (!this.walker) {
+      this.target.copy(center);
+      this.distance = THREE.MathUtils.clamp(size.length() * 0.9, 64, WORLD * 2);
+      if (keys === null) this.pitch = Math.max(this.pitch, 0.45);
+    }
     for (const id of ["top", "front", "side"] as const) {
       const v = this.flat[id];
       const pane = panesFor("four", this.canvas.clientWidth, this.canvas.clientHeight).find((p) => p.id === id)!;
@@ -774,6 +990,7 @@ export class Viewport implements Views {
 
   dispose() {
     this.stop.abort();
+    if (this.locked) document.exitPointerLock();
     this.watcher.disconnect();
     cancelAnimationFrame(this.queued);
     this.dropPreview();
@@ -837,10 +1054,15 @@ export class Viewport implements Views {
       const marks = this.photo ? [] : [...(this.falling || this.trying ? [] : this.tools.marks(pane)), ...this.before(), ...this.wireMarks()];
       if (this.leak.length && !this.photo) marks.push({ kind: "line", points: this.leak, color: "leak", wide: true }, { kind: "dot", point: this.gap.at ?? this.leak[0], color: "leak" });
       if (!this.photo) for (const points of this.gap.sides) marks.push({ kind: "line", points, color: "leak", closed: true, fill: true, wide: true });
+      if (this.walker && pane.id !== "3d") {
+        const eye = new THREE.Vector3(...this.walker.eye);
+        marks.push({ kind: "line", points: [eye, eye.clone().addScaledVector(this.outward(), -96)], color: "main", wide: true }, { kind: "dot", point: eye, color: "main" });
+      }
       // Words go last, so nothing covers them.
       const words = (m: Mark) => (m.kind === "text" ? 2 : m.kind === "label" ? 1 : 0);
       this.taken = [];
       for (const m of marks.sort((a, b) => words(a) - words(b))) this.drawMark(c, pane, m);
+      if (this.walker && pane.id === "3d" && (this.locked || this.trying || this.drag?.does === "look")) cross(c, pane.x + pane.w / 2, pane.y + pane.h / 2);
       c.restore();
     }
   }
@@ -994,6 +1216,7 @@ export class Viewport implements Views {
     const now = performance.now();
     const seconds = Math.min(0.1, (now - this.lastFly) / 1000);
     this.lastFly = now;
+    if (this.walker) return this.pace(this.walker, seconds);
     const move = new THREE.Vector3();
     for (const k of this.keys) if (k in FLY) move.add(new THREE.Vector3(...FLY[k]));
     if (this.drag?.does !== "look" || !move.lengthSq()) return;
@@ -1009,11 +1232,15 @@ export class Viewport implements Views {
 
   private endDrag() {
     this.drag = null;
-    this.keys.clear();
+    if (!this.locked) this.keys.clear();
   }
 
   /** While a tool is busy it keeps the view it started in, even when the mouse leaves that. */
   private at(e: PointerEvent): At | null {
+    if (this.locked) {
+      const at = this.center();
+      return at && { ...at, other: e.ctrlKey };
+    }
     const pane = (this.tools.busy || this.drag?.does === "pick" ? this.held : null) ?? paneAt(this.panes, e.offsetX, e.offsetY);
     if (pane) this.held = pane;
     return pane ? { pane, x: e.offsetX, y: e.offsetY, other: e.ctrlKey } : null;
@@ -1026,13 +1253,13 @@ export class Viewport implements Views {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     e.preventDefault();
     if (e.button === 2 && this.tools.cancel()) return;
-    this.canvas.setPointerCapture(e.pointerId);
+    if (!this.locked) this.canvas.setPointerCapture(e.pointerId);
     const { pane } = at;
     const flat = pane.id !== "3d";
-    const does = e.button === 0 ? "pick" : flat || (e.button === 1 && e.shiftKey) ? "slide" : e.button === 1 ? "turn" : "look";
+    const does = e.button === 0 ? "pick" : !flat && this.walker ? "look" : flat || (e.button === 1 && e.shiftKey) ? "slide" : e.button === 1 ? "turn" : "look";
     this.drag = { pane, does, x: e.offsetX, y: e.offsetY };
     if (does === "pick" && this.trying) {
-      const key = this.usableAt(at);
+      const key = this.usableAt(at, this.locked ? REACH : Infinity);
       if (key !== null) this.onUse(key);
     }
     if (does === "pick" && !this.still) {
@@ -1053,6 +1280,14 @@ export class Viewport implements Views {
   }
 
   private pointerMove(e: PointerEvent) {
+    if (this.locked) {
+      if (this.skip) return void (this.skip = false);
+      this.turn(e.movementX * 0.003, e.movementY * 0.003);
+      this.redraw();
+      const at = this.at(e);
+      if (at && !this.still) this.tools.move(at, e.shiftKey);
+      return;
+    }
     this.report(e.offsetX, e.offsetY);
     const d = this.drag;
     if (!d || d.does === "pick") {
@@ -1078,20 +1313,25 @@ export class Viewport implements Views {
       // Turning circles the target. Looking keeps the camera still and moves the target.
       const eye = this.outward().multiplyScalar(this.distance).add(this.target);
       const speed = d.does === "look" ? 0.004 : 0.006;
-      this.yaw -= dx * speed;
-      this.pitch = THREE.MathUtils.clamp(this.pitch + dy * speed, -1.55, 1.55);
+      this.turn(dx * speed, dy * speed);
       if (d.does === "look") this.target.copy(eye).addScaledVector(this.outward(), -this.distance);
     }
     this.redraw();
   }
 
+  private turn(x: number, y: number) {
+    this.yaw -= x;
+    this.pitch = THREE.MathUtils.clamp(this.pitch + y, -1.55, 1.55);
+  }
+
   private wheel(e: WheelEvent) {
     e.preventDefault();
-    const pane = paneAt(this.panes, e.offsetX, e.offsetY);
+    const pane = this.locked ? this.center()?.pane : paneAt(this.panes, e.offsetX, e.offsetY);
     if (!pane) return;
     // With Shift the wheel counts as sideways. With Ctrl it always zooms.
     const wheel = e.deltaY || e.deltaX;
     if (!this.drag && !this.still && wheel && !e.ctrlKey && this.tools.scroll(Math.sign(wheel), e.shiftKey)) return;
+    if (this.walker && pane.id === "3d") return;
     const by = Math.exp(THREE.MathUtils.clamp(wheel, -200, 200) * 0.0015);
     if (pane.id === "3d") this.distance = THREE.MathUtils.clamp(this.distance * by, 16, WORLD * 2);
     else {
@@ -1130,6 +1370,21 @@ function lines(points: number[], color: number): Lines {
   const l = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color }));
   l.frustumCulled = false;
   return l;
+}
+
+/** A small cross with a dark edge, so it shows on everything. */
+function cross(c: CanvasRenderingContext2D, x: number, y: number) {
+  c.setLineDash([]);
+  for (const [color, wide] of [["#000000a0", 3.5], ["#ffffff", 1.5]] as const) {
+    c.strokeStyle = color;
+    c.lineWidth = wide;
+    c.beginPath();
+    c.moveTo(x - 7, y);
+    c.lineTo(x + 7, y);
+    c.moveTo(x, y - 7);
+    c.lineTo(x, y + 7);
+    c.stroke();
+  }
 }
 
 function free(l: Lines) {

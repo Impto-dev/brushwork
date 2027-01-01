@@ -4,7 +4,7 @@ export type ActionId =
   | ("select" | "block" | "pull" | "cut" | "entity" | "faces" | "part")
   | ("rest" | "restUp" | "restWall" | "fall" | "brush" | "terrain" | "import" | "link" | "links")
   | ("detail" | "untie" | "hollow")
-  | ("frame" | "fit" | "views" | "inside" | "look" | "snap" | "finer" | "coarser")
+  | ("frame" | "fit" | "views" | "walk" | "inside" | "look" | "snap" | "finer" | "coarser")
   | ("undo" | "redo" | "play" | "try");
 
 export const ACTIONS: [ActionId, string][] = [
@@ -36,6 +36,7 @@ export const ACTIONS: [ActionId, string][] = [
   ["frame", "Go to selected"],
   ["fit", "See the whole map"],
   ["views", "Switch one and four views"],
+  ["walk", "Walk around"],
   ["inside", "See inside rooms"],
   ["look", "Switch plain and lit"],
   ["snap", "Snap on or off"],
@@ -58,6 +59,7 @@ const BOTH = {
   redo: ["Ctrl+KeyY", "Ctrl+Shift+KeyZ"],
   play: ["F9"],
   views: ["Space"],
+  walk: ["Shift+Backquote"],
   inside: ["KeyI"],
   look: ["KeyZ"],
   place: ["KeyV"],

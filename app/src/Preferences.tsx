@@ -15,6 +15,10 @@ const PANELS: [Prefs["panels"], string][] = [
   ["short", "Short"],
   ["full", "Everything"],
 ];
+const WALKS: [Prefs["walk"], string, string][] = [
+  ["free", "Mouse stays free", "Hold the right mouse button to look and walk. All tools keep working."],
+  ["game", "Like in the game", "The mouse always looks around, and you build at the cross in the middle."],
+];
 const STARTS: [Prefs["start"], string][] = [
   ["last", "Last used"],
   ["beginner", "Beginner"],
@@ -74,6 +78,16 @@ export function Preferences({ prefs, guide, as, onPrefs, onGuide, onAs, onKeys, 
         <div className="group" role="group" aria-label="Start in">
           {STARTS.map(([id, name]) => (
             <button key={id} aria-pressed={prefs.start === id} onClick={() => onPrefs({ ...prefs, start: id })}>
+              {name}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="setting">
+        <span>When you walk</span>
+        <div className="group" role="group" aria-label="When you walk">
+          {WALKS.map(([id, name, about]) => (
+            <button key={id} aria-pressed={prefs.walk === id} title={about} onClick={() => onPrefs({ ...prefs, walk: id })}>
               {name}
             </button>
           ))}

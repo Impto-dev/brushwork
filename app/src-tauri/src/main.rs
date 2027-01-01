@@ -278,6 +278,12 @@ fn rest_things(
     Ok(json!({ "list": list, "lost": lost }))
 }
 
+/// The parts of a prop you can't walk through, for the window to walk around in.
+#[tauri::command(async)]
+fn prop_shape(path: String, editor: State<Editor>) -> Vec<Vec<[f32; 3]>> {
+    editor.shapes.parts(&editor.desk.content, &path)
+}
+
 /// Works out how props fall, for the window to show.
 #[tauri::command(async)]
 fn drop_props(ask: fall::Ask, editor: State<Editor>) -> Result<Response, String> {
@@ -893,6 +899,7 @@ fn main() {
             edit_map,
             rest_things,
             drop_props,
+            prop_shape,
             list_scripts,
             read_script,
             save_script,

@@ -143,7 +143,7 @@ export function useLogic(p: Setup) {
   const quiet = useRef(0);
   const showNow = useCallback(
     (now: Playing) => {
-      view.current?.tryOut({ poses: now.poses(), signs: now.signs(), usable: now.usable() });
+      view.current?.tryOut({ poses: now.poses(), signs: now.signs(), usable: now.usable(), run: now });
       setFrame((n) => n + 1);
     },
     [view],

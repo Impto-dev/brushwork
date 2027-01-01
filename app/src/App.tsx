@@ -51,7 +51,7 @@ import type { ViewLayout } from "./viewport/layout";
 import { hasLand, landWith, readLand, type LandPart, type LandSettings } from "./viewport/land";
 import { LOOK, type Look } from "./viewport/light";
 import { PLACING, type Box, type Brush } from "./viewport/props";
-import type { Viewport } from "./viewport/scene";
+import type { Viewport, WalkStyle } from "./viewport/scene";
 import { EASY_SNAP, readSnap, type SnapTo } from "./viewport/snap";
 import { NOTHING, type Placing, type Selection, type ToolName, type ToolSettings } from "./viewport/tools";
 import { ViewportPanel } from "./viewport/ViewportPanel";
@@ -102,9 +102,9 @@ const NEW_BLOCK = "dev/dev_measuregeneric01b";
 /** Working out what is behind each wall takes too long above this. */
 const MOST_WALLS = 1500;
 /** Beginner mode has no buttons for the rest, so their keys would only confuse. */
-const EASY_KEYS: ActionId[] = ["move", "rotate", "scale", "copy", "place", "delete", "select", "part", "frame", "fit", "views", "inside", "look", "undo", "redo", "play", "fall", "terrain", "import", "link", "links", "try"];
+const EASY_KEYS: ActionId[] = ["move", "rotate", "scale", "copy", "place", "delete", "select", "part", "frame", "fit", "views", "walk", "inside", "look", "undo", "redo", "play", "fall", "terrain", "import", "link", "links", "try"];
 /** What still works while props fall. */
-const LOOKING: ActionId[] = ["frame", "fit", "views", "inside", "look"];
+const LOOKING: ActionId[] = ["frame", "fit", "views", "walk", "inside", "look"];
 
 export function App() {
   const [layout, setLayout] = useState<ViewLayout>(() => (localStorage.getItem("view") === "four" ? "four" : "one"));
@@ -892,6 +892,12 @@ export function App() {
     letFall(props, how, 0);
   };
 
+  const [walking, setWalking] = useState<WalkStyle | null>(null);
+  const walk = () => {
+    if (walking) return view.current?.endWalk();
+    if (!view.current?.walk(prefs.walk)) setMessage({ text: "There is no floor to stand on here. Look at a floor and try again.", bad: false });
+  };
+
   /** Everything a key can be set to. */
   const act = (action: ActionId) => {
     if (action === "views") return setLayout((l) => (l === "one" ? "four" : "one"));
@@ -956,6 +962,8 @@ export function App() {
         return keys.length || faces.length ? view.current?.frame(keys.length ? keys : faces.map((f) => f.key)) : undefined;
       case "fit":
         return view.current?.frame(null);
+      case "walk":
+        return walk();
       case "inside":
         return setInside((i) => ({ ...i, [mode]: !i[mode] }));
       case "look":
@@ -975,7 +983,7 @@ export function App() {
         if (what === false) return;
         e.preventDefault();
       };
-      if (view.current?.flying) return;
+      if (view.current?.flying || view.current?.takes(e)) return;
       if (e.ctrlKey && !e.altKey) {
         if (code === "KeyO") return used(e.repeat ? undefined : open());
         if (code === "KeyN") return used(e.repeat ? undefined : create());
@@ -1182,6 +1190,11 @@ export function App() {
       </button>
     </div>
   );
+  const walkButton = (
+    <button aria-pressed={!!walking} aria-label="Walk" disabled={!map || share.photo} onClick={walk} title={`${walking ? "Fly again" : "Walk through the map on foot"}${keyFor("walk")}`}>
+      <Icon name="walk" /> {easy && "Walk"}
+    </button>
+  );
   const insideButton = (
     <button
       aria-pressed={inside[mode] && walls <= MOST_WALLS}
@@ -1361,6 +1374,7 @@ export function App() {
           {!easy && (
             <div className="bar options" onMouseDown={(e) => (e.target as HTMLElement).closest("select, input") || e.preventDefault()}>
               {viewButtons}
+              {walkButton}
               <div className="group" role="group" aria-label="What clicks select">
                 <button aria-pressed={!settings.faces} disabled={!map} onClick={() => change({ faces: false })} title={`Select whole things${keyFor("faces")}`}>
                   Objects
@@ -1438,6 +1452,7 @@ export function App() {
               onLink={onLink}
               onWire={logic.onWire}
               onUse={logic.onUse}
+              onWalk={setWalking}
               onLight={onLight}
               onLoad={setMissing}
               onPin={onPin}
@@ -1458,6 +1473,7 @@ export function App() {
                 {viewButtons}
                 {lookButtons}
                 {insideButton}
+                {walkButton}
                 {fitButton}
                 {!guide && <button onClick={() => showGuide(true)}><Icon name="help" /> Guide</button>}
               </div>
@@ -1513,7 +1529,7 @@ export function App() {
                 }}
               />
             )}
-            {logic.play && <TryBar logic={logic} play={logic.play} />}
+            {logic.play && <TryBar logic={logic} play={logic.play} walking={!!walking} />}
             {showSettings && (
               <Preferences
                 prefs={prefs}
@@ -1756,9 +1772,22 @@ export function App() {
 
       {share.open && share.look === "update" && <UpdateWindow share={share} onGoTo={lookAt} />}
       <footer className="status">
-        <span><b>Hold right mouse + WASD</b> Fly</span>
-        <span><b>Middle mouse</b> Turn</span>
-        {fall ? (
+        {walking ? (
+          <>
+            <span><b>{walking === "game" ? "WASD" : "Hold right mouse + WASD"}</b> Walk</span>
+            <span><b>Space</b> Jump</span>
+            <span><b>Ctrl</b> Duck</span>
+            <span><b>Shift</b> Run</span>
+            {logic.play && <span><b>E</b> Use</span>}
+            {walking === "game" ? <span><b>Esc</b> Stop walking</span> : <span><b>{label(keymap, "walk")}</b> Stop walking</span>}
+          </>
+        ) : (
+          <>
+            <span><b>Hold right mouse + WASD</b> Fly</span>
+            <span><b>Middle mouse</b> Turn</span>
+          </>
+        )}
+        {walking && !fall && (logic.play || tool === "select") ? null : fall ? (
           <>
             <span><b>Drag the slider</b> Stop halfway</span>
             <span><b>Enter</b> Keep</span>

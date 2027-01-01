@@ -24,6 +24,12 @@ impl Shapes {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 
+    /// The parts a prop is made of for the game. None when it has no shape.
+    pub fn parts(&self, content: &RwLock<Content>, path: &str) -> Vec<Vec<[f32; 3]>> {
+        let known = self.get(content, path).and_then(|k| k.solid);
+        known.map(|s| s.parts.clone()).unwrap_or_default()
+    }
+
     fn get(&self, content: &RwLock<Content>, path: &str) -> Option<Known> {
         let mut known = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let read = || {

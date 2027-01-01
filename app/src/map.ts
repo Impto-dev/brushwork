@@ -278,3 +278,6 @@ export interface Need {
 }
 
 export const mapNeeds = () => invoke<Need[]>("map_needs");
+
+/** The parts of a prop you can't walk through, each as its corners. */
+export const propShape = (path: string) => invoke<Vec3[][]>("prop_shape", { path });
