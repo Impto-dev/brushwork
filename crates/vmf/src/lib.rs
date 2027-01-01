@@ -7,6 +7,7 @@
 //! Copies of a document share the blocks that are the same, so keeping one for every
 //! undo step costs almost nothing.
 
+use std::collections::HashSet;
 use std::fmt;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
@@ -367,6 +368,25 @@ impl Document {
                 Node::Block(b) => &mut Arc::make_mut(b).children,
                 Node::Pair { .. } => unreachable!("paths only go through blocks"),
             })
+    }
+
+    /// Takes out many at once. Looking each one up takes seconds on a big map.
+    pub fn remove_all(&mut self, keys: &HashSet<u32>) {
+        fn clean(nodes: &mut Vec<Node>, keys: &HashSet<u32>) {
+            nodes.retain(|n| !matches!(n, Node::Block(b) if keys.contains(&b.key)));
+            for n in nodes {
+                let Node::Block(b) = n else { continue };
+                let inside = b.children.iter().any(|n| matches!(n, Node::Block(_)));
+                let holds = ["world", "entity", "hidden"];
+                let holds = holds
+                    .iter()
+                    .any(|n| b.name.bytes().eq_ignore_ascii_case(n.as_bytes()));
+                if inside && holds {
+                    clean(&mut Arc::make_mut(b).children, keys);
+                }
+            }
+        }
+        clean(&mut self.nodes, keys);
     }
 
     /// The brush or entity with this key.

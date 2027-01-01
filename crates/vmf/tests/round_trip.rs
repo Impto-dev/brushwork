@@ -89,3 +89,21 @@ fn local_maps_are_written_back_byte_for_byte() {
         println!("{}: {:?}", path.display(), doc.counts());
     }
 }
+
+#[test]
+fn many_blocks_go_at_once() {
+    let text = b"world\n{\nsolid\n{\n\"id\" \"1\"\n}\nhidden\n{\nsolid\n{\n\"id\" \"2\"\n}\n}\n}\nentity\n{\n\"classname\" \"light\"\n}\n";
+    let mut map = Document::parse(text).unwrap();
+    let world = map.blocks("world").next().unwrap();
+    let hidden = world.blocks("hidden").next().unwrap();
+    let keys = [
+        hidden.blocks("solid").next().unwrap().key(),
+        map.blocks("entity").next().unwrap().key(),
+    ];
+    let whole = map.clone();
+    map.remove_all(&keys.into());
+    let left = String::from_utf8(map.to_bytes()).unwrap();
+    assert!(left.contains("\"1\"") && !left.contains("\"2\"") && !left.contains("light"));
+    // The copy somebody else has stays as it was.
+    assert_eq!(whole.to_bytes(), text);
+}

@@ -27,6 +27,8 @@ pub struct Problem {
     /// Kind of entity that would solve it.
     pub add: Option<&'static str>,
     pub leak: bool,
+    /// It has too many corner points. [`crate::fit`] can help.
+    pub corners: bool,
 }
 
 impl Problem {
@@ -38,6 +40,7 @@ impl Problem {
             keys: Vec::new(),
             add: None,
             leak: false,
+            corners: false,
         }
     }
 

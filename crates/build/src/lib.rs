@@ -2,6 +2,7 @@
 
 pub mod check;
 mod extra;
+pub mod fit;
 pub mod game;
 pub mod install;
 pub mod leak;
@@ -66,6 +67,18 @@ pub fn build(
     stop: &AtomicBool,
     progress: &dyn Fn(Step, u8),
 ) -> Result<Outcome, String> {
+    build_part(map, content, s, stop, progress, None)
+}
+
+/// The same, but it can end after a step. Then there is no finished map, only what was counted.
+fn build_part(
+    map: &Document,
+    content: &Content,
+    s: &Settings,
+    stop: &AtomicBool,
+    progress: &dyn Fn(Step, u8),
+    last: Option<Step>,
+) -> Result<Outcome, String> {
     let map = &map.as_built();
     let scene = scene::build(map);
     let lit = check::is_lit(&scene, s.gmod);
@@ -73,7 +86,7 @@ pub fn build(
         problems: check::before(&scene, map, s.solid, lit),
         ..Default::default()
     };
-    if out.problems.iter().any(|p| p.level == Level::Stop) {
+    if last.is_none() && out.problems.iter().any(|p| p.level == Level::Stop) {
         return Ok(out);
     }
 
@@ -125,7 +138,7 @@ pub fn build(
         out.counted = room::counted(s.gmod, s.folder, s.name);
     }
     let leaks = out.problems.iter().any(|p| p.leak);
-    if !ok || (leaks && !s.anyway) {
+    if !ok || (leaks && !s.anyway) || last == Some(Step::Shapes) {
         return Ok(out);
     }
 

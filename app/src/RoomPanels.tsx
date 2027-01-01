@@ -13,8 +13,8 @@ export interface MapRoom {
   now: Count[];
 }
 
-/** Looks at the map a moment after each change, and remembers what the game counted. */
-export function useRoom(shown: { map: MapData; fresh: boolean } | null, { step, result }: Build): MapRoom | null {
+/** Looks at the map a moment after each change, and remembers what the game counted in a build, or in `tried` without one. */
+export function useRoom(shown: { map: MapData; fresh: boolean } | null, { step, result }: Build, tried: Built | null): MapRoom | null {
   const [room, setRoom] = useState<Room | null>(null);
   const [built, setBuilt] = useState<Built | null>(null);
   /** Goes up with every map that is opened. */
@@ -45,7 +45,7 @@ export function useRoom(shown: { map: MapData; fresh: boolean } | null, { step, 
     const time = Date.now();
     void at.guess.then((guess) => guess && at.opened === opened.current && setBuilt({ counted: result.counted, guess, time }));
   }, [result]);
-  return useMemo(() => room && { room, built, now: roomNow(room, built) }, [room, built]);
+  return useMemo(() => room && { room, built, now: roomNow(room, tried && tried.time > (built?.time ?? 0) ? tried : built) }, [room, built, tried]);
 }
 
 /** One line in the bar at the bottom, only when something is nearly full. */

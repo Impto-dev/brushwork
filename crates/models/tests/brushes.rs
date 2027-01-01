@@ -109,3 +109,49 @@ fn large_things_become_several_props() {
     assert_eq!(all.concat().len(), 200);
     assert!(brushes::portions(&map, &[]).is_err());
 }
+
+#[test]
+fn several_things_become_props_in_one_change() {
+    let Some(gmod) = content::find_gmod() else {
+        return;
+    };
+    let folder = std::env::temp_dir().join(format!("brushwork-many-{}", std::process::id()));
+    let library = Library {
+        folder: folder.join("library"),
+    };
+    let mut content = Content::game(&gmod);
+    content.add_models(library.folder.clone());
+    let with = With {
+        gmod: &gmod,
+        content: &content.clone(),
+        work: &folder.join("make"),
+        stop: &AtomicBool::new(false),
+    };
+    let map = stairs(5, "");
+    let all = keys(&map);
+    // Two with the same name must not become the same model.
+    let things: Vec<(String, Vec<u32>)> = all[..4]
+        .chunks(1)
+        .map(|k| ("wall".to_string(), k.to_vec()))
+        .collect();
+    let told = std::sync::Mutex::new(Vec::new());
+    let tell = |done: usize, of: usize| told.lock().unwrap().push((done, of));
+    let made = brushes::many(&map, &things, &library, &with, &tell).unwrap();
+    assert_eq!(keys(&made.map.map), all[4..]);
+    let models: std::collections::HashSet<String> = made
+        .map
+        .map
+        .blocks("entity")
+        .filter_map(|e| e.get("model"))
+        .collect();
+    assert_eq!(models.len(), 4);
+    assert!(models.iter().all(|m| Model::load(&content, m, 0).is_some()));
+    let told = told.into_inner().unwrap();
+    assert!(told.contains(&(0, 4)) && told.contains(&(4, 4)));
+    made.forget(&library);
+    // One that can't be a prop stops all of them, and leaves nothing behind.
+    let bad = [things[0].clone(), ("gone".into(), vec![999_999])];
+    assert!(brushes::many(&map, &bad, &library, &with, &|_, _| {}).is_err());
+    assert!(library.cards().is_empty());
+    let _ = std::fs::remove_dir_all(folder);
+}
