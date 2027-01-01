@@ -21,25 +21,44 @@ fn u32_at(d: &[u8], at: usize) -> Option<usize> {
     Some(u32::from_le_bytes(d.get(at..at + 4)?.try_into().ok()?) as usize)
 }
 
+const BROKEN: &str = "The finished map could not be read.";
+
+/// The files, and where the archive with them starts and how long it is.
+fn entries(map: &[u8]) -> Result<(Vec<Entry>, usize, usize), String> {
+    if !map.starts_with(b"VBSP") || map.len() < HEADER {
+        return Err(BROKEN.into());
+    }
+    let place = u32_at(map, PART).zip(u32_at(map, PART + 4));
+    let (at, len) = place.ok_or(BROKEN)?;
+    let zip = map.get(at..at + len).ok_or(BROKEN)?;
+    let all = if len == 0 {
+        Vec::new()
+    } else {
+        read(zip).ok_or(BROKEN)?
+    };
+    Ok((all, at, len))
+}
+
+/// The files with a name that `wanted` likes. Squeezed ones are left out.
+pub fn take(map: &[u8], wanted: impl Fn(&str) -> bool) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let plain = |e: &Entry| u16_at(&e.list, 10) == Some(0) && wanted(&e.name);
+    let all = entries(map)?.0.into_iter().filter(plain);
+    let data = |w: &[u8]| {
+        let head = 30 + u16_at(w, 26)? + u16_at(w, 28)?;
+        w.get(head..).map(<[u8]>::to_vec)
+    };
+    Ok(all
+        .filter_map(|e| data(&e.whole).map(|d| (e.name, d)))
+        .collect())
+}
+
 /// Leaves out the files in `without` and puts in the ones in `with`. Returns the new map.
 pub fn change(
     map: &[u8],
     without: &HashSet<String>,
     with: &[(String, Vec<u8>)],
 ) -> Result<Vec<u8>, String> {
-    let broken = || "The finished map could not be read.".to_string();
-    if !map.starts_with(b"VBSP") || map.len() < HEADER {
-        return Err(broken());
-    }
-    let (at, len) = u32_at(map, PART)
-        .zip(u32_at(map, PART + 4))
-        .ok_or_else(broken)?;
-    let zip = map.get(at..at + len).ok_or_else(broken)?;
-    let mut entries = if len == 0 {
-        Vec::new()
-    } else {
-        read(zip).ok_or_else(broken)?
-    };
+    let (mut entries, at, len) = entries(map)?;
     let new: HashSet<&String> = with.iter().map(|(n, _)| n).collect();
     entries.retain(|e| !without.contains(&e.name) && !new.contains(&e.name));
     entries.extend(with.iter().map(|(name, data)| entry(name, data)));

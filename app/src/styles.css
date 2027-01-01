@@ -764,3 +764,9 @@ dialog.report .buttons { margin-top: 0; }
 .vis-color input { width: 16px; min-height: 16px; height: 16px; padding: 0; border: 0; background: none; }
 .hidden-chip { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; align-items: center; gap: 9px; padding: 6px 7px 6px 12px; background: #2b2b2bf2; border: 1px solid #5a5a5a; border-radius: 7px; white-space: nowrap; }
 .beginner .hidden-chip { bottom: 50px; }
+
+/* Reflections */
+.reflect .old { display: flex; gap: 8px; align-items: center; color: #f0b06a; }
+.reflect .points { display: grid; gap: 2px; max-height: 300px; overflow: auto; }
+.reflect .hole { grid-template-columns: 18px minmax(0, 1fr) auto; align-items: center; min-height: 30px; }
+.reflect .hole i { width: 16px; height: 16px; border-radius: 50%; background: radial-gradient(circle at 35% 28%, #fff 0 6%, #b9d3ee 16%, #6d7d8c 52%, #2a2220); }

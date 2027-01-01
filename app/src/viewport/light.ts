@@ -184,3 +184,17 @@ export function bulb(): THREE.Texture {
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
+
+/** How a ball looks that shows a sky, a horizon and a floor. */
+export function mirror(): THREE.Texture {
+  const c = document.createElement("canvas");
+  c.width = c.height = 64;
+  const p = c.getContext("2d")!;
+  const all = p.createRadialGradient(22, 18, 0, 30, 30, 36);
+  for (const [at, color] of [[0, "#ffffff"], [0.18, "#c8def5"], [0.55, "#7d90a3"], [0.72, "#5f4a42"], [1, "#2a2220"]] as const) all.addColorStop(at, color);
+  p.fillStyle = all;
+  p.fillRect(0, 0, 64, 64);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}

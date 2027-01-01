@@ -7,6 +7,7 @@ pub mod game;
 pub mod install;
 pub mod leak;
 pub mod log;
+pub mod reflect;
 pub mod room;
 
 use check::{Level, Problem};

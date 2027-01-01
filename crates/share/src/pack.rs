@@ -1,6 +1,7 @@
 //! Makes the `.gma` file that goes to the Workshop.
 
-use crate::{inside, tool, Uses, Whose};
+use crate::{tool, Uses, Whose};
+use content::inside;
 use content::Content;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};

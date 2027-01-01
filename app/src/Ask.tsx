@@ -13,7 +13,7 @@ export function Ask({ question, onClose }: { question: Question; onClose: () => 
     if (!box.current?.open) box.current?.showModal();
   }, []);
   return (
-    <dialog ref={box} aria-labelledby="ask" onCancel={onClose}>
+    <dialog ref={box} aria-labelledby="ask" onCancel={() => (onClose(), question.choices[0]?.run?.())}>
       <h2 id="ask">{question.title}</h2>
       <p>{question.text}</p>
       <div className="buttons">

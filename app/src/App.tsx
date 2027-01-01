@@ -28,6 +28,8 @@ import { DONE, makeRoom, readShown, warningIn, type Fix } from "./room";
 import { FullPanel, RoomChip, RoomPanel, useRoom } from "./RoomPanels";
 import { FollowBar, HoleChip, HolePanel, HolesPanel, OpenedNote, useHoles } from "./LeakPanels";
 import { commandFor, type Hole } from "./leaks";
+import { ReflectCard, ReflectOffer, ReflectPanel, useReflections } from "./ReflectPanels";
+import { shareWords } from "./reflect";
 import { rename } from "./links";
 import { LinkMenu, LinksPanel, SayPanel } from "./LogicPanels";
 import { NodeBoard } from "./NodeBoard";
@@ -647,7 +649,7 @@ export function App() {
   const [making, setMaking] = useState(false);
   /** The fix you are looking at, and the version of the map it made. */
   const [roomFix, setRoomFix] = useState<{ fix: Fix["do"]; version: number } | null>(null);
-  const openRoom = () => (share.close(), setShowHelper(false), setShowFix(false), setRoomFix(null), setShowHoles(false), setShowFit(false), setShowRoom(!showRoom));
+  const openRoom = () => (share.close(), setShowHelper(false), setShowFix(false), setRoomFix(null), setShowHoles(false), setShowFit(false), setShowReflect(false), setShowRoom(!showRoom));
   const openFit = () => {
     share.close();
     setShowHelper(false);
@@ -657,7 +659,7 @@ export function App() {
     building.forget();
     if (!fits.fit && !fits.doing) void fits.count();
   };
-  const closeMeters = () => (setShowRoom(false), setShowHoles(false), setShowFit(false));
+  const closeMeters = () => (setShowRoom(false), setShowHoles(false), setShowFit(false), setShowReflect(false));
   /** Where to look once the view has the changed map. */
   const flyTo = useRef<number[] | null>(null);
   useEffect(() => {
@@ -738,6 +740,7 @@ export function App() {
     setShowFix(false);
     setShowRoom(false);
     setShowFit(false);
+    setShowReflect(false);
     setHoleAt(n);
     setShowHoles(true);
   };
@@ -755,6 +758,30 @@ export function App() {
     onClose: () => setShowHoles(false),
   };
   const holesPanel = showHoles && map && (short ? <HolePanel {...holeParts} /> : <HolesPanel {...holeParts} />);
+
+  // Reflections
+
+  const [showReflect, setShowReflect] = useState(false);
+  const editNow = useCallback((c: Command) => run("", async () => show(await editMap(c), false)), [run, show]);
+  const reflecting = useReflections({ shown, building, quality: easy ? "quick" : quality, on: showReflect || share.open, edit: editNow });
+  const openReflect = () => {
+    share.close();
+    setShowHelper(false);
+    setShowFix(false);
+    closeMeters();
+    setShowReflect(true);
+  };
+  const reflectPanel = showReflect && map && !easy && (
+    <ReflectPanel
+      reflecting={reflecting}
+      selected={selection.keys}
+      busy={!!building.step || !!share.doing}
+      onShow={(key) => (setSelection({ keys: [key], faces: [] }), view.current?.frame([key]))}
+      onPlace={() => addFor("env_cubemap")}
+      onCommand={command}
+      onClose={() => setShowReflect(false)}
+    />
+  );
 
   // An AI helper
 
@@ -806,7 +833,7 @@ export function App() {
   const helperPanel = showHelper ? (
     <HelperPanel {...helperParts} onSwitch={(on) => void run("", () => invoke("helper_on", { on }))} onClose={() => setShowHelper(false)} />
   ) : (
-    fixPanel || fitPanel || roomPanel || holesPanel
+    fixPanel || fitPanel || roomPanel || holesPanel || reflectPanel
   );
 
   // Scripts
@@ -1353,7 +1380,7 @@ export function App() {
     share.setPhoto(false);
     goTo(p);
   };
-  const sharePanel = share.open && share.look === "all" && map && (easy ? <ShareGuide share={share} onGoTo={lookAt} /> : <SharePanel share={share} onGoTo={lookAt} />);
+  const sharePanel = share.open && share.look === "all" && map && (easy ? <ShareGuide share={share} onGoTo={lookAt} shine={shareWords(reflecting.state)} /> : <SharePanel share={share} onGoTo={lookAt} shine={shareWords(reflecting.state)} />);
   const code = coding && script && !easy;
   const scriptTip = script?.tool ? (pinned && script.tool.place !== "selection" ? "Change the settings, then put it in the map" : script.tool.tip) : "";
   const wide = code ? sizes.code : sizes.right;
@@ -1483,7 +1510,7 @@ export function App() {
               Try it
             </button>
           )}
-          <button className={`primary ${pulse === "play" ? "pulse" : ""}`} disabled={!map || !game?.gmod || !!building.step || !!share.doing} onClick={play} title={`Build the map and open it in Garry's Mod${keyFor("play")}`}>
+          <button className={`primary ${pulse === "play" ? "pulse" : ""}`} disabled={!map || !game?.gmod || !!building.step || !!reflecting.doing || !!share.doing} onClick={play} title={`Build the map and open it in Garry's Mod${keyFor("play")}`}>
             <Icon name="play" size={12} /> <span>
               Play<span className="wide"> in GMod</span>
             </span>
@@ -1493,6 +1520,11 @@ export function App() {
               <option value="quick">Quick</option>
               <option value="best">Best light</option>
             </select>
+          )}
+          {!easy && (
+            <button aria-pressed={showReflect} disabled={!map} aria-label="Reflections" title="Reflections: what shiny floors, glass and water show" onClick={() => (showReflect ? setShowReflect(false) : openReflect())}>
+              <Icon name="mirror" size={14} />
+            </button>
           )}
         </div>
       </header>
@@ -1766,7 +1798,19 @@ export function App() {
             {map && hidden.length > 0 && !share.photo && !logic.play && !fall && <HiddenChip count={hidden.length} onShow={() => hide(hidden, false)} />}
             <div className="stack">
               {!showHelper && <HelperCard {...helperParts} busy={atWork} onOpen={() => (closeMeters(), setShowHelper(true))} />}
-              <BuildCard build={building} onGoTo={goTo} onAdd={addFor} onPlayAnyway={() => void building.start(easy ? "quick" : quality, true)} onFit={openFit} showLog={!easy} />
+              {reflecting.doing || reflecting.done || reflecting.error ? (
+                <ReflectCard reflecting={reflecting} name={building.result?.name ?? ""} onPlay={() => (reflecting.forget(), building.result?.name ? void building.play(building.result.name) : play())} />
+              ) : (
+                <BuildCard
+                  build={building}
+                  onGoTo={goTo}
+                  onAdd={addFor}
+                  onPlayAnyway={() => void building.start(easy ? "quick" : quality, true)}
+                  onFit={openFit}
+                  showLog={!easy}
+                  offer={<ReflectOffer state={reflecting.state} onMake={() => void reflecting.make({ for: "both", close: true, fill: true })} />}
+                />
+              )}
             </div>
             {!map && !busy && (
               <div className="welcome">

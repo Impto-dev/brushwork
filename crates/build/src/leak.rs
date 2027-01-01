@@ -5,6 +5,8 @@
 //! around the map, the map leaks. After that it looks for what would close the way out, and only
 //! suggests what it has tried.
 
+pub mod spots;
+
 use content::vmt::Material;
 use scene::brush::{self, clip};
 use scene::math::*;
