@@ -4,7 +4,7 @@ use content::{Content, Inside, Origin};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
-use workshop::{find, keep, maps, steam, tools};
+use workshop::{find, keep, keep_addon, maps, steam, tools};
 
 struct Folder(PathBuf);
 
@@ -144,6 +144,45 @@ fn keeps_what_came_inside_a_map() {
     assert_eq!(c.origin(roof), Some(&Origin::Map("gm_house".into())));
     // Players don't have it, so it goes into the finished map.
     assert!(c.read_addon(roof).is_some());
+}
+
+#[test]
+fn keeps_what_lies_next_to_a_map() {
+    let f = Folder::new("beside");
+    let addon = f.put(
+        "a.gma",
+        &gma(&[
+            ("maps/gm_house.bsp", &house()),
+            ("particles/storm.pcf", b"storm"),
+            ("materials/effects/dust.vmt", b"SpriteCard { }"),
+            ("materials/house/wall.vmt", b"beside"),
+        ]),
+    );
+    let map = maps(&addon, &f.0).unwrap().remove(0);
+    let zip = keep_addon(&map, &f.0.join("kept"), &GO).unwrap().unwrap();
+    let mut c = Content::default();
+    c.add_kept_file(&zip);
+    assert_eq!(c.read("particles/storm.pcf").unwrap(), b"storm");
+    assert_eq!(
+        c.read("materials/effects/dust.vmt").unwrap(),
+        b"SpriteCard { }"
+    );
+    // The map itself and what Brushwork can't use are left out.
+    let data = fs::read(&zip).unwrap();
+    assert!(!data.windows(4).any(|w| w == b"VBSP" || w == b".lua"));
+    // What is inside the map goes first.
+    c.add_kept_file(&keep(&map, &f.0.join("kept"), &GO).unwrap().unwrap());
+    assert_ne!(c.read("materials/house/wall.vmt").unwrap(), b"beside");
+    let left = fs::read_dir(f.0.join("kept")).unwrap().count();
+    assert_eq!(left, 2);
+    assert_eq!(
+        c.origin("particles/storm.pcf"),
+        Some(&content::Origin::Map("gm_house".into()))
+    );
+    // A map in a file of its own has nothing next to it.
+    let alone = f.put("gm_house.bsp", &house());
+    let map = maps(&alone, &f.0).unwrap().remove(0);
+    assert_eq!(keep_addon(&map, &f.0.join("kept"), &GO).unwrap(), None);
 }
 
 #[test]

@@ -174,6 +174,48 @@ pub fn keep(map: &Inside, kept: &Path, stop: &AtomicBool) -> Result<Option<PathB
     })
 }
 
+/// Keeps the textures, models, sounds and particles that lie next to a map in its addon. Nothing
+/// when there are none. They count as less than what is inside the map, so keep those after this.
+pub fn keep_addon(map: &Inside, kept: &Path, stop: &AtomicBool) -> Result<Option<PathBuf>, String> {
+    if map.start == 0 {
+        // Not in an addon.
+        return Ok(None);
+    }
+    let text = |e: io::Error| e.to_string();
+    fs::create_dir_all(kept).map_err(text)?;
+    let name = plain(&map.name);
+    let part = kept.join(format!("{name}-{}.addon.part", std::process::id()));
+    let write = || {
+        let mut out = BufWriter::new(File::create(&part)?);
+        let mut hash = Sha256::new();
+        let any = content::without_maps(&map.file, |data| {
+            if stop.load(Ordering::Relaxed) {
+                return Err(io::Error::other(STOPPED));
+            }
+            hash.update(data);
+            out.write_all(data)
+        })?;
+        out.flush()?;
+        drop(out);
+        if !any {
+            return Ok(None);
+        }
+        let hash = tools::hex(&hash.finalize());
+        let to = kept.join(format!("{name}.{}.gma", &hash[..8]));
+        if !to.is_file() {
+            fs::rename(&part, &to)?;
+        }
+        Ok(Some(to))
+    };
+    let done = write();
+    let _ = fs::remove_file(&part);
+    done.map_err(|e| {
+        or_stopped(text(e), |e| {
+            format!("The textures and models of the addon could not be kept. {e}")
+        })
+    })
+}
+
 /// A file name in `folder` that is not taken.
 fn free(folder: &Path, name: &str) -> PathBuf {
     let first = folder.join(format!("{name}.vmf"));

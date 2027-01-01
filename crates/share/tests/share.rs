@@ -47,6 +47,11 @@ fn game() -> PathBuf {
     );
     put(
         &g,
+        "garrysmod/particles/mine.pcf",
+        "<!-- dmx encoding binary 2 format pcf 1 -->\n\0\x01\0DmeParticleSystemDefinition\0\x01\0\0\0\0\0Mist\x000123456789abcdef\0\0\0\0",
+    );
+    put(
+        &g,
         "sourceengine/materials/all/have.vmt",
         "LightmappedGeneric { }",
     );
@@ -82,7 +87,8 @@ fn map() -> Document {
     let text = format!(
         "world {{ \"id\" \"1\" \"classname\" \"worldspawn\" \"skyname\" \"painted\" solid {{ \"id\" \"2\" {sides} }} }}
 entity {{ \"id\" \"3\" \"classname\" \"ambient_generic\" \"message\" \"*#Creak.wav\" \"origin\" \"0 0 0\" }}
-entity {{ \"id\" \"4\" \"classname\" \"prop_static\" \"model\" \"models/no/such.mdl\" \"origin\" \"0 0 0\" }}"
+entity {{ \"id\" \"4\" \"classname\" \"prop_static\" \"model\" \"models/no/such.mdl\" \"origin\" \"0 0 0\" }}
+entity {{ \"id\" \"5\" \"classname\" \"info_particle_system\" \"effect_name\" \"mist\" \"origin\" \"0 0 0\" }}"
     );
     Document::parse(text.as_bytes()).unwrap()
 }
@@ -101,13 +107,14 @@ fn everything_a_map_uses_is_found_with_its_owner() {
         short.collect::<Vec<_>>(),
         [
             (Whose::Own, "Your other files", "1 file", 1),
+            (Whose::Own, "Your particles", "1 particle file", 1),
             (Whose::Own, "Your sounds", "2 sounds", 2),
             (Whose::Own, "Your textures", "1 texture", 3),
             (Whose::Folder, "friend", "1 texture", 2),
             (Whose::Game, "Counter-Strike: Source", "1 texture", 1),
         ]
     );
-    assert_eq!(u.groups[1].size, 6);
+    assert_eq!(u.groups[2].size, 6);
     let missing: Vec<_> = u
         .missing
         .iter()
@@ -118,7 +125,7 @@ fn everything_a_map_uses_is_found_with_its_owner() {
         [("materials/not/there.vmt", 1), ("models/no/such.mdl", 1)]
     );
     // The wall and the crate are the same block.
-    assert_eq!(u.groups[2].keys, [scene.items[0].key]);
+    assert_eq!(u.groups[3].keys, [scene.items[0].key]);
     fs::remove_dir_all(g).unwrap();
 }
 
@@ -278,6 +285,7 @@ fn a_map_is_packed_by_the_game_itself() {
             "materials/mine/wall.vmt",
             "materials/mine/wall.vtf",
             "materials/mine/wall_n.vtf",
+            "particles/mine.pcf",
             "sound/creak.wav",
             "sound/wind.wav"
         ]
@@ -288,6 +296,7 @@ fn a_map_is_packed_by_the_game_itself() {
     assert!(
         text.contains("Test \"house\"")
             && text.contains("soundscapes_gm_test.txt")
+            && text.contains("maps/gm_test_particles.txt")
             && !text.contains("their/floor")
     );
     assert!(pack(

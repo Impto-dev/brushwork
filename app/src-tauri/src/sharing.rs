@@ -115,7 +115,7 @@ pub fn share_build(app: AppHandle, editor: State<Editor>) -> Result<build::Outco
     };
     clean_old(folder(&app).ok());
     let folder = folder(&app)?;
-    let (outcome, file) = compile(true, false, &app, |built, _, name| {
+    let (outcome, file) = compile(true, false, &app, None, |built, _, name| {
         let to = folder.join(format!("{name}.bsp"));
         fs::create_dir_all(&folder)
             .and_then(|()| fs::copy(built, &to))

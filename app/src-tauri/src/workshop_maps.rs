@@ -203,6 +203,16 @@ fn bring(
         std::slice::from_ref(map)
     };
     let mut kept = Vec::new();
+    // Brushwork sees the files of an addon that Steam keeps here, unless it is an old one.
+    let here = match from {
+        From::Link(text) => {
+            steam::number(text).and_then(|n| steam::local(&n, found_gmod(&editor).ok().as_deref()))
+        }
+        _ => None,
+    };
+    if here.as_ref() != Some(&map.file) {
+        kept.extend(workshop::keep_addon(map, &editor.desk.kept(), stop)?);
+    }
     for map in all {
         kept.extend(workshop::keep(map, &editor.desk.kept(), stop)?);
     }

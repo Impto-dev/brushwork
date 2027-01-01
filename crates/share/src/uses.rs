@@ -1,6 +1,11 @@
 //! What a map uses, and whose it is.
 
-use content::{model, vmt::Material, Content, Origin};
+use content::{
+    model,
+    named::soundscapes,
+    vmt::{is_setting, sky, Material},
+    Content, Origin,
+};
 use scene::Scene;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -47,19 +52,11 @@ pub struct Uses {
     pub groups: Vec<Group>,
     /// Asked for by the map, but nowhere to be found.
     pub missing: Vec<Missing>,
+    /// Made for this map, and always inside it: its soundscapes and the list of its particles.
+    #[serde(skip)]
+    pub scripts: Vec<(String, Vec<u8>)>,
 }
 
-/// Settings that hold the name of a material without an ending.
-const MATERIALS: [&str; 8] = [
-    "material",
-    "texture",
-    "texturename",
-    "ropematerial",
-    "detailmaterial",
-    "overlaymaterial",
-    "spritename",
-    "smokematerial",
-];
 /// Marks in front of a sound that say how to play it.
 const MARKS: &str = "*#@><^)(}$!?&~`+%";
 const SOUNDS: [&str; 3] = [".wav", ".mp3", ".ogg"];
@@ -121,7 +118,7 @@ impl Finder<'_> {
             self.material(name, keys);
         } else if ends(".raw") {
             self.file(value, keys);
-        } else if MATERIALS.contains(&key.to_lowercase().as_str()) && !value.is_empty() {
+        } else if is_setting(key) && !value.is_empty() {
             // A few kinds use these names for something else.
             if self.content.has(&format!("materials/{value}.vmt")) {
                 self.material(&value, keys);
@@ -161,8 +158,7 @@ pub fn find(map: &Document, scene: &Scene, content: &Content, name: &str) -> Use
     for (k, v) in map.blocks("world").flat_map(|w| w.pairs()) {
         if k.eq_ignore_ascii_case("skyname") {
             // A sky can lack its underside, so only whole skies that are nowhere count as missing.
-            for side in ["ft", "bk", "lf", "rt", "up", "dn"] {
-                let path = format!("skybox/{}{side}", v.trim().to_lowercase());
+            for path in sky(&v) {
                 if content.has(&format!("materials/{path}.vmt")) {
                     f.material(&path, &[]);
                 }
@@ -171,13 +167,30 @@ pub fn find(map: &Document, scene: &Scene, content: &Content, name: &str) -> Use
             f.setting(&k, &v, &[]);
         }
     }
+    let seen = scene.items.iter().filter(|i| !i.hidden);
+    let settings = seen.flat_map(|i| {
+        let top = i.parent.map_or(i.key, |p| scene.items[p].key);
+        i.values
+            .iter()
+            .map(move |(k, v)| (k.as_str(), v.as_str(), top))
+    });
+    let named = content.named(name, settings);
+    let keys = |k: &BTreeSet<u32>| k.iter().copied().collect::<Vec<_>>();
+    for (sound, k) in &named.sounds {
+        f.sound(sound, &keys(k));
+    }
+    for (file, k) in &named.particles {
+        f.file(file.clone(), &keys(k));
+    }
+    for (material, k) in &named.materials {
+        f.material(material, &keys(k));
+    }
+    for (name, k) in named.missing {
+        f.missing.entry(name).or_default().extend(k);
+    }
+    // Somebody's own file can be left out.
     let list = soundscapes(name);
-    if let Some(data) = content.read(&list) {
-        for word in String::from_utf8_lossy(&data).split('"') {
-            if SOUNDS.iter().any(|e| word.to_lowercase().ends_with(e)) {
-                f.sound(&word.to_lowercase().replace('\\', "/"), &[]);
-            }
-        }
+    if !matches!(content.origin(&list), None | Some(Origin::Map(_))) {
         f.file(list, &[]);
     }
     let missing = f.missing.iter().map(|(name, keys)| Missing {
@@ -187,12 +200,8 @@ pub fn find(map: &Document, scene: &Scene, content: &Content, name: &str) -> Use
     Uses {
         missing: missing.collect(),
         groups: groups(content, &f.files),
+        scripts: named.scripts,
     }
-}
-
-/// The game looks for the soundscapes of a map here.
-pub fn soundscapes(name: &str) -> String {
-    format!("scripts/soundscapes_{name}.txt")
 }
 
 /// Name, Workshop number and files.
@@ -211,6 +220,7 @@ fn groups(content: &Content, files: &BTreeMap<String, BTreeSet<u32>>) -> Vec<Gro
                     Some("materials") => "textures",
                     Some("models") => "models",
                     Some("sound") => "sounds",
+                    Some("particles") => "particles",
                     _ => "other files",
                 };
                 (Whose::Own, kind.to_string(), None)
@@ -257,6 +267,7 @@ fn count(files: &[&String]) -> String {
         (n(".mdl"), "model", "models"),
         (n(".vmt"), "texture", "textures"),
         (sounds, "sound", "sounds"),
+        (n(".pcf"), "particle file", "particle files"),
     ];
     let parts: Vec<String> = named
         .iter()

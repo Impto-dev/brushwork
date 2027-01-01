@@ -243,7 +243,7 @@ pub fn finished_anyway(text: &str) -> bool {
         .is_some_and(|l| l.contains("unclosed file find handles at shutdown"))
         && end
             .find(|l| !l.starts_with("Open find handle:"))
-            .is_some_and(|l| l.ends_with("seconds elapsed"))
+            .is_some_and(|l| l.ends_with("seconds elapsed") || l == "1 second elapsed")
 }
 
 /// Whether vbsp stopped because it could not close all the tiny gaps between faces.

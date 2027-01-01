@@ -45,10 +45,13 @@ impl Material {
     /// Every file this material needs, with where it is: other materials and textures.
     pub fn files(content: &Content, name: &str) -> Vec<String> {
         let mut out = Vec::new();
-        let mut next = Some(format!("materials/{name}.vmt"));
-        while let Some(path) = next.take().filter(|p| out.len() < 200 && !out.contains(p)) {
+        let mut next = vec![format!("materials/{name}.vmt")];
+        while let Some(path) = next.pop().filter(|_| out.len() < 200) {
+            if out.contains(&path) {
+                continue;
+            }
             let Some(data) = content.read(&path) else {
-                break;
+                continue;
             };
             out.push(path);
             let (m, changes) = parse(&data);
@@ -60,10 +63,17 @@ impl Material {
                     out.push(texture);
                 }
             }
-            next = m.get("include").map(|i| {
-                let i = i.to_lowercase().replace('\\', "/");
-                format!("{}.vmt", i.strip_suffix(".vmt").unwrap_or(&i))
-            });
+            let named = |key: &str| {
+                let name = m.get(key)?.to_lowercase().replace('\\', "/");
+                Some(format!(
+                    "{}.vmt",
+                    name.strip_suffix(".vmt").unwrap_or(&name)
+                ))
+            };
+            // Water looks different from below.
+            let below = named("$bottommaterial");
+            next.extend(below.map(|b| format!("materials/{}", b.trim_start_matches("materials/"))));
+            next.extend(named("include"));
         }
         out
     }
@@ -150,6 +160,28 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
         rest = after;
         return Some(word);
     })
+}
+
+/// Settings that hold the name of a material without an ending.
+const MATERIALS: [&str; 8] = [
+    "material",
+    "texture",
+    "texturename",
+    "ropematerial",
+    "detailmaterial",
+    "overlaymaterial",
+    "spritename",
+    "smokematerial",
+];
+/// Whether a setting with this name holds a material.
+pub fn is_setting(key: &str) -> bool {
+    MATERIALS.contains(&key.to_lowercase().as_str())
+}
+
+/// The materials of the sky with this name.
+pub fn sky(name: &str) -> [String; 6] {
+    let name = name.trim().to_lowercase();
+    ["ft", "bk", "lf", "rt", "up", "dn"].map(|side| format!("skybox/{name}{side}"))
 }
 
 #[cfg(test)]

@@ -664,18 +664,20 @@ struct Built {
 #[tauri::command(async)]
 fn build_map(full: bool, anyway: bool, app: AppHandle) -> Result<Built, String> {
     let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    let (outcome, name) = compile(full, anyway, &app, |built, gmod, name| {
-        let maps = gmod.join("garrysmod/maps");
-        build::install::install(built, &maps, name, &data.join("our-maps.json"))
+    let list = data.join("our-maps.json");
+    let (outcome, name) = compile(full, anyway, &app, Some(&list), |built, gmod, name| {
+        build::install::install(built, &gmod.join("garrysmod/maps"), name, &list)
     })?;
     Ok(Built { name, outcome })
 }
 
 /// Compiles the map and hands the finished file to `then`, before everything is cleaned up.
+/// `ours` is the list of our maps in the game, for a map that goes there.
 fn compile<T>(
     full: bool,
     anyway: bool,
     app: &AppHandle,
+    ours: Option<&Path>,
     then: impl FnOnce(&Path, &Path, &str) -> Result<T, String>,
 ) -> Result<(build::Outcome, Option<T>), String> {
     let editor = app.state::<Editor>();
@@ -692,7 +694,10 @@ fn compile<T>(
     };
     let gmod = found_gmod(&editor)?;
     let cache = app.path().app_cache_dir().map_err(|e| e.to_string())?;
-    let name = build::map_name(path.as_deref());
+    let mut name = build::map_name(path.as_deref());
+    if let Some(list) = ours {
+        name = build::install::free_name(&gmod.join("garrysmod/maps"), &name, list)?;
+    }
     let settings = build::Settings {
         gmod: &gmod,
         // Two editors must not build in the same place.
