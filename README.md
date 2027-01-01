@@ -1,8 +1,27 @@
 # Brushwork Editor
 
-A free, open source map editor for Garry's Mod.
+**A free, open source map editor for Garry's Mod.** Build with your game's own textures and props, see the lighting while you work, and press Play to walk around in it.
 
-**Very early.** It opens, builds and changes maps with your game's textures and props, compiles them and opens them in Garry's Mod. Beginner mode guides you through a first map. Advanced mode has every tool, with Blender keys, Hammer keys or your own.
+[**Download for Windows**](https://github.com/Impto-dev/brushwork/releases) · [Install it](#install-it) · [Report a problem](https://github.com/Impto-dev/brushwork/issues)
+
+<img src="docs/pictures/station.webp" width="100%" alt="A subway station in Advanced mode, with a bin selected, its settings on the right and textures below" />
+
+> **Very early.** Version 0.1.0 is a test version, so keep copies of maps you care about.
+
+## What it does
+
+- **Two modes.** Beginner guides you through a first map. Advanced has every tool, with Blender keys, Hammer keys or your own
+- **Light while you build.** No compiling needed to see your lamps and sun. It is close to the game's light, not the same
+- **Doors, buttons and lamps.** [Link them](#make-things-work) and try them without starting the game
+- **Land.** [Make hills, valleys and islands](#make-land), then shape and paint them
+- **Your own models.** [Drop in a Blender file](#use-your-own-blender-models) and use it as a prop
+- **Workshop maps.** [Open one from its link](#open-a-map-from-the-workshop), and [share your own](#share-a-map)
+- **AI, if you want it.** [Claude Code or Codex can build with you](#let-an-ai-use-it)
+
+<table>
+<tr><td width="50%"><img src="docs/pictures/links.webp" width="100%" alt="A button linked to a door and a lamp, with lines that say what each one does" /><br /><sub>A button that opens a door</sub></td><td width="50%"><img src="docs/pictures/try-it.webp" width="100%" alt="Trying it: the button was pressed, the door is open, and a list says what happened" /><br /><sub>Trying it, without the game</sub></td></tr>
+<tr><td><img src="docs/pictures/terrain.webp" width="100%" alt="Hills in the terrain tool, with the brush on the ground" /><br /><sub>Shaping land</sub></td><td><img src="docs/pictures/house.webp" width="100%" alt="Walking through the living room of an old house in Beginner mode" /><br /><sub>Walking through a house (next version)</sub></td></tr>
+</table>
 
 ## Install it
 Get `Brushwork-Editor-setup.exe` from [Releases](https://github.com/Impto-dev/brushwork/releases). It needs Windows 10 or 11 and Garry's Mod, and no administrator rights. It is not signed yet, so Windows warns about it: press **More info**, then **Run anyway**. `SHA256.txt` beside it lets you check the file. Your maps are in `Documents\Brushwork`; removing the program leaves them there.
@@ -27,6 +46,8 @@ The cog opens **Preferences**, where you choose which of these you see, for Begi
 
 ## Walk around
 
+*Comes with the next version. It is in the code already, but not in 0.1.0.*
+
 Press **Walk** (or `` Shift+` ``) to go through your map on foot. You are as tall and as fast as in the game: walls and props stop you, stairs and ladders work, `Space` jumps, `Ctrl` ducks and `Shift` runs.
 
 - Your mouse stays free, so every tool keeps working. Hold the right mouse button to look around, and `WASD` walks
@@ -34,6 +55,8 @@ Press **Walk** (or `` Shift+` ``) to go through your map on foot. You are as tal
 - While you **Try it**, `E` opens doors and presses buttons, and zones notice you
 
 ## Hide and group things
+
+*Comes with the next version. It is in the code already, but not in 0.1.0.*
 
 **H** hides what is selected, **Shift+H** hides everything else and **Alt+H** shows it all again. In Advanced, **Visgroups** beside the outliner has groups to show and hide together, the same ones Hammer uses. Drag things into a group, or one group into another. Hiding only clears your view: what you hid is still in the game, unless you choose to leave it out.
 
@@ -83,7 +106,7 @@ If the editor itself breaks or is closed by accident, your unsaved work is still
 When it starts, the editor asks GitHub whether there is a newer version, and says so in **Help**. Nothing about you is sent along, and **Preferences** turns it off.
 
 ## Let an AI use it
-An AI program such as Claude Code or Codex starts `brushwork-mcp` and can then build, look at, check and compile maps, without a window or in the editor you have open. It runs on your computer, needs no key and doesn't use the internet itself. The pictures and lists it makes do go to the AI you use.
+An AI program such as Claude Code or Codex starts `brushwork-mcp` and can then build, look at, check and compile maps, without a window or in the editor you have open. The station and the house in the pictures here were built that way. It runs on your computer, needs no key and doesn't use the internet itself. The pictures and lists it makes do go to the AI you use.
 
 - It saves only in one folder (`Documents\Brushwork`, or the one after `--maps`) and keeps the old version of every map it saves over. It can read `.vmf` files anywhere.
 - To watch it work, press **AI** in the editor and tick **Let an AI work on this map**. You see every step, can stop it, and can take back one step or all of them. It is off each time the editor starts.
