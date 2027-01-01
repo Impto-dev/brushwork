@@ -6,7 +6,7 @@
 
 <img src="docs/pictures/station.webp" width="100%" alt="A subway station in Advanced mode, with a bin selected, its settings on the right and textures below" />
 
-> **Very early.** Version 0.2.0 is a test version, so keep copies of maps you care about.
+> **Very early.** Version 0.3.0 is a test version, so keep copies of maps you care about.
 
 ## What it does
 
@@ -14,6 +14,7 @@
 - **Light while you build.** No compiling needed to see your lamps and sun. It is close to the game's light, not the same
 - **Doors, buttons and lamps.** [Link them](#make-things-work) and try them without starting the game
 - **Walk and hide.** [Go through your map on foot](#walk-around), and [hide what is in the way](#hide-and-group-things)
+- **Reflections.** [One button](#make-reflections) makes shiny floors, glass and water show your map
 - **Land.** [Make hills, valleys and islands](#make-land), then shape and paint them
 - **Your own models.** [Drop in a Blender file](#use-your-own-blender-models) and use it as a prop
 - **Workshop maps.** [Open one from its link](#open-a-map-from-the-workshop), and [share your own](#share-a-map)
@@ -57,6 +58,12 @@ Press **Walk** (or `` Shift+` ``) to go through your map on foot. You are as tal
 
 **H** hides what is selected, **Shift+H** hides everything else and **Alt+H** shows it all again. In Advanced, **Visgroups** beside the outliner has groups to show and hide together, the same ones Hammer uses. Drag things into a group, or one group into another. Hiding only clears your view: what you hid is still in the game, unless you choose to leave it out.
 
+## Make reflections
+
+Shiny floors, glass and water show pictures of your map, and only Garry's Mod can take those. Press **Play** and then **Make reflections**: Brushwork puts a point in each room that has none, and the game loads the map a few times to take them. In Advanced, the round button beside Play shows every point, and lets you choose the size and whether they are for HDR on, off or both.
+
+Brushwork sets the game back as it was, and closes it only when it started it. The pictures are kept and go into every later build, also when you share the map. Make them again after big changes.
+
 ## Make land
 
 **Terrain** makes hills, peaks, a valley, an island or a crater in one go, or takes the shape of a picture: light is high, dark is low. On an empty map it adds sky, sun and a player start, so you can play it right away. After that you shape it with a brush, paint it with two textures, and lay footpaths, roads and riverbeds over it. In Advanced, **Make terrain** turns any flat side with four corners into land.
@@ -87,13 +94,13 @@ Finished maps often carry their own textures and models. Brushwork keeps those i
 If something in a map shows purple, click **missing** in the bar at the bottom. Brushwork looks for a finished map on your computer that has it, or takes a link.
 
 - The first time, it asks to download two free programs: Valve's [SteamCMD](https://developer.valvesoftware.com/wiki/SteamCMD) and [BSPSource](https://github.com/ata4/bspsrc) (public domain, with its own Java). It uses them only when their SHA-256 is the one written in `crates/workshop/src/tools.rs`. SteamCMD then updates itself from Valve.
-- A map that was turned back is never quite the original. Many compile right away, others need repairs. A very big map can be over the compiler's limits, even when the original just fitted. Brushwork then has the game's own tool count it, and **Make it fit** turns just enough small shapes into props. *Comes with the next version.*
+- A map that was turned back is never quite the original. Many compile right away, others need repairs. A very big map can be over the compiler's limits, even when the original just fitted. Brushwork then has the game's own tool count it, and **Make it fit** turns just enough small shapes into props.
 - Sides nobody could see come back without their texture. Paint them when you take a wall away.
-- Its soundscapes and particles come along, also when you give the map another name. So do textures, models and sounds that lie next to the map in its addon. *Comes with the next version.*
+- Its soundscapes and particles come along, also when you give the map another name. So do textures, models and sounds that lie next to the map in its addon.
 - Somebody else made it. Ask them before you share a changed one.
 
 ## Share a script
-Scripts are small tools that build or change things, such as a spiral staircase. *Sharing them comes with the next version.*
+Scripts are small tools that build or change things, such as a spiral staircase.
 
 - **Give one away:** pick your script on the **Scripts** tab and press **Share**. Save it as a file, or copy it as text for a chat.
 - **Get one:** drop the `.lua` file in the window, paste its text, or press **Bring in a script**. You see what it is before you add it.
