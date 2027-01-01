@@ -362,7 +362,14 @@ pub mod tests {
             ..Default::default()
         };
         let (_, code) = script::BUILT_IN[0];
-        let done = scripts::run(code, m.map(), &call, &Default::default(), Path::new("none"));
+        let done = scripts::run(
+            false,
+            code,
+            m.map(),
+            &call,
+            &Default::default(),
+            Path::new("none"),
+        );
         let (done, report) = done.unwrap();
         assert_eq!(report.brushes, 21);
         m.put(&report.name, &done);

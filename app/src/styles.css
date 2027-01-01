@@ -104,7 +104,8 @@ input[type="checkbox"] { accent-color: var(--active); width: 15px; height: 15px;
 .tabs { display: flex; gap: 1px; }
 .tabs[hidden] { display: none; }
 .tabs button { border-radius: 4px; }
-.shelf-search { margin-left: auto; width: 220px; }
+.shelf-search { margin-left: auto; width: 220px; min-width: 90px; }
+.tabs ~ button { white-space: nowrap; flex: none; }
 .tiles { flex: 1; min-height: 0; overflow: auto; position: relative; }
 .tile { position: absolute; width: 96px; height: 92px; padding: 0; background: none; display: grid; grid-template-rows: 68px 1fr; justify-items: stretch; gap: 2px; border-radius: 4px; }
 .pic { width: 96px; height: 68px; background: #232323; border-radius: 4px; overflow: hidden; display: grid; place-items: center; color: #777; }
@@ -253,6 +254,9 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top
 .card .icon { stroke-width: 1; }
 .card span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .card[aria-pressed="true"] { background: #3e5a8a; outline: 2px solid #f29b4b; outline-offset: -2px; }
+.card { position: relative; }
+.card em { position: absolute; top: 5px; right: 5px; padding: 1px 6px; border-radius: 9px; background: #34507c; color: #cfe0ff; font-size: 11px; font-style: normal; }
+.card em.other { background: #5b4a2c; color: #f6cf94; }
 .card.new { background: none; border: 1px dashed #6c6c6c; color: var(--muted); }
 .script { min-height: 0; }
 .script.short { flex: 0 1 auto; max-height: 42%; }
@@ -262,6 +266,27 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top
 .short .easy { grid-template-columns: 1fr 1fr; }
 .script .foot { display: grid; gap: 8px; padding: 4px 12px 12px; flex: none; }
 .script .foot p { color: var(--muted); user-select: text; overflow-wrap: anywhere; }
+.script .foot .more { display: flex; gap: 8px; }
+.script .foot .more button { flex: 1; }
+.script .not-yours { flex: none; margin: 0 12px 10px; padding: 9px 11px; border-radius: 6px; background: #4a3a22; color: #f6cf94; }
+.script .not-yours b { display: block; margin-bottom: 3px; }
+dialog.shared-script { width: 600px; max-width: calc(100vw - 40px); max-height: calc(100vh - 40px); overflow: auto; }
+dialog.shared-script[open] { display: grid; gap: 14px; }
+.shared-script h2 { display: flex; align-items: center; margin: 0; }
+.shared-script small { color: var(--muted); font-size: 12px; }
+.shared-script .who { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 14px; align-items: center; overflow-wrap: anywhere; }
+.shared-script .who b { display: block; font-size: 15px; }
+.shared-script .big { display: grid; place-content: center; height: 64px; border-radius: 6px; background: #3e5a8a; }
+.shared-script .can { display: grid; gap: 7px; padding: 11px 12px; border-radius: 6px; background: #293a2e; }
+.shared-script .can span { display: flex; gap: 9px; align-items: center; }
+.shared-script .can .icon { color: #7ddb95; }
+.shared-script pre { max-height: 240px; margin: 0; padding: 12px; border-radius: 5px; background: #222; font: 12px/1.55 Consolas, monospace; overflow: auto; user-select: text; }
+.shared-script .buttons { margin: 0; }
+.shared-script .ways { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.shared-script .ways > div { display: grid; gap: 8px; align-content: space-between; padding: 12px; border: 1px solid #4a4a4a; border-radius: 6px; }
+.shared-script label { display: flex; align-items: center; gap: 8px; }
+.shared-script label input { width: 160px; }
+.shared-script .warn { color: #f0b06a; }
 .script .foot .bad { color: #ff9b8f; }
 .script .foot .prints { max-height: 90px; overflow: auto; font: 12px/1.5 Consolas, monospace; color: #f0b06a; }
 .code { flex: 1; min-height: 0; overflow: auto; background: #1e1e1e; font: 13px/20px Consolas, monospace; display: grid; grid-template-columns: auto minmax(max-content, 1fr); align-content: start; position: relative; }

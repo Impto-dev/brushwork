@@ -188,7 +188,7 @@ fn run_script(
     let folder = scripts_folder(app)?;
     let code = scripts::code(&folder, id)?;
     let content = &app.state::<Editor>().desk.content;
-    scripts::run(&code, map, call, content, &folder)
+    scripts::run(scripts::is_borrowed(id), &code, map, call, content, &folder)
 }
 
 /// What a change would do, without doing it. Only the changed things are sent.
@@ -332,6 +332,73 @@ fn save_script(id: String, code: String, app: AppHandle) -> Result<String, Strin
 #[tauri::command(async)]
 fn new_script(app: AppHandle) -> Result<String, String> {
     scripts::create(&scripts_folder(&app)?)
+}
+
+fn script_dialog(window: &WebviewWindow, title: &str) -> rfd::AsyncFileDialog {
+    rfd::AsyncFileDialog::new()
+        .set_parent(window)
+        .set_title(title)
+        .add_filter("Brushwork scripts", &["lua"])
+}
+
+#[tauri::command]
+async fn ask_script(window: WebviewWindow) -> Option<PathBuf> {
+    let picked = script_dialog(&window, "Bring in a script")
+        .pick_file()
+        .await;
+    picked.map(|f| f.path().into())
+}
+
+/// What a script from somebody else says it is, from a file or from text.
+#[tauri::command(async)]
+fn look_at_script(file: Option<PathBuf>, text: Option<String>) -> Result<scripts::Seen, String> {
+    match (file, text) {
+        (Some(f), _) => scripts::look_at(&f),
+        (None, text) => scripts::look_at_text(&text.unwrap_or_default()),
+    }
+}
+
+/// Puts it on the shelf. Gives back its name there.
+#[tauri::command(async)]
+fn bring_script(name: String, code: String, app: AppHandle) -> Result<String, String> {
+    scripts::bring(&scripts_folder(&app)?, &name, &code)
+}
+
+#[tauri::command(async)]
+fn drop_script(id: String, app: AppHandle) -> Result<(), String> {
+    scripts::drop_borrowed(&scripts_folder(&app)?, &id)
+}
+
+/// The code to give away. Without `by` it stays as it is.
+fn to_share(app: &AppHandle, id: &str, by: Option<String>) -> Result<String, String> {
+    let code = scripts::code(&scripts_folder(app)?, id)?;
+    Ok(by.map_or(code.clone(), |by| scripts::signed(&code, &by)))
+}
+
+#[tauri::command(async)]
+fn script_to_share(id: String, by: Option<String>, app: AppHandle) -> Result<String, String> {
+    to_share(&app, &id, by)
+}
+
+/// Saves a script as a file to give away. Gives back its name, or nothing when it was called off.
+#[tauri::command]
+async fn share_script(
+    id: String,
+    by: Option<String>,
+    window: WebviewWindow,
+) -> Result<Option<String>, String> {
+    let code = to_share(window.app_handle(), &id, by)?;
+    let name = id.rsplit(':').next().unwrap_or("script");
+    let picked = script_dialog(&window, "Save the script to share")
+        .set_file_name(format!("{name}.lua"))
+        .save_file()
+        .await;
+    let Some(file) = picked else {
+        return Ok(None);
+    };
+    session::write_safely(file.path(), code.as_bytes())
+        .map_err(|e| format!("The script was not saved. {e}"))?;
+    Ok(Some(file.file_name()))
 }
 
 /// Shows the user's own scripts in Explorer.
@@ -925,6 +992,12 @@ fn main() {
             read_script,
             save_script,
             new_script,
+            ask_script,
+            look_at_script,
+            bring_script,
+            drop_script,
+            script_to_share,
+            share_script,
             open_scripts,
             undo,
             helper::helper_state,
