@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { indent, lineOf, say, valuesFor, words, type ScriptTool } from "./scripts";
+import { isScript, isScriptFile, indent, lineOf, say, valuesFor, words, type ScriptTool } from "./scripts";
 
 const report = { name: "A", brushes: 0, entities: 0, changed: 0, log: [], ms: 1 };
 
@@ -37,4 +37,12 @@ it("drops settings a script no longer has", () => {
   const tool = { settings: [{ name: "A", kind: "number", default: 1, low: 0, high: 9, step: 1 }] } as unknown as ScriptTool;
   expect(valuesFor(tool, { A: 4, B: 2 })).toEqual({ A: 4 });
   expect(valuesFor(tool, { A: "text" })).toEqual({});
+});
+
+it("knows a pasted script from other text", () => {
+  expect(isScript('tool {\n  name = "A",\n}\nfunction build(at, s) end')).toBe(true);
+  expect(isScript('```lua\n-- A bridge\nfunction build(at, s) end\n```')).toBe(true);
+  expect(isScript("I want to build a function room")).toBe(false);
+  expect(isScript("https://steamcommunity.com/sharedfiles/filedetails/?id=1")).toBe(false);
+  expect([isScriptFile("C:/a/Bridge.LUA"), isScriptFile("a.lua.txt")]).toEqual([true, false]);
 });

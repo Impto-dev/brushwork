@@ -60,7 +60,7 @@ fn call(at: &[Vec3]) -> Call {
 }
 
 fn go(code: &str, map: &Document, call: &Call) -> Outcome {
-    let out = run(code, map, call, game()).unwrap_or_else(|p| panic!("{p}\n{code}"));
+    let out = run(code, map, call, game(), false).unwrap_or_else(|p| panic!("{p}\n{code}"));
     // What the file says is what counts, so read it back.
     let again = Document::parse(&out.applied.map.to_bytes()).unwrap();
     assert!(scene::build(&again).items.iter().all(|i| !i.broken));
@@ -72,7 +72,7 @@ fn build(body: &str) -> String {
 }
 
 fn wrong(code: &str, call: &Call) -> String {
-    match run(code, &edit::new_map(), call, game()) {
+    match run(code, &edit::new_map(), call, game(), false) {
         Err(p) => p.to_string(),
         Ok(_) => panic!("this should not work: {code}"),
     }
@@ -364,6 +364,7 @@ fn scripts_are_quick_on_real_maps() {
                 &map,
                 &call(&[[0.0; 3], [900.0, 400.0, 0.0]]),
                 game(),
+                false,
             );
             let took = start.elapsed();
             assert!(
@@ -528,7 +529,7 @@ fn links_from_a_script() {
     ] {
         let code = build(&format!("{make}{bad}"));
         assert!(
-            run(&code, &edit::new_map(), &call(&HERE), game()).is_err(),
+            run(&code, &edit::new_map(), &call(&HERE), game(), false).is_err(),
             "{bad}"
         );
     }
@@ -561,8 +562,36 @@ fn land_from_a_script() {
         "map.path { points = vec(0, 0, 0) }",
     ] {
         assert!(
-            run(bad, &edit::new_map(), &call(&[]), game()).is_err(),
+            run(bad, &edit::new_map(), &call(&[]), game(), false).is_err(),
             "{bad}"
         );
     }
+}
+
+#[test]
+fn a_script_of_somebody_else_puts_no_code_in_the_game() {
+    let text = "world\n{\n\"classname\" \"worldspawn\"\n}\nentity\n{\n\"classname\" \"lua_run\"\n\"origin\" \"0 0 0\"\n\"Code\" \"print(1)\"\n}\n";
+    let map = Document::parse(text.as_bytes()).unwrap();
+    let go = |body: &str, borrowed: bool| {
+        let code = format!("tool {{ place = \"point\" }}\nfunction build(at, s)\n{body}\nend");
+        run(&code, &map, &call(&[[0.0; 3]]), game(), borrowed).map(|_| ())
+    };
+    let bad = [
+        "map.entity { class = \"lua_run\", at = at }",
+        "map.entity { class = \"LUA_Run\", at = at, values = { Code = \"x\" } }",
+        "map.entity { class = \"point_ServerCommand\", at = at }",
+        "map.entity { class = \"point_clientcommand\", at = at }",
+        // Through something harmless, which tells the one that is in the map already.
+        "map.entity { class = \"logic_auto\", at = at, values = { a = \"x,AddOutput,OnUser1 y:RunPassedCode:z\" } }",
+        "local e = map.entity { class = \"light\", at = at } map.set(e, { classname = \"lua_run\" })",
+    ];
+    for body in bad {
+        let said = go(body, true).expect_err(body).text;
+        assert!(said.contains("other people"), "{body}: {said}");
+        // Your own script may.
+        go(body, false).unwrap_or_else(|p| panic!("{body}: {p}"));
+    }
+    go("map.entity { class = \"light\", at = at }", true).unwrap();
+    // What you put there yourself may be moved.
+    go("map.move(map.find(\"lua_run\"), vec(0, 0, 8))", true).unwrap();
 }

@@ -20,6 +20,9 @@ interface PanelProps {
   onPick: (setting: Setting | null) => void;
   onPlace: () => void;
   onCode?: () => void;
+  onShare: () => void;
+  /** Takes it off the shelf. */
+  onDrop: () => void;
 }
 
 export function ScriptPanel(p: PanelProps) {
@@ -32,11 +35,22 @@ export function ScriptPanel(p: PanelProps) {
         <span className="space" />
         {p.onCode && !p.short && (
           <button className="quiet" onClick={p.onCode}>
-            Edit script
+            {script.own ? "Edit script" : "See the code"}
           </button>
         )}
       </div>
-      {tool?.about && !p.short && <p className="about">{tool.about}</p>}
+      {tool?.about && !p.short && (
+        <p className="about">
+          {tool.about}
+          {tool.by && ` By ${tool.by}.`}
+        </p>
+      )}
+      {script.other && !p.short && (
+        <div className="not-yours">
+          <b>Someone else made this</b>
+          It can only change this map, and one undo removes it. It can't reach your files or put code in the game.
+        </div>
+      )}
       {!!tool?.settings.length && (
         <div className="easy">
           {tool.settings.map((s) => (
@@ -62,6 +76,14 @@ export function ScriptPanel(p: PanelProps) {
           </>
         ) : (
           tool && <p>{tool.tip}.</p>
+        )}
+        {(script.own || script.other) && !p.short && (
+          <div className="more">
+            <button disabled={!!script.problem} onClick={p.onShare}>
+              Share
+            </button>
+            {script.other && <button onClick={p.onDrop}>Take it off the shelf</button>}
+          </div>
         )}
       </div>
     </section>
@@ -121,7 +143,7 @@ interface CodeProps {
   /** Why it does not work, if it does not. */
   error: string;
   onSaved: () => void;
-  /** Makes an own copy of a ready-made script. */
+  /** Makes an own copy of a ready-made or borrowed script. */
   onCopy: () => void;
   onRun: () => void;
   onClose: () => void;
@@ -206,7 +228,7 @@ export function CodePanel({ script, error, onSaved, onCopy, onRun, onClose }: Co
       </div>
       {!own && (
         <div className="own">
-          <span>This one comes with Brushwork, so it stays as it is.</span>
+          <span>{script.other ? "Someone else made this one, so it stays as it is." : "This one comes with Brushwork, so it stays as it is."}</span>
           <button className="primary" onClick={onCopy}>
             Make my own copy
           </button>

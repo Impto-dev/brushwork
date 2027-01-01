@@ -4,6 +4,7 @@
 //! changes through the same commands as the buttons. Everything one run does is one change, so
 //! one undo removes it. Scripts can reach nothing but the open map: no files, no internet.
 
+mod danger;
 mod map;
 mod settings;
 
@@ -79,6 +80,8 @@ pub enum Place {
 #[derive(Debug, Clone, Serialize)]
 pub struct Tool {
     pub name: String,
+    /// Who made it, if it says so.
+    pub by: String,
     pub about: String,
     pub icon: String,
     pub place: Place,
@@ -192,8 +195,15 @@ pub fn read(code: &str) -> Result<Tool, Problem> {
     Ok(tool)
 }
 
-/// Runs a script on a copy of the map.
-pub fn run(code: &str, map: &Document, call: &Call, game: Game) -> Result<Outcome, Problem> {
+/// Runs a script on a copy of the map. One that somebody else made (`borrowed`) can't put anything
+/// in the map that runs code in the game.
+pub fn run(
+    code: &str,
+    map: &Document,
+    call: &Call,
+    game: Game,
+    borrowed: bool,
+) -> Result<Outcome, Problem> {
     let run = Rc::new(RefCell::new(Run::new(map, call, game)));
     let (lua, tool, build) = start(code, Some(run.clone()))?;
     let done = || -> mlua::Result<()> {
@@ -230,8 +240,14 @@ pub fn run(code: &str, map: &Document, call: &Call, game: Game) -> Result<Outcom
         return Err(Problem { line, text });
     }
     result?;
-    let mut run = run.borrow_mut();
-    Ok(run.finish())
+    let done = run.borrow_mut().finish();
+    if borrowed && danger::adds(map, &done.applied.map) {
+        return Err(Problem {
+            line: None,
+            text: "This script was stopped. It puts code in the map that would run in Garry's Mod, and scripts from other people can't do that.".into(),
+        });
+    }
+    Ok(done)
 }
 
 type Shared = Rc<RefCell<Run>>;

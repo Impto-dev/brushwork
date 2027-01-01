@@ -92,6 +92,13 @@ If something in a map shows purple, click **missing** in the bar at the bottom. 
 - Its soundscapes and particles come along, also when you give the map another name. So do textures, models and sounds that lie next to the map in its addon. *Comes with the next version.*
 - Somebody else made it. Ask them before you share a changed one.
 
+## Share a script
+Scripts are small tools that build or change things, such as a spiral staircase. *Sharing them comes with the next version.*
+
+- **Give one away:** pick your script on the **Scripts** tab and press **Share**. Save it as a file, or copy it as text for a chat.
+- **Get one:** drop the `.lua` file in the window, paste its text, or press **Bring in a script**. You see what it is before you add it.
+- A script from somebody else gets the label "Not yours". It can change only the open map, can't reach your files or the internet, and is stopped when it puts something in the map that runs code in Garry's Mod, such as `lua_run`. Make your own copy to change it. That copy has no such stop, so read the code first.
+
 ## Share a map
 **Share** builds the map with the best light, lists what goes along, takes the picture and uploads it with Garry's Mod's own tools. A new upload is hidden until you make it public on Steam. Things from someone else's Workshop addon stay out unless you choose to pack them. An AI can't upload.
 

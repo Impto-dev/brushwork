@@ -3,7 +3,7 @@
     "title": "About the tool",
     "rows": [
       [
-        "tool { name = \"Tower\", about = \"…\", place = \"point\", tip = \"…\" }",
+        "tool { name = \"Tower\", by = \"Sam\", about = \"…\", place = \"point\", tip = \"…\" }",
         "place is point, line, area or selection. It decides what build gets."
       ],
       [

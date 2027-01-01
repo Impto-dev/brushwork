@@ -1,5 +1,6 @@
 //! Where scripts are kept. The ready-made ones are part of the program and never change.
-//! The user's own are plain `.lua` files in one folder.
+//! The user's own are plain `.lua` files in one folder. Those of other people are in a folder inside
+//! it, so it is always clear which ones may not be trusted.
 
 use crate::{props, write_safely};
 use content::{look, model, Content};
@@ -13,6 +14,8 @@ use std::time::{Duration, Instant};
 
 /// In front of the name of a ready-made script. A file name cannot have a colon.
 const OURS: &str = "ready:";
+/// The same for one that somebody else made.
+const THEIRS: &str = "other:";
 const BIGGEST: u64 = 1 << 20;
 const LONGEST_FALL: Duration = Duration::from_secs(20);
 
@@ -22,6 +25,8 @@ pub struct Listed {
     pub id: String,
     /// Made by the user, so it can be changed.
     pub own: bool,
+    /// Made by somebody else.
+    pub other: bool,
     pub tool: Option<Tool>,
     /// Why it cannot be used.
     pub problem: Option<script::Problem>,
@@ -33,6 +38,7 @@ fn listed(id: String, own: bool, code: &str) -> Listed {
         Err(p) => (None, Some(p)),
     };
     Listed {
+        other: is_borrowed(&id),
         id,
         own,
         tool,
@@ -40,8 +46,30 @@ fn listed(id: String, own: bool, code: &str) -> Listed {
     }
 }
 
+/// Whether somebody else made it. Then it may do less.
+pub fn is_borrowed(id: &str) -> bool {
+    id.starts_with(THEIRS)
+}
+
+fn borrowed(folder: &Path) -> PathBuf {
+    folder.join("from others")
+}
+
 pub fn list(folder: &Path) -> Vec<Listed> {
     let ready = BUILT_IN.map(|(name, code)| listed(format!("{OURS}{name}"), false, code));
+    let own = names(folder).into_iter().filter_map(|n| {
+        let code = code(folder, &n).ok()?;
+        Some(listed(n, true, &code))
+    });
+    let others = names(&borrowed(folder)).into_iter().filter_map(|n| {
+        let id = format!("{THEIRS}{n}");
+        let code = code(folder, &id).ok()?;
+        Some(listed(id, false, &code))
+    });
+    ready.into_iter().chain(own).chain(others).collect()
+}
+
+fn names(folder: &Path) -> Vec<String> {
     let files = fs::read_dir(folder).into_iter().flatten().flatten();
     let mut names: Vec<String> = files
         .map(|f| f.path())
@@ -49,11 +77,7 @@ pub fn list(folder: &Path) -> Vec<Listed> {
         .filter_map(|p| Some(p.file_stem()?.to_str()?.to_string()))
         .collect();
     names.sort_by_key(|n| n.to_lowercase());
-    let own = names.into_iter().filter_map(|n| {
-        let code = code(folder, &n).ok()?;
-        Some(listed(n, true, &code))
-    });
-    ready.into_iter().chain(own).collect()
+    names
 }
 
 /// Names come from the window, so make sure they stay inside the folder.
@@ -72,26 +96,34 @@ pub fn code(folder: &Path, id: &str) -> Result<String, String> {
             .map(|b| b.1.into())
             .ok_or("That script is gone.".into());
     }
-    let path = file(folder, id)?;
-    if fs::metadata(&path).is_ok_and(|m| m.len() > BIGGEST) {
+    let path = match id.strip_prefix(THEIRS) {
+        Some(name) => file(&borrowed(folder), name)?,
+        None => file(folder, id)?,
+    };
+    read(&path)
+}
+
+fn read(path: &Path) -> Result<String, String> {
+    if fs::metadata(path).is_ok_and(|m| m.len() > BIGGEST) {
         return Err("That script is too big.".into());
     }
     let data = fs::read(path).map_err(|e| format!("The script could not be read. {e}"))?;
     Ok(String::from_utf8_lossy(&data).into_owned())
 }
 
-/// Saves a script and gives back its name. A ready-made one becomes a copy of your own.
+/// Saves a script and gives back its name. A ready-made or borrowed one becomes a copy of your own.
 pub fn save(folder: &Path, id: &str, code: &str) -> Result<String, String> {
     let write = |path: &Path, code: &str| {
         fs::create_dir_all(folder)
             .and_then(|_| write_safely(path, code.as_bytes()))
             .map_err(|e| format!("The script was not saved. {e}"))
     };
-    let Some(name) = id.strip_prefix(OURS) else {
+    let Some(name) = id.strip_prefix(OURS).or(id.strip_prefix(THEIRS)) else {
         write(&file(folder, id)?, code)?;
         return Ok(id.into());
     };
-    let id = free(folder, &format!("my_{name}"))?;
+    file(folder, name)?;
+    let id = free(folder, &format!("my_{}", plain(name)))?;
     write(
         &file(folder, &id)?,
         &code.replacen("name = \"", "name = \"My ", 1),
@@ -102,6 +134,127 @@ pub fn save(folder: &Path, id: &str, code: &str) -> Result<String, String> {
 pub fn create(folder: &Path) -> Result<String, String> {
     let id = free(folder, "my_tool")?;
     save(folder, &id, NEW)
+}
+
+/// A script that is not on the shelf yet.
+#[derive(Debug, Serialize)]
+pub struct Seen {
+    /// What its file would be called.
+    pub name: String,
+    pub code: String,
+    pub tool: Option<Tool>,
+    pub problem: Option<script::Problem>,
+}
+
+/// Looks at a file from somebody else. Only what it says about itself is run.
+pub fn look_at(path: &Path) -> Result<Seen, String> {
+    let name = path.file_stem().unwrap_or_default().to_string_lossy();
+    Ok(seen(&name, &read(path)?))
+}
+
+/// The same for text that was pasted. A chat may have put marks around it.
+pub fn look_at_text(text: &str) -> Result<Seen, String> {
+    if text.len() as u64 > BIGGEST {
+        return Err("That script is too big.".into());
+    }
+    let text = text.trim();
+    let inside = text.strip_prefix("```").and_then(|t| t.strip_suffix("```"));
+    let code = match inside {
+        Some(t) => t.strip_prefix("lua").unwrap_or(t).trim(),
+        None => text,
+    };
+    Ok(seen("", code))
+}
+
+fn seen(name: &str, code: &str) -> Seen {
+    let (tool, problem) = match script::read(code) {
+        Ok(t) => (Some(t), None),
+        Err(p) => (None, Some(p)),
+    };
+    let called = tool.as_ref().map_or("", |t| t.name.as_str());
+    Seen {
+        name: plain(if name.is_empty() { called } else { name }),
+        code: code.into(),
+        tool,
+        problem,
+    }
+}
+
+/// A name for a file that is fine everywhere.
+fn plain(name: &str) -> String {
+    let fine = |c: char| if c.is_ascii_alphanumeric() { c } else { '_' };
+    let name: String = name.to_lowercase().chars().map(fine).take(60).collect();
+    let words: Vec<&str> = name.split('_').filter(|w| !w.is_empty()).collect();
+    match words.join("_") {
+        n if n.is_empty() => "script".into(),
+        n if is_taken(&n) => format!("script_{n}"),
+        n => n,
+    }
+}
+
+/// Windows keeps a few names for itself.
+fn is_taken(name: &str) -> bool {
+    let port = name.strip_prefix("com").or(name.strip_prefix("lpt"));
+    ["con", "prn", "aux", "nul"].contains(&name)
+        || port.is_some_and(|n| n.len() == 1 && n.starts_with(|c: char| c.is_ascii_digit()))
+}
+
+/// Puts a script from somebody else on the shelf. The same one again stays one.
+pub fn bring(folder: &Path, name: &str, code: &str) -> Result<String, String> {
+    if code.len() as u64 > BIGGEST {
+        return Err("That script is too big.".into());
+    }
+    script::read(code).map_err(|p| p.to_string())?;
+    let place = borrowed(folder);
+    let path = |n: &str| place.join(format!("{n}.lua"));
+    // A chat can leave out empty lines at the end.
+    let lines = |c: &str| c.trim().replace("\r\n", "\n");
+    let same = |n: &String| read(&path(n)).is_ok_and(|c| lines(&c) == lines(code));
+    if let Some(n) = names(&place).iter().find(|n| same(n)) {
+        return Ok(format!("{THEIRS}{n}"));
+    }
+    let name = free(&place, &plain(name))?;
+    fs::create_dir_all(&place)
+        .and_then(|()| write_safely(&path(&name), code.as_bytes()))
+        .map_err(|e| format!("The script was not saved. {e}"))?;
+    Ok(format!("{THEIRS}{name}"))
+}
+
+/// Takes one from somebody else off the shelf again. Nothing else can be removed this way.
+pub fn drop_borrowed(folder: &Path, id: &str) -> Result<(), String> {
+    let name = id.strip_prefix(THEIRS).ok_or("That script is yours.")?;
+    fs::remove_file(file(&borrowed(folder), name)?)
+        .map_err(|e| format!("The script could not be removed. {e}"))
+}
+
+/// The code with the name of its maker in it, ready to give away. An empty name takes it out.
+pub fn signed(code: &str, by: &str) -> String {
+    let fine = |c: &char| !c.is_control() && !['"', '\\'].contains(c);
+    let by: String = by.chars().filter(fine).take(60).collect();
+    let by = by.trim();
+    let is_right = |code: &str| script::read(code).is_ok_and(|t| t.by == by);
+    if is_right(code) {
+        return code.into();
+    }
+    let is_by = |line: &&str| {
+        let rest = line.trim().strip_prefix("by = \"");
+        rest.is_some_and(|r| r.ends_with("\","))
+    };
+    let old = code.split_inclusive('\n').find(is_by);
+    let mut new = old.map_or(code.to_string(), |line| code.replacen(line, "", 1));
+    const START: &str = "tool {";
+    if let (Some(n), false) = (new.find(START), by.is_empty()) {
+        let n = n + START.len();
+        let alone = new[n..].trim_start_matches([' ', '\r']).starts_with('\n');
+        let line = if alone { "\n " } else { "" };
+        new.insert_str(n, &format!("{line} by = \"{by}\","));
+    }
+    // Somebody may have written it in another way. Then it stays as it is.
+    if is_right(&new) {
+        new
+    } else {
+        code.into()
+    }
 }
 
 /// What a script did, for the result line.
@@ -121,7 +274,9 @@ pub fn parts_file(folder: &Path) -> PathBuf {
 }
 
 /// Runs a script on a copy of the map. `folder` has the user's own scripts. `Session::put` makes the result real.
+/// One that is `borrowed` can't put code for the game in the map.
 pub fn run(
+    borrowed: bool,
     code: &str,
     map: &vmf::Document,
     call: &script::Call,
@@ -129,7 +284,7 @@ pub fn run(
     folder: &Path,
 ) -> Result<(edit::Applied, Report), String> {
     let start = Instant::now();
-    let done = script::run(code, map, call, game(content, parts_file(folder)))
+    let done = script::run(code, map, call, game(content, parts_file(folder)), borrowed)
         .map_err(|p| p.to_string())?;
     let report = Report {
         name: script::read(code).map_or("Script".into(), |t| t.name),
@@ -256,5 +411,74 @@ mod tests {
             );
         }
         fs::remove_dir_all(f).unwrap();
+    }
+
+    #[test]
+    fn scripts_of_others_stay_apart() {
+        let f = crate::tests::folder("borrowed");
+        let bridge = "tool {\n  name = \"Rope bridge!\",\n}\nfunction build(at, s) end";
+        let seen = look_at_text(&format!("```lua\n{bridge}\n```\n")).unwrap();
+        assert_eq!(
+            (seen.name.as_str(), seen.code.as_str()),
+            ("rope_bridge", bridge)
+        );
+        let id = bring(&f, &seen.name, &seen.code).unwrap();
+        assert_eq!(id, "other:rope_bridge");
+        assert!(is_borrowed(&id) && !is_borrowed("ready:arch") && !is_borrowed("rope_bridge"));
+        // The same again is the same one, another with that name is not.
+        assert_eq!(bring(&f, "again", bridge).unwrap(), id);
+        let pasted = format!("{}\r\n\r\n", bridge.trim());
+        assert_eq!(bring(&f, "again", &pasted).unwrap(), id);
+        let other = bring(&f, "Rope Bridge", &format!("{bridge}\n-- newer")).unwrap();
+        assert_eq!(other, "other:rope_bridge_2");
+        assert!(bring(&f, "x", "function").is_err());
+        let all = list(&f);
+        let theirs: Vec<&Listed> = all.iter().filter(|l| l.other).collect();
+        assert!(theirs.len() == 2 && theirs.iter().all(|l| !l.own && l.tool.is_some()));
+        // Saving it makes a copy of your own, and leaves the other as it was.
+        assert_eq!(save(&f, &id, "changed").unwrap(), "my_rope_bridge");
+        assert_eq!(code(&f, &id).unwrap(), bridge);
+        for bad in [
+            "other:../my_rope_bridge",
+            "my_rope_bridge",
+            "ready:arch",
+            "other:",
+        ] {
+            assert!(drop_borrowed(&f, bad).is_err(), "{bad}");
+        }
+        drop_borrowed(&f, &id).unwrap();
+        assert!(code(&f, &id).is_err() && code(&f, "my_rope_bridge").is_ok());
+        fs::remove_dir_all(f).unwrap();
+    }
+
+    #[test]
+    fn file_names_are_fine_on_windows() {
+        for (name, want) in [
+            ("My Tower", "my_tower"),
+            ("../../evil", "evil"),
+            ("con", "script_con"),
+            ("", "script"),
+            ("\u{442}\u{43e}", "script"),
+        ] {
+            assert_eq!(plain(name), want);
+        }
+    }
+
+    #[test]
+    fn the_maker_is_written_in_the_script() {
+        let by = |code: &str| script::read(code).unwrap().by;
+        for (_, code) in BUILT_IN {
+            let one = signed(code, "Sam \"x\" \\");
+            assert_eq!(by(&one), "Sam x");
+            let two = signed(&one, "Kim");
+            assert_eq!(by(&two), "Kim");
+            assert_eq!(signed(&two, ""), code);
+            assert_eq!(signed(code, ""), code);
+        }
+        let short = "tool { name = \"A\" }\nfunction build() end";
+        assert_eq!(by(&signed(short, "Sam")), "Sam");
+        // Nothing to write it in.
+        let none = "function build() end";
+        assert_eq!(signed(none, "Sam"), none);
     }
 }

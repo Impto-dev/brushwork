@@ -34,6 +34,7 @@ interface Props {
   script: string;
   onScript: (s: Script) => void;
   onNewScript: () => void;
+  onBringScript: () => void;
   onScriptFolder: () => void;
   /** What is being picked for a script, if anything. */
   picking: string;
@@ -143,7 +144,14 @@ export function Shelf(p: Props) {
         {p.easy && kind && <PickSource {...picks} />}
         {p.picking && <button onClick={p.onStopPicking}>Stop picking</button>}
         <span className="muted">{shown.length.toLocaleString()}</span>
-        {tab === "Scripts" && <button onClick={p.onScriptFolder}>Open scripts folder</button>}
+        {tab === "Scripts" && (
+          <>
+            <button onClick={p.onBringScript} title="A script from somebody else. You can also drop the file in the window, or paste its text">
+              Bring in a script
+            </button>
+            <button onClick={p.onScriptFolder}>Open scripts folder</button>
+          </>
+        )}
         <input className="shelf-search" type="search" placeholder={hint} aria-label={hint} value={search} onChange={(e) => setSearch(e.target.value)} />
       </div>
       {tab === "Scripts" ? (
@@ -152,6 +160,7 @@ export function Shelf(p: Props) {
             const s = p.scripts.find((s) => s.id === id)!;
             return (
               <button key={id} className="card" aria-pressed={id === p.script} title={s.problem ? `This script has a mistake. ${s.problem.text}` : s.tool?.about} onClick={() => p.onScript(s)}>
+                {(s.own || s.other) && <em className={s.own ? "" : "other"}>{s.own ? "Yours" : "Not yours"}</em>}
                 <Icon name={s.problem ? "warn" : iconOr(s.tool?.icon ?? "", "script")} size={34} />
                 <span>{s.tool?.name ?? s.id}</span>
               </button>

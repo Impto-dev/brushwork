@@ -57,7 +57,9 @@ fn commands(desk: &Desk) -> String {
         }
     }
     out += "\n## Ready-made scripts\nUse run_script with name, at and values.\n";
-    for l in scripts::list(&desk.places.scripts) {
+    // What somebody else wrote about their script could be meant to lead an AI astray.
+    let all = scripts::list(&desk.places.scripts).into_iter();
+    for l in all.filter(|l| !l.other) {
         let Some(t) = l.tool else {
             continue;
         };

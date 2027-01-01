@@ -33,6 +33,7 @@ pub fn run_script(desk: &Desk, ask: ask::Script, job: &Job) -> Result<Reply, Str
         }
         _ => return Err("Give either code or the name of a script.".into()),
     };
+    let borrowed = ask.name.as_deref().is_some_and(scripts::is_borrowed);
     let tool = script::read(&code).map_err(|p| p.to_string())?;
     let known = |name: &&String| !tool.settings.iter().any(|s| s.name == **name);
     if let Some(name) = ask.values.keys().find(known) {
@@ -61,7 +62,14 @@ pub fn run_script(desk: &Desk, ask: ask::Script, job: &Job) -> Result<Reply, Str
         material: ask.texture.unwrap_or("dev/dev_measuregeneric01b".into()),
     };
     desk.game();
-    let (done, report) = scripts::run(&code, &copy, &call, &desk.content, &desk.places.scripts)?;
+    let (done, report) = scripts::run(
+        borrowed,
+        &code,
+        &copy,
+        &call,
+        &desk.content,
+        &desk.places.scripts,
+    )?;
     let mut out = String::new();
     let mut effect = None;
     if done.changed.is_empty() && done.removed.is_empty() {

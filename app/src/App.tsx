@@ -47,7 +47,8 @@ import { Properties } from "./Properties";
 import { BrushPanel, DropCard, DropPanel, PlacingPanel, RestMenu } from "./PropPanels";
 import { PlaceCard, SnapMenu } from "./Snapping";
 import { CodePanel, ScriptPanel } from "./ScriptPanels";
-import { listScripts, newScript, readScript, saveScript, valuesFor, type Report, type Script, type Setting, type Values } from "./scripts";
+import { askScript, bringScript, dropScript, isScript, isScriptFile, lookAtScript, listScripts, newScript, readScript, saveScript, valuesFor, type Report, type Script, type SeenScript, type Setting, type Values } from "./scripts";
+import { AddScript, ShareScript } from "./SharedScripts";
 import { PhotoFrame, ShareGuide, SharePanel, UpdateWindow, useShare } from "./SharePanels";
 import { Needs, useNeeds } from "./Games";
 import { Shelf, type Tab } from "./Shelf";
@@ -495,10 +496,12 @@ export function App() {
       if (document.querySelector("dialog[open]") || (e.target instanceof HTMLElement && e.target.closest("input, textarea"))) return;
       // A number alone could be anything.
       if (isLink(text) && text.includes("/")) setOpening({ link: text.trim() });
+      else if (isScript(text)) scriptGiven.current({ text });
     };
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
   }, []);
+  const scriptGiven = useRef((_from: { file: string } | { text: string }) => {});
   const dropped = useRef(importFile);
   dropped.current = importFile;
   const create = useCallback(() => leave(() => void load(newMap, true).then(() => change({ tool: easy ? "room" : "block" }))), [leave, load, change, easy]);
@@ -552,7 +555,8 @@ export function App() {
     const drops = getCurrentWebview().onDragDropEvent((e) => {
       const [path] = e.payload.type === "drop" ? e.payload.paths : [];
       if (!path || document.querySelector("dialog[open]:not(.import, .open-map)")) return;
-      if (isModelFile(path)) dropped.current(path);
+      if (isScriptFile(path)) scriptGiven.current({ file: path });
+      else if (isModelFile(path)) dropped.current(path);
       else open(path);
     });
     const closing = listen("close-asked", () => leave(() => void invoke("quit", { keep: false })));
@@ -849,6 +853,46 @@ export function App() {
       if (!made) throw "The new script is gone.";
       useScript(made);
       setCoding(true);
+    });
+  /** A script from somebody else that was given and not added yet. */
+  const [given, setGiven] = useState<SeenScript | null>(null);
+  const [giving, setGiving] = useState<Script | null>(null);
+  scriptGiven.current = (from) => void run("", async () => setGiven(await lookAtScript(from)));
+  const addGiven = (seen: SeenScript) => {
+    setGiven(null);
+    void run("", async () => {
+      const id = await bringScript(seen);
+      const added = (await reload()).find((s) => s.id === id);
+      if (added && map) useScript(added);
+      setMessage({ text: `${seen.tool?.name ?? "The script"} is ${easy ? 'on the left, under "More"' : "on the shelf, under Scripts"}.`, bad: false });
+    });
+  };
+  const copyScript = (s: Script) => {
+    const copy = () => openNew(async () => saveScript(s.id, await readScript(s.id)));
+    if (!s.other) return copy();
+    setQuestion({
+      title: "Make it yours?",
+      text: "Your own scripts may do more than those of others: they can also put code in a map that runs in Garry's Mod. Only do this when you trust who made it, or read the code first.",
+      choices: [{ label: "Cancel" }, { label: "Make my own copy", main: true, run: copy }],
+    });
+  };
+  const dropOther = (s: Script) =>
+    setQuestion({
+      title: `Take ${s.tool?.name ?? s.id} off the shelf?`,
+      text: "The script is deleted. What it made in your maps stays.",
+      choices: [
+        { label: "Cancel" },
+        {
+          label: "Take it off",
+          main: true,
+          run: () =>
+            void run("", async () => {
+              await dropScript(s.id);
+              change({ tool: "select" });
+              await reload();
+            }),
+        },
+      ],
     });
   const script = settings.tool === "script" ? (scripts.find((s) => s.id === settings.script?.id) ?? null) : null;
   useEffect(() => {
@@ -1338,6 +1382,8 @@ export function App() {
       onPick={setPicking}
       onPlace={() => view.current?.place()}
       onCode={easy ? undefined : () => setCoding(true)}
+      onShare={() => setGiving(script)}
+      onDrop={() => dropOther(script)}
     />
   );
   /** What is selected, when that is one of your models. */
@@ -1746,6 +1792,7 @@ export function App() {
                 script={script?.id ?? ""}
                 onScript={(s) => map && useScript(s)}
                 onNewScript={() => map && openNew(newScript)}
+                onBringScript={() => void askScript().then((file) => file && scriptGiven.current({ file }))}
                 onScriptFolder={() => void run("", () => invoke("open_scripts"))}
                 picking={picking?.name ?? ""}
                 onStopPicking={() => setPicking(null)}
@@ -1811,7 +1858,7 @@ export function App() {
                 script={script}
                 error={typeof report === "string" ? report : ""}
                 onSaved={() => void reload()}
-                onCopy={() => openNew(async () => saveScript(script.id, await readScript(script.id)))}
+                onCopy={() => copyScript(script)}
                 onRun={() => view.current?.place()}
                 onClose={() => setCoding(false)}
               />
@@ -1982,6 +2029,8 @@ export function App() {
           onClose={() => setReporting(false)}
         />
       )}
+      {given && <AddScript seen={given} onAdd={() => addGiven(given)} onClose={() => setGiven(null)} />}
+      {giving && <ShareScript script={giving} onSaid={(text) => setMessage({ text, bad: false })} onClose={() => setGiving(null)} />}
       {question && <Ask question={question} onClose={() => setQuestion(null)} />}
     </div>
   );

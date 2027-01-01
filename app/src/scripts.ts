@@ -14,6 +14,8 @@ export type Setting = { name: string } & (
 
 export interface ScriptTool {
   name: string;
+  /** Who made it, if it says so. */
+  by: string;
   about: string;
   icon: string;
   place: Place;
@@ -30,6 +32,8 @@ export interface Script {
   id: string;
   /** Made by the user, so it can be changed. */
   own: boolean;
+  /** Made by somebody else, so it may do less. */
+  other: boolean;
   tool: ScriptTool | null;
   problem: Problem | null;
 }
@@ -47,9 +51,31 @@ export interface Report {
 
 export const listScripts = () => invoke<Script[]>("list_scripts");
 export const readScript = (id: string) => invoke<string>("read_script", { id });
-/** Gives back the name it was saved under. A ready-made script becomes a copy of your own. */
+/** Gives back the name it was saved under. A ready-made or borrowed script becomes a copy of your own. */
 export const saveScript = (id: string, code: string) => invoke<string>("save_script", { id, code });
 export const newScript = () => invoke<string>("new_script");
+
+/** A script from somebody else that is not on the shelf yet. */
+export interface SeenScript {
+  name: string;
+  code: string;
+  tool: ScriptTool | null;
+  problem: Problem | null;
+}
+
+export const askScript = () => invoke<string | null>("ask_script");
+export const lookAtScript = (from: { file: string } | { text: string }) => invoke<SeenScript>("look_at_script", from);
+/** Gives back its name on the shelf. */
+export const bringScript = (s: SeenScript) => invoke<string>("bring_script", { name: s.name, code: s.code });
+export const dropScript = (id: string) => invoke("drop_script", { id });
+/** The code to give away, with the maker's name in it. Nothing for `by` leaves it as it is. */
+export const scriptToShare = (id: string, by: string | null) => invoke<string>("script_to_share", { id, by });
+/** Gives back the name of the file, or nothing when it was called off. */
+export const shareScript = (id: string, by: string | null) => invoke<string | null>("share_script", { id, by });
+
+export const isScriptFile = (path: string) => /\.lua$/i.test(path);
+/** Whether pasted text can be a script. The Rust side looks closer. */
+export const isScript = (text: string) => /^\s*(```(lua)?\s*)?(--|tool\b|local\b|function\b)/.test(text) && /\bbuild\b/.test(text) && /\bfunction\b/.test(text);
 
 const count = (n: number, one: string) => `${n.toLocaleString("en")} ${one}${n === 1 ? "" : "s"}`;
 

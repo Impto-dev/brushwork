@@ -358,7 +358,7 @@ fn shapes_made_by_scripts_compile() {
             parts: std::rc::Rc::new(|_| None),
             settle: std::rc::Rc::new(|_, _, _| Err("Not here.".into())),
         };
-        let done = script::run(code, &map, &call, game);
+        let done = script::run(code, &map, &call, game, false);
         map = done.unwrap_or_else(|p| panic!("{name}: {p}")).applied.map;
     }
     let out = compile(&gmod, &c, "scripts", &map, false);

@@ -69,6 +69,7 @@ impl Reader {
     pub fn finish(&mut self) -> Tool {
         let mut tool = self.tool.take().unwrap_or(Tool {
             name: "Script".into(),
+            by: String::new(),
             about: String::new(),
             icon: "script".into(),
             place: Place::Point,
@@ -92,7 +93,7 @@ fn tip(place: Place) -> &'static str {
 pub fn add(lua: &Lua, reader: &Rc<RefCell<Reader>>) -> Result<()> {
     let r = reader.clone();
     let tool = lua.create_function(move |_, t: Table| {
-        const KNOWN: [&str; 5] = ["name", "about", "icon", "place", "tip"];
+        const KNOWN: [&str; 6] = ["name", "by", "about", "icon", "place", "tip"];
         crate::map::known(&t, "tool", &KNOWN)?;
         let text =
             |key: &str| -> Result<String> { Ok(t.get::<Option<String>>(key)?.unwrap_or_default()) };
@@ -110,6 +111,7 @@ pub fn add(lua: &Lua, reader: &Rc<RefCell<Reader>>) -> Result<()> {
         let or = |text: String, other: &str| if text.is_empty() { other.into() } else { text };
         r.borrow_mut().tool = Some(Tool {
             name: or(text("name")?, "Script"),
+            by: text("by")?,
             about: text("about")?,
             icon: or(text("icon")?, "script"),
             place,
