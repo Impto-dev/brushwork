@@ -18,6 +18,8 @@ export interface Problem {
   /** A kind of entity that would solve it. */
   add: string | null;
   leak: boolean;
+  /** The map has too many corners for the game. */
+  corners: boolean;
 }
 
 interface Result {
@@ -135,12 +137,14 @@ interface CardProps {
   onGoTo: (p: Problem) => void;
   onAdd: (kind: string) => void;
   onPlayAnyway: () => void;
+  /** Makes a map with too many corners fit. */
+  onFit: () => void;
   /** The compiler's own words, for Advanced mode. */
   showLog: boolean;
 }
 
 /** What the build is doing, and then what it found. */
-export function BuildCard({ build: { step, result, error, playing, play, forget }, onGoTo, onAdd, onPlayAnyway, showLog }: CardProps) {
+export function BuildCard({ build: { step, result, error, playing, play, forget }, onGoTo, onAdd, onPlayAnyway, onFit, showLog }: CardProps) {
   const [log, setLog] = useState(false);
   useEffect(() => setLog(false), [result]);
   if (step) {
@@ -182,6 +186,7 @@ export function BuildCard({ build: { step, result, error, playing, play, forget 
               <div>
                 <Icon name="warn" />
                 <strong>{p.keys.length > 1 ? `${p.title} (${p.keys.length})` : p.title}</strong>
+                {p.corners && <button onClick={onFit}>Make it fit</button>}
                 {p.add && <button onClick={() => onAdd(p.add!)}>Place one</button>}
                 {(p.keys.length > 0 || p.leak) && <button onClick={() => onGoTo(p)}>Show</button>}
               </div>

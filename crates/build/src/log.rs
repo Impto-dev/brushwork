@@ -197,7 +197,9 @@ pub fn read(text: &str, scene: &Scene, out: &mut Vec<Problem>) {
             Problem::new(Level::Warn, format!("Prop missing: {}", file(model)), help)
                 .at(with_model(model))
         } else if let Some((_, level, title, help)) = LIMITS.iter().find(|l| lower.contains(l.0)) {
-            Problem::new(*level, *title, &format!("{help} The compiler said: {line}"))
+            let mut p = Problem::new(*level, *title, &format!("{help} The compiler said: {line}"));
+            p.corners = lower.contains("too many unique verts");
+            p
         } else if lower.contains("max_map_")
             || lower.starts_with("too many")
             || lower.contains("map has too much")

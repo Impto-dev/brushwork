@@ -4,6 +4,7 @@
 //! `vbspinfo` says what is really in the finished map. The most of each was tried out with the
 //! compilers of December 2026: many guides still have older, lower numbers.
 
+use crate::fit::Piece;
 use scene::brush;
 use scene::math::*;
 use serde::Serialize;
@@ -307,6 +308,53 @@ fn area(corners: &[Vec3]) -> f64 {
         add(sum, wide)
     });
     dot(sum, sum).sqrt() / 2.0
+}
+
+/// The most the game allows.
+pub fn most(what: What) -> usize {
+    let found = MOST.iter().find(|m| m.0 == what);
+    found.map_or(usize::MAX, |m| m.1)
+}
+
+/// Every brush that is detail. The world stays closed without them.
+pub fn detail(map: &Document) -> HashSet<u32> {
+    let all = map.blocks("entity").filter(|e| {
+        let class = e.get("classname");
+        class.is_some_and(|c| c.eq_ignore_ascii_case("func_detail"))
+    });
+    let brushes = all.flat_map(|e| e.blocks("solid").map(Block::key).collect::<Vec<_>>());
+    brushes.collect()
+}
+
+/// Shapes of detail that touch and can become props, those with the most corners first. Those
+/// with fewer than `worth` corners are left out.
+pub fn pieces(map: &Document, worth: usize) -> Vec<Piece> {
+    let map = &map.as_built();
+    let mut r = Reader::default();
+    for e in map.blocks("entity") {
+        r.entity(e);
+    }
+    let detail = detail(map);
+    let size = |s: &Solid| (0..3).map(|i| s.high[i] - s.low[i]).fold(0.0, f64::max);
+    let all: Vec<&Solid> = r
+        .solids
+        .iter()
+        .filter(|s| {
+            let fits = !s.tool && s.land == 0 && s.faces > 0 && size(s) <= SMALL_DETAIL;
+            fits && detail.contains(&s.key)
+        })
+        .collect();
+    let mut all: Vec<Group> = things(&all);
+    all.retain(|g| g.prop && g.corners >= worth);
+    let first = |g: &Group| g.keys.iter().min().copied();
+    all.sort_by(|a, b| b.corners.cmp(&a.corners).then(first(a).cmp(&first(b))));
+    let piece = |g: Group| Piece {
+        name: g.name,
+        count: g.count,
+        corners: g.corners,
+        keys: g.keys,
+    };
+    all.into_iter().map(piece).collect()
 }
 
 /// Counts what is in a map that was not built yet. Things that stay out of the game are left out.

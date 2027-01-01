@@ -1,6 +1,7 @@
 // No console window next to the editor in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod fit;
 mod help;
 mod helper;
 mod models;
@@ -32,6 +33,8 @@ struct Editor {
     recovery: Mutex<Option<Recovery>>,
     status: Mutex<GameStatus>,
     stop_building: AtomicBool,
+    /// Counting how full a big map is.
+    counting: fit::Counting,
     /// The map with the change that is being tried out, to light that too.
     trying: Mutex<Option<vmf::Document>>,
     /// Models read for the light.
@@ -65,6 +68,7 @@ impl Editor {
             recovery: Mutex::default(),
             status: Mutex::default(),
             stop_building: AtomicBool::default(),
+            counting: Default::default(),
             trying: Mutex::default(),
             models: Mutex::default(),
             shapes: Default::default(),
@@ -687,6 +691,8 @@ fn compile<T>(
         .try_lock()
         .map_err(|_| "A map is being built already.")?;
     editor.stop_building.store(false, Ordering::Relaxed);
+    // A build counts too, and both at once take twice as long.
+    fit::stop(&editor);
     let (map, path) = {
         let map = lock(&editor.desk.map);
         let s = map.as_ref().ok_or(NO_MAP)?;
@@ -932,6 +938,9 @@ fn main() {
             forget_work,
             restore_work,
             map_room,
+            fit::map_fit,
+            fit::stop_fit,
+            fit::fit_to_props,
             map_leaks,
             make_detail,
             make_still,

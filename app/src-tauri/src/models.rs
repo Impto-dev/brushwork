@@ -2,6 +2,7 @@
 
 use crate::{found_gmod, lock, reply, whole, Editor, NO_MAP};
 use base64::{prelude::BASE64_STANDARD, Engine};
+use models::brushes::Swapped;
 use models::{Card, Library, Settings, Shape, Use, With};
 use scene::math::Vec3;
 use serde::Serialize;
@@ -317,11 +318,21 @@ pub fn place_model(
 /// Turns brushes into props that look the same, as one change.
 #[tauri::command(async)]
 pub fn brushes_to_props(keys: Vec<u32>, name: String, app: AppHandle) -> Result<Response, String> {
-    first(&app, || {
+    swapped(&app, "Turn brushes into a prop", |map, library, with| {
+        models::brushes::props(map, &keys, &name, library, with)
+    })
+}
+
+/// Has `make` swap brushes for props in a copy of the map, because each prop takes a few seconds.
+pub fn swapped(
+    app: &AppHandle,
+    what: &str,
+    make: impl FnOnce(&vmf::Document, &Library, &With) -> Result<Swapped, String>,
+) -> Result<Response, String> {
+    first(app, || {
         let editor = app.state::<Editor>();
         let gmod = found_gmod(&editor)?;
         let content = crate::content_of(&editor);
-        // It works on a copy, because each prop takes a few seconds.
         let (map, number) = {
             let map = lock(&editor.desk.map);
             let s = map.as_ref().ok_or(NO_MAP)?;
@@ -331,10 +342,10 @@ pub fn brushes_to_props(keys: Vec<u32>, name: String, app: AppHandle) -> Result<
         let with = With {
             gmod: &gmod,
             content: &content,
-            work: &work(&app)?.join("make"),
+            work: &work(app)?.join("make"),
             stop: &editor.own.stop,
         };
-        let made = models::brushes::props(&map, &keys, &name, &library, &with)?;
+        let made = make(&map, &library, &with)?;
         let mut open = lock(&editor.desk.map);
         let s = open
             .as_mut()
@@ -344,7 +355,7 @@ pub fn brushes_to_props(keys: Vec<u32>, name: String, app: AppHandle) -> Result<
             made.forget(&library);
             return Err("The map changed in the meantime. Try again.".into());
         }
-        s.put("Turn brushes into a prop", &made.map);
+        s.put(what, &made.map);
         let reply = whole(s, made.map.select.clone());
         drop(open);
         forget(&editor);

@@ -548,6 +548,20 @@ dialog .bring-needs p:not(.muted) { color: var(--text); }
 .room .user .pic canvas[hidden] { display: none; }
 .room .user small { display: block; color: var(--muted); font-size: 12px; }
 .room .user :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
+/* A map that is too big to build */
+.notes .note.too-big { outline: 1px solid #e06c5a; }
+.room .working { display: grid; gap: 8px; }
+.room .working progress { width: 100%; height: 6px; accent-color: var(--active); }
+.room .fit-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: start; padding: 8px 10px; border: 1px solid #444; border-radius: 4px; font-variant-numeric: tabular-nums; }
+.room .fit-row[data-on] { background: #33415c; border-color: #6a8fce; }
+.room .fit-row input { margin: 2px 0 0; }
+.room .fit-row button { display: block; min-height: 0; padding: 0; background: none; text-align: left; }
+.room .fit-row button:hover b { text-decoration: underline; }
+.room .fit-row :is(b, small) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.room .fit-row small { color: var(--muted); font-size: 12px; }
+.room .fit-row[data-on] small { color: #d5deec; }
+.room .saves { color: #7ddb95; }
+.room .fit-pick { display: flex; flex-wrap: wrap; gap: 6px; }
 .settings-menu { z-index: 2; }
 .settings-menu .setting { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .settings-menu h3 { margin-top: 2px; }

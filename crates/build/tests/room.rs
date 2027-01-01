@@ -123,6 +123,82 @@ fn a_railing_is_one_thing() {
     assert_eq!(sizes, [(101, true), (1, true)]);
 }
 
+fn entity(class: &str, solids: &str) -> String {
+    format!("entity\n{{\n\"classname\" \"{class}\"\n{solids}}}\n")
+}
+
+#[test]
+fn only_detail_that_can_be_a_prop_is_offered() {
+    let size = [16, 16, 16];
+    let pair = |x: i32, one: &str, two: &str| {
+        block([x, 0, 0], size, one) + &block([x + 16, 0, 0], size, two)
+    };
+    // Taking away a part of the world could open the map, and a door is not detail.
+    let rest = entity("func_detail", &pair(0, WALL, "TOOLS/TOOLSBLACK_CHEAP"))
+        + &entity("func_detail", &block([400, 0, 0], size, "TOOLS/TOOLSCLIP"))
+        + &entity("func_detail", &block([800, 0, 0], [600, 16, 16], WALL))
+        + &entity("func_door", &pair(1600, WALL, WALL));
+    let map = map(&pair(200, WALL, WALL), &rest);
+    let pieces = room::pieces(&map, 1);
+    assert_eq!(pieces.len(), 1);
+    assert_eq!((pieces[0].count, pieces[0].corners), (2, 12));
+    assert!(build::fit::is_detail(&map, &pieces[0].keys));
+    assert!(room::pieces(&map, 13).is_empty());
+    let world = map.blocks("world").next().unwrap();
+    let wall = world.blocks("solid").next().unwrap().key();
+    assert!(!build::fit::is_detail(&map, &[wall]));
+}
+
+#[test]
+fn nothing_becomes_two_props() {
+    let group = |keys: &[u32]| (String::new(), keys.to_vec());
+    assert!(build::fit::apart(&[group(&[1, 2]), group(&[3])]));
+    assert!(!build::fit::apart(&[group(&[1, 2]), group(&[2])]));
+}
+
+/// With the game's compiler. Skipped where Garry's Mod is not installed.
+#[test]
+fn a_small_map_fits() {
+    let Some(gmod) = content::find_gmod() else {
+        return;
+    };
+    let folder = std::env::temp_dir().join(format!("brushwork-fit-{}", std::process::id()));
+    let walls = [
+        ([-256, -256, -16], [512, 512, 16]),
+        ([-256, -256, 256], [512, 512, 16]),
+        ([-272, -256, 0], [16, 512, 256]),
+        ([256, -256, 0], [16, 512, 256]),
+        ([-256, -272, 0], [512, 16, 256]),
+        ([-256, 256, 0], [512, 16, 256]),
+    ];
+    let world: String = walls
+        .iter()
+        .map(|(at, size)| block(*at, *size, WALL))
+        .collect();
+    let start = "entity\n{\n\"classname\" \"info_player_start\"\n\"origin\" \"0 0 8\"\n}\n";
+    let map = map(
+        &world,
+        &(entity("func_detail", &block([0, 0, 0], [32; 3], WALL)) + start),
+    );
+    let settings = build::Settings {
+        gmod: &gmod,
+        folder: &folder,
+        name: "count",
+        full: false,
+        anyway: true,
+        solid: &Default::default(),
+    };
+    let content = content::Content::game(&gmod);
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let look = |likely| build::fit::look(&map, &content, &settings, &stop, likely, &|_| {});
+    let fit = look(false).unwrap();
+    assert!(fit.fits && fit.enough == Some(0));
+    assert_eq!(look(true).unwrap().corners, fit.corners);
+    assert_eq!(Some(fit.corners), used(&fit.counted, What::Corners));
+    assert!((8..200).contains(&fit.corners), "{}", fit.corners);
+    let _ = std::fs::remove_dir_all(folder);
+}
+
 #[test]
 fn the_games_own_numbers_are_read() {
     let text = "Object names       Objects/Maxobjs  Memory / Maxmem  Fullness \n\

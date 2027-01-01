@@ -9,9 +9,12 @@ use content::{look, Content};
 use edit::{Batch, Command, NewEntity};
 use scene::brush;
 use scene::math::*;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write;
-use std::fs;
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+use std::{fs, thread};
 use vmf::Document;
 
 /// Each brush keeps its own part to bump into, and a model has room for 96.
@@ -20,6 +23,8 @@ const MOST: usize = 90;
 const LONG: f64 = 1024.0;
 /// Each takes a few seconds to make.
 const MOST_PROPS: usize = 24;
+/// Models that are made side by side. Each keeps one part of the processor busy.
+const AT_ONCE: usize = 3;
 
 struct Solid {
     key: u32,
@@ -29,6 +34,14 @@ struct Solid {
 
 /// Parts of these brushes that are each small enough for one prop.
 pub fn portions(map: &Document, keys: &[u32]) -> Result<Vec<Vec<u32>>, String> {
+    let out = split(map, keys)?;
+    if out.len() > MOST_PROPS {
+        return Err("This is too much at once. Select a part of it.".into());
+    }
+    Ok(out)
+}
+
+fn split(map: &Document, keys: &[u32]) -> Result<Vec<Vec<u32>>, String> {
     let mut all = Vec::new();
     for key in keys {
         let block = map.find(*key).ok_or("That is not in the map any more.")?;
@@ -42,7 +55,8 @@ pub fn portions(map: &Document, keys: &[u32]) -> Result<Vec<Vec<u32>>, String> {
         {
             return Err("Terrain can't become a prop this way.".into());
         }
-        let special = |m: &str| m.starts_with("tools/") && m != NOTHING && m != "tools/toolsblack";
+        let special =
+            |m: &str| m.starts_with("tools/") && m != NOTHING && !m.starts_with("tools/toolsblack");
         if sides.iter().any(|(_, s)| special(&s.material)) {
             return Err(
                 "Some of these are for the game only, such as clips. They must stay brushes."
@@ -62,9 +76,6 @@ pub fn portions(map: &Document, keys: &[u32]) -> Result<Vec<Vec<u32>>, String> {
     }
     let mut out = Vec::new();
     halve(all, &mut out);
-    if out.len() > MOST_PROPS {
-        return Err("This is too much at once. Select a part of it.".into());
-    }
     Ok(out)
 }
 
@@ -179,16 +190,89 @@ pub fn props(
     library: &Library,
     with: &With,
 ) -> Result<Swapped, String> {
-    let mut cards = Vec::new();
-    let done = portions(map, keys)
-        .and_then(|all| {
-            for keys in all {
-                cards.push(one(map, &keys, name, library, with)?);
-            }
-            Ok(())
-        })
-        .and_then(|()| swap(map, keys, &cards, &library.home()?));
-    match done {
+    portions(map, keys)?;
+    many(
+        map,
+        &[(name.into(), keys.to_vec())],
+        library,
+        with,
+        &|_, _| {},
+    )
+}
+
+/// The same for several things at once, each with a name. `tell` hears how many models are done,
+/// and of how many. However large a thing is, it becomes as many props as it needs.
+pub fn many(
+    map: &Document,
+    things: &[(String, Vec<u32>)],
+    library: &Library,
+    with: &With,
+    tell: &(dyn Fn(usize, usize) + Sync),
+) -> Result<Swapped, String> {
+    let mut jobs = Vec::new();
+    for (name, keys) in things {
+        let parts = split(map, keys)?;
+        jobs.extend(parts.into_iter().map(|keys| (name, keys)));
+    }
+    // Made once, before several ask for it at the same time.
+    let home = library.home()?;
+    let folder = library.folder.join("from maps");
+    let cards = library.cards();
+    let mut taken: HashSet<String> = cards.into_iter().map(|c| c.name).collect();
+    let mut list = Vec::new();
+    for (name, keys) in jobs {
+        // Another brush with the same texture is another model.
+        let name = plain(name);
+        let free = (1..).map(|n| format!("{name}_{n}")).find(|n| {
+            !taken.contains(n)
+                && !taken.contains(&plain(n))
+                && !folder.join(format!("{n}.obj")).exists()
+        });
+        let name = free.ok_or("No name is left.")?;
+        taken.insert(plain(&name));
+        list.push((folder.join(format!("{name}.obj")), keys));
+    }
+    let (next, done) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let cards: Mutex<Vec<(usize, Card)>> = Mutex::default();
+    let wrong: Mutex<Option<String>> = Mutex::default();
+    tell(0, list.len());
+    thread::scope(|s| {
+        for t in 0..AT_ONCE.min(list.len()) {
+            let (list, next, done, cards, wrong) = (&list, &next, &done, &cards, &wrong);
+            s.spawn(move || {
+                let work = with.work.join(t.to_string());
+                let with = With {
+                    work: &work,
+                    ..*with
+                };
+                while wrong.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
+                    let n = next.fetch_add(1, Ordering::Relaxed);
+                    let Some((file, keys)) = list.get(n) else {
+                        break;
+                    };
+                    match one(map, keys, file, library, &with) {
+                        Ok(card) => {
+                            cards
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .push((n, card));
+                            tell(done.fetch_add(1, Ordering::Relaxed) + 1, list.len());
+                        }
+                        Err(e) => {
+                            let mut wrong = wrong.lock().unwrap_or_else(|e| e.into_inner());
+                            wrong.get_or_insert(e);
+                        }
+                    }
+                }
+            });
+        }
+    });
+    let mut cards = cards.into_inner().unwrap_or_else(|e| e.into_inner());
+    cards.sort_by_key(|c| c.0);
+    let cards: Vec<Card> = cards.into_iter().map(|c| c.1).collect();
+    let wrong = wrong.into_inner().unwrap_or_else(|e| e.into_inner());
+    let keys: Vec<u32> = things.iter().flat_map(|t| t.1.clone()).collect();
+    match wrong.map_or_else(|| swap(map, &keys, &cards, &home), Err) {
         Ok(map) => Ok(Swapped { map, cards }),
         Err(e) => {
             undo(library, &cards);
@@ -200,28 +284,21 @@ pub fn props(
 fn one(
     map: &Document,
     keys: &[u32],
-    name: &str,
+    file: &Path,
     library: &Library,
     with: &With,
 ) -> Result<Card, String> {
     let (text, settings) = write(map, keys, with.content)?;
-    let folder = library.folder.join("from maps");
-    let name = plain(name);
-    // Another brush with the same texture is another model.
-    let file = (1..)
-        .map(|n| folder.join(format!("{name}_{n}.obj")))
-        .find(|f| !f.exists())
-        .ok_or("No name is left.")?;
     let keep = |e: std::io::Error| format!("The model could not be kept. {e}");
-    fs::create_dir_all(&folder)
-        .and_then(|()| fs::write(&file, text))
+    fs::create_dir_all(file.parent().unwrap_or(file))
+        .and_then(|()| fs::write(file, text))
         .map_err(keep)?;
-    let made = crate::read(&file, with.work, with.stop).and_then(|shape| {
-        let was = stamp(&file).unwrap_or_default();
-        library.bring(&file, was, &shape, &settings, with)
+    let made = crate::read(file, with.work, with.stop).and_then(|shape| {
+        let was = stamp(file).unwrap_or_default();
+        library.bring(file, was, &shape, &settings, with)
     });
     made.inspect_err(|_| {
-        let _ = fs::remove_file(&file);
+        let _ = fs::remove_file(file);
     })
 }
 
