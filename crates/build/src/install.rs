@@ -36,6 +36,15 @@ pub fn free_name(maps: &Path, name: &str, list: &Path) -> Result<String, String>
         .ok_or("Too many maps with this name are in the game already.".into())
 }
 
+/// The game itself changed a map of ours, so it still is ours.
+pub fn changed(maps: &Path, name: &str, list: &Path) {
+    let mut ours = ours(list);
+    if let Some(s) = stamp(&maps.join(format!("{name}.bsp"))).filter(|_| ours.contains_key(name)) {
+        ours.insert(name.into(), s);
+        let _ = fs::write(list, serde_json::to_vec(&ours).unwrap_or_default());
+    }
+}
+
 /// Returns the name the map got, see [`free_name`].
 pub fn install(built: &Path, maps: &Path, name: &str, list: &Path) -> Result<String, String> {
     let name = free_name(maps, name, list)?;

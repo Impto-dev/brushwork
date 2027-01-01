@@ -6,6 +6,7 @@ mod help;
 mod helper;
 mod models;
 mod recovery;
+mod reflections;
 mod reply;
 mod sharing;
 mod workshop_maps;
@@ -49,6 +50,10 @@ struct Editor {
     light: AtomicUsize,
     /// The same for looking for holes.
     leaks: AtomicUsize,
+    /// And for reflections.
+    reflecting: AtomicUsize,
+    /// What the game has to play.
+    played: Mutex<Option<reflections::Played>>,
     /// Models from Blender and the like.
     own: models::Models,
     /// Maps that are being taken apart.
@@ -76,6 +81,8 @@ impl Editor {
             sharing: Mutex::default(),
             light: AtomicUsize::default(),
             leaks: AtomicUsize::default(),
+            reflecting: AtomicUsize::default(),
+            played: Mutex::default(),
             own: Default::default(),
             finished: Default::default(),
         }
@@ -163,7 +170,8 @@ fn open_map(path: PathBuf, editor: State<Editor>) -> Result<Response, String> {
 }
 
 #[tauri::command(async)]
-fn new_map(editor: State<Editor>) -> Response {
+fn new_map(app: AppHandle, editor: State<Editor>) -> Response {
+    reflections::clean(&app);
     show(&editor, Session::new_map())
 }
 
@@ -450,6 +458,7 @@ async fn save_map_as(
     let mut map = lock(&editor.desk.map);
     let s = map.as_mut().ok_or(NO_MAP)?;
     s.save_as(file.path())?;
+    reflections::moved(window.app_handle(), old.as_deref(), file.path());
     keep(&editor, s);
     Ok(Some(file.path().into()))
 }
@@ -590,6 +599,7 @@ fn face_texture(face: edit::FaceId, editor: State<Editor>) -> Option<serde_json:
 fn quit(keep: bool, app: AppHandle, editor: State<Editor>) {
     helper::close(&editor);
     sharing::clean(&app);
+    reflections::clean(&app);
     workshop_maps::clean(&app);
     let map = lock(&editor.desk.map);
     if let Some(r) = lock(&editor.recovery).as_mut() {
@@ -793,9 +803,24 @@ fn compile<T>(
         build::build(&map, &content, &settings, &editor.stop_building, &progress)
     };
     let done = outcome.and_then(|outcome| {
+        // Each build starts without pictures, so those the game took before go back in.
+        if let Some((m, kept)) = outcome
+            .map
+            .as_deref()
+            .zip(reflections::folder(app, path.as_deref()))
+        {
+            build::reflect::put(m, &kept)?;
+        }
         let got = outcome.map.as_deref().map(|m| then(m, &gmod, &name));
         Ok((outcome.clone(), got.transpose()?))
     });
+    if ours.is_some() && matches!(done, Ok((_, Some(_)))) {
+        *lock(&editor.played) = Some(reflections::Played {
+            name: name.clone(),
+            map,
+            path,
+        });
+    }
     let _ = fs::remove_dir_all(settings.folder);
     done
 }
@@ -965,6 +990,7 @@ fn main() {
             }
             helper::close(&editor);
             sharing::clean(window.app_handle());
+            reflections::clean(window.app_handle());
             models::clean(window.app_handle());
             workshop_maps::clean(window.app_handle());
             if let Some(r) = lock(&editor.recovery).as_mut() {
@@ -1015,6 +1041,8 @@ fn main() {
             fit::stop_fit,
             fit::fit_to_props,
             map_leaks,
+            reflections::reflections,
+            reflections::make_reflections,
             make_detail,
             make_still,
             face_texture,

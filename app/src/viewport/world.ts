@@ -3,7 +3,7 @@ import * as THREE from "three";
 import type { FaceId } from "../commands";
 import { isTool, type Item, type MapData } from "../map";
 import type { Assets, Model } from "./assets";
-import { bulb } from "./light";
+import { bulb, mirror } from "./light";
 import { Spots } from "./snap";
 
 const SELECTED = 0xff9a3c;
@@ -481,7 +481,9 @@ export class World {
     (this.lines.material as THREE.Material).dispose();
     for (const m of this.marks.keys()) {
       m.geometry.dispose();
-      (m.material as THREE.Material).dispose();
+      const look = m.material as THREE.Material & { matcap?: THREE.Texture | null };
+      look.matcap?.dispose();
+      look.dispose();
       m.dispose();
     }
     if (this.bulbs) {
@@ -565,15 +567,15 @@ export class World {
 
   /** A coloured box for every entity that is just a point. */
   private makeMarks() {
-    const [lamps, others]: [number[], number[]] = [[], []];
+    const [lamps, balls, others]: [number[], number[], number[]] = [[], [], []];
     this.map.items.forEach((item, i) => {
-      if (item.kind === "entity" && item.origin && item.edges[1] > 0 && !item.hidden) (isLamp(item) ? lamps : others).push(i);
+      if (item.kind === "entity" && item.origin && item.edges[1] > 0 && !item.hidden) (isLamp(item) ? lamps : item.label.toLowerCase() === "env_cubemap" ? balls : others).push(i);
     });
-    for (const list of [lamps, others]) {
+    for (const list of [lamps, balls, others]) {
       if (!list.length) continue;
-      const marks = new THREE.InstancedMesh(new THREE.BoxGeometry(MARK, MARK, MARK), new THREE.MeshLambertMaterial({ fog: false }), list.length);
+      const marks = new THREE.InstancedMesh<THREE.BufferGeometry, THREE.Material>(list === balls ? new THREE.SphereGeometry(MARK * 0.7, 20, 14) : new THREE.BoxGeometry(MARK, MARK, MARK), list === balls ? new THREE.MeshMatcapMaterial({ matcap: mirror(), fog: false }) : new THREE.MeshLambertMaterial({ fog: false }), list.length);
       marks.frustumCulled = false;
-      list.forEach((item, i) => marks.setColorAt(i, new THREE.Color(colorOf(this.map.items[item]))));
+      if (list !== balls) list.forEach((item, i) => marks.setColorAt(i, new THREE.Color(colorOf(this.map.items[item]))));
       this.marks.set(marks, list);
       this.solid.add(marks);
       if (list === lamps) this.lamps = marks;

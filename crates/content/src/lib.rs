@@ -2,6 +2,7 @@
 
 mod bytes;
 pub mod fgd;
+pub mod inside;
 pub mod look;
 pub mod model;
 pub mod named;

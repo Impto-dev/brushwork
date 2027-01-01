@@ -437,3 +437,61 @@ fn a_whole_missing_wall_is_one_gap() {
         assert!(find(&text(&world(&all), &things)).holes.is_empty(), "{i}");
     }
 }
+
+mod spots {
+    use super::*;
+    use build::leak::spots::{self, Spots};
+
+    fn at(world: &str, rest: &str, have: &[[f64; 3]]) -> Spots {
+        let map = Document::parse(text(world, rest).as_bytes()).unwrap();
+        spots::find(&map, have, &|m| m.starts_with("tools/"), &|| false)
+    }
+
+    /// A closed room. `door` leaves a way through its right wall.
+    fn closed(x: f64, door: bool) -> String {
+        let (a, b) = ([x, 0.0, 0.0], [x + 512.0, 512.0, 256.0]);
+        let mut all = vec![
+            ([a[0] - 16.0, -16.0, -16.0], [b[0] + 16.0, 528.0, 0.0]),
+            ([a[0] - 16.0, -16.0, 256.0], [b[0] + 16.0, 528.0, 272.0]),
+            ([a[0] - 16.0, -16.0, 0.0], [b[0] + 16.0, 0.0, 256.0]),
+            ([a[0] - 16.0, 512.0, 0.0], [b[0] + 16.0, 528.0, 256.0]),
+            ([a[0] - 16.0, 0.0, 0.0], [a[0], 512.0, 256.0]),
+        ];
+        if door {
+            all.push(([b[0], 0.0, 0.0], [b[0] + 16.0, 400.0, 256.0]));
+        } else {
+            all.push(([b[0], 0.0, 0.0], [b[0] + 16.0, 512.0, 256.0]));
+        }
+        all.iter().map(|b| block(*b, 0.0, WALL)).collect()
+    }
+
+    #[test]
+    fn each_room_gets_one() {
+        let world = closed(0.0, false) + &closed(1000.0, false);
+        let rest = thing("light", [200, 200, 100]) + &thing("light", [1200, 200, 100]);
+        let all = at(&world, &rest, &[]);
+        assert!(!all.open && all.at.len() == 2, "{all:?}");
+        let rooms: Vec<bool> = all.at.iter().map(|p| p[0] > 1000.0).collect();
+        assert!(rooms.contains(&true) && rooms.contains(&false), "{all:?}");
+        // At eye height and not against a wall.
+        assert!(all.at.iter().all(|p| p[2] == 72.0), "{all:?}");
+        // One that is there already counts, and then only the other room is left.
+        let one = at(&world, &rest, &[[250.0, 250.0, 80.0]]);
+        assert_eq!(one.at.len(), 1);
+        assert!(one.at[0][0] > 1000.0);
+        assert!(at(&world, &rest, &all.at).at.is_empty());
+    }
+
+    #[test]
+    fn nobody_is_outside_or_in_the_small_sky() {
+        let world = closed(0.0, false) + &closed(1000.0, false);
+        let sky = thing("light", [200, 200, 100]) + &thing("sky_camera", [1200, 200, 100]);
+        let found = at(&world, &sky, &[]);
+        assert_eq!(found.at.len(), 1, "{found:?}");
+        assert!(found.at[0][0] < 528.0);
+        // A room with nothing in it is solid for the compiler.
+        assert_eq!(at(&world, &thing("light", [200, 200, 100]), &[]), found);
+        let hole = at(&closed(0.0, true), &thing("light", [200, 200, 100]), &[]);
+        assert!(hole.open && hole.at.is_empty(), "{hole:?}");
+    }
+}

@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Question } from "./Ask";
 import { Icon } from "./Icon";
 import type { Vec3 } from "./map";
@@ -51,6 +51,10 @@ export interface Build {
   playing: boolean;
   start: (quality: Quality, anyway: boolean) => Promise<void>;
   play: (name: string) => Promise<void>;
+  /** Builds without playing. Says whether there is a map to play. */
+  stay: (quality: Quality) => Promise<boolean>;
+  /** Whether the game may load a map. Asks when somebody may be playing. */
+  allow: () => Promise<boolean>;
   forget: () => void;
 }
 
@@ -68,44 +72,45 @@ export function useBuild(ask: (q: Question) => void): Build {
     return () => void heard.then((stop) => stop());
   }, []);
 
-  const play = useCallback(
-    async (name: string) => {
-      const go = async () => {
-        try {
-          await invoke("play_map", { name });
-          setPlaying(true);
-        } catch (e) {
-          setError(String(e));
-        }
-      };
-      if (!(await invoke<boolean>("game_open"))) {
-        // We start this one ourselves, so loading the next map in it is fine.
-        allowed.current = true;
-        return go();
-      }
-      if (allowed.current) return go();
+  const allow = useCallback(async () => {
+    // We start this one ourselves, so loading the next map in it is fine.
+    if (!(await invoke<boolean>("game_open"))) allowed.current = true;
+    if (allowed.current) return true;
+    return new Promise<boolean>((answer) =>
       ask({
         title: "Load the map in the open game?",
         text: "Garry's Mod is open. It will leave what you are playing now.",
         choices: [
-          { label: "Not now" },
+          { label: "Not now", run: () => answer(false) },
           {
             label: "Load the map",
             main: true,
             run: () => {
               allowed.current = true;
-              void go();
+              answer(true);
             },
           },
         ],
-      });
+      }),
+    );
+  }, [ask]);
+
+  const play = useCallback(
+    async (name: string) => {
+      if (!(await allow())) return;
+      try {
+        await invoke("play_map", { name });
+        setPlaying(true);
+      } catch (e) {
+        setError(String(e));
+      }
     },
-    [ask],
+    [allow],
   );
 
-  const start = useCallback(
-    async (quality: Quality, anyway: boolean) => {
-      if (busy.current) return;
+  const make = useCallback(
+    async (quality: Quality, anyway: boolean, then: (name: string) => Promise<void>) => {
+      if (busy.current) return false;
       busy.current = true;
       setResult(null);
       setError("");
@@ -114,22 +119,26 @@ export function useBuild(ask: (q: Question) => void): Build {
       try {
         const done = await invoke<Result>("build_map", { full: quality === "best", anyway });
         setResult(done);
-        if (done.name) await play(done.name);
+        if (done.name) await then(done.name);
+        return !!done.name;
       } catch (e) {
         setError(String(e));
+        return false;
       } finally {
         busy.current = false;
         setStep(null);
       }
     },
-    [play],
+    [],
   );
+  const start = useCallback((quality: Quality, anyway: boolean) => make(quality, anyway, async (name) => void play(name)).then(() => {}), [make, play]);
+  const stay = useCallback((quality: Quality) => make(quality, false, async () => {}), [make]);
 
   const forget = useCallback(() => {
     setResult(null);
     setError("");
   }, []);
-  return { step, result, error, playing, start, play, forget };
+  return { step, result, error, playing, start, play, stay, allow, forget };
 }
 
 interface CardProps {
@@ -141,10 +150,12 @@ interface CardProps {
   onFit: () => void;
   /** The compiler's own words, for Advanced mode. */
   showLog: boolean;
+  /** Goes with a map that is ready. */
+  offer?: ReactNode;
 }
 
 /** What the build is doing, and then what it found. */
-export function BuildCard({ build: { step, result, error, playing, play, forget }, onGoTo, onAdd, onPlayAnyway, onFit, showLog }: CardProps) {
+export function BuildCard({ build: { step, result, error, playing, play, forget }, onGoTo, onAdd, onPlayAnyway, onFit, showLog, offer }: CardProps) {
   const [log, setLog] = useState(false);
   useEffect(() => setLog(false), [result]);
   if (step) {
@@ -202,6 +213,7 @@ export function BuildCard({ build: { step, result, error, playing, play, forget 
           </li>
         </ul>
       )}
+      {!stopped && offer}
       {log && showLog && result && <pre>{result.log.replace(/\n{2,}/g, "\n").trim()}</pre>}
       {result && ((showLog && result.log) || !stopped || (leak && !result.name)) && (
         <footer>

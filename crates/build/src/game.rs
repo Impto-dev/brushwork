@@ -5,11 +5,15 @@ pub fn is_open() -> bool {
     window::find().is_some()
 }
 
+/// Whether the game runs, also when it has no window yet.
+pub fn is_running() -> bool {
+    is_open() || window::runs(&["gmod.exe", "gmod_win64.exe"])
+}
+
 /// Loads a map. An open game leaves whatever is being played.
 pub fn play(name: &str) -> Result<(), String> {
-    if let Some(w) = window::find() {
-        return window::tell(w, &format!("map {name}"))
-            .ok_or("Garry's Mod is open but doesn't answer. Close it and try again.".into());
+    if is_open() {
+        return tell(&format!("map {name}"), true);
     }
     let steam = content::steam_exe().ok_or("Steam was not found, so the game can't start.")?;
     std::process::Command::new(steam)
@@ -19,12 +23,23 @@ pub fn play(name: &str) -> Result<(), String> {
         .map_err(|e| format!("Steam could not start. {e}"))
 }
 
+/// Runs a console command in the open game. `front` also brings its window to the front.
+pub fn tell(command: &str, front: bool) -> Result<(), String> {
+    let window = window::find().ok_or("Garry's Mod is not open.")?;
+    window::tell(window, command, front)
+        .ok_or("Garry's Mod is open but doesn't answer. Close it and try again.".into())
+}
+
 #[cfg(windows)]
 mod window {
     use std::ffi::CString;
     use std::ptr::null;
-    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::Foundation::{CloseHandle, HWND, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         FindWindowExW, GetWindowTextW, SendMessageTimeoutW, SetForegroundWindow, SMTO_ABORTIFHUNG,
         WM_COPYDATA,
@@ -49,8 +64,31 @@ mod window {
         }
     }
 
+    /// Whether a program with one of these names runs.
+    pub fn runs(names: &[&str]) -> bool {
+        // SAFETY: the list is asked for, read entry by entry with its size set, and closed.
+        unsafe {
+            let all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if all == INVALID_HANDLE_VALUE {
+                return false;
+            }
+            let mut one: PROCESSENTRY32W = std::mem::zeroed();
+            one.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+            let mut more = Process32FirstW(all, &mut one) != 0;
+            let mut found = false;
+            while more && !found {
+                let end = one.szExeFile.iter().position(|c| *c == 0);
+                let name = String::from_utf16_lossy(&one.szExeFile[..end.unwrap_or(0)]);
+                found = names.iter().any(|n| n.eq_ignore_ascii_case(&name));
+                more = Process32NextW(all, &mut one) != 0;
+            }
+            CloseHandle(all);
+            found
+        }
+    }
+
     /// Source games run a console command that arrives this way. Hammer uses it too.
-    pub fn tell(window: HWND, command: &str) -> Option<()> {
+    pub fn tell(window: HWND, command: &str, front: bool) -> Option<()> {
         let text = CString::new(command).ok()?;
         let data = COPYDATASTRUCT {
             dwData: 0,
@@ -60,7 +98,9 @@ mod window {
         let mut reply = 0;
         // SAFETY: `data` and `text` outlive the call, because it waits for the reply.
         let sent = unsafe {
-            SetForegroundWindow(window);
+            if front {
+                SetForegroundWindow(window);
+            }
             let data = &data as *const _ as isize;
             SendMessageTimeoutW(
                 window,
@@ -82,7 +122,11 @@ mod window {
         None
     }
 
-    pub fn tell(_: (), _: &str) -> Option<()> {
+    pub fn runs(_: &[&str]) -> bool {
+        false
+    }
+
+    pub fn tell(_: (), _: &str, _: bool) -> Option<()> {
         None
     }
 }
@@ -95,6 +139,14 @@ mod tests {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, WM_COPYDATA, WNDCLASSW,
     };
+
+    #[test]
+    fn running_programs_are_found() {
+        let me = std::env::current_exe().unwrap();
+        let me = me.file_name().unwrap().to_string_lossy().to_uppercase();
+        assert!(super::window::runs(&["nobody.exe", &me]));
+        assert!(!super::window::runs(&["nobody.exe"]));
+    }
 
     static HEARD: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 
@@ -123,7 +175,7 @@ mod tests {
             CreateWindowExW(0, n, n, 0, 0, 0, 9, 9, none, none, none, zero)
         };
         assert!(!window.is_null());
-        assert_eq!(super::window::tell(window, "map gm_test"), Some(()));
+        assert_eq!(super::window::tell(window, "map gm_test", false), Some(()));
         assert_eq!(*HEARD.lock().unwrap(), b"map gm_test\0");
         // SAFETY: made above, on this thread.
         unsafe { DestroyWindow(window) };

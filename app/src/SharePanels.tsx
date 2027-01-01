@@ -222,6 +222,8 @@ export function useShare(view: RefObject<Viewport | null>, path: string | null, 
 interface Props {
   share: Share;
   onGoTo: (p: { keys: number[]; leak: boolean }) => void;
+  /** What there is to say about its reflections. */
+  shine?: string;
 }
 
 /** The square in the view, and the button that takes the picture. */
@@ -391,7 +393,7 @@ const NOTES: Record<Group["whose"], string> = {
 };
 
 /** Whose files go along. */
-function Files({ share, onGoTo }: Props) {
+function Files({ share, onGoTo, shine }: Props) {
   const { state, along, setAlong } = share;
   if (!state) return null;
   const { groups, missing } = state.uses;
@@ -409,7 +411,7 @@ function Files({ share, onGoTo }: Props) {
           <tr>
             <td>
               {state.name}.bsp
-              <small>{state.built ? `Best light, built ${new Date(state.built * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "Has to be built first"}</small>
+              <small>{state.built ? `Best light, built ${new Date(state.built * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}${shine ? `, ${shine}` : ""}` : `Has to be built first${shine === "without reflections" ? ". It has no reflections yet" : ""}`}</small>
             </td>
             <td />
             <td>{state.built ? megabytes(state.size) : ""}</td>
@@ -467,7 +469,7 @@ const Close = ({ share }: { share: Share }) => (
 );
 
 /** Advanced: everything at once. */
-export function SharePanel({ share, onGoTo }: Props) {
+export function SharePanel({ share, onGoTo, shine }: Props) {
   const { state, title, setTitle, doing } = share;
   const update = !!state?.known && !share.asNew;
   return (
@@ -502,7 +504,7 @@ export function SharePanel({ share, onGoTo }: Props) {
             <p>Tags, up to {MOST_TAGS}</p>
             <Tags share={share} />
           </div>
-          <Files share={share} onGoTo={onGoTo} />
+          <Files share={share} onGoTo={onGoTo} shine={shine} />
           {update && <News share={share} />}
           <Problems share={share} onGoTo={onGoTo} />
           {!update && <Hidden />}
@@ -538,7 +540,7 @@ function News({ share: { text, setText } }: { share: Share }) {
 }
 
 /** Beginner: one thing after the other. */
-export function ShareGuide({ share, onGoTo }: Props) {
+export function ShareGuide({ share, onGoTo, shine }: Props) {
   const { state, step, setStep, doing, title, setTitle, along, setAlong, picture, photo, setPhoto } = share;
   const { groups = [], missing = [] } = state?.uses ?? {};
   const addons = groups.filter((g) => g.whose === "workshop" || g.whose === "server");
@@ -556,6 +558,7 @@ export function ShareGuide({ share, onGoTo }: Props) {
       body: (
         <>
           <p>This takes longer than when you press Play, but it looks better. It can take minutes for a big map.</p>
+          {shine && <p>{shine === "without reflections" ? "It has no reflections yet. Press Play first, and then Make reflections." : `It goes ${shine}.`}</p>}
           {!doing && !state?.built && (
             <button className="primary" onClick={() => void share.build().then((ok) => ok && setStep(1))}>
               Build my map
