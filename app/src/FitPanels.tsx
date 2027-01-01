@@ -234,7 +234,7 @@ export function TooBigPanel({ fitting, busy, onShow, onBack, onClose }: PanelPro
             {pick.length ? (
               <div className="users">
                 <b>Brushwork can fix this</b>
-                <p className="muted">It turns {groups(pick.length)} of small shapes into props. They look almost the same, and players still bump into them. Light on them can look a little rougher.</p>
+                <p className="muted">It turns {groups(pick.length)} of small shapes into props. They look almost the same, and players still bump into them. When you try the map out with a quick build, they look flat and darker. With the best light, which sharing always uses, they match.</p>
                 <div className="limit">
                   <span>Corners</span>
                   <span className={level(then, fit.most)}>
