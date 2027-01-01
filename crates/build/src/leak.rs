@@ -183,10 +183,17 @@ fn read(map: &Document, see_through: &dyn Fn(&str) -> bool) -> Map {
                     .extend(wall(s, Some((e.key(), class.clone()))).map(|w| w.0));
             }
         }
-        // Those that melt into the map have no place of their own.
+        // Those that melt into the map have no place of their own, and the compiler takes some
+        // others away before it looks.
         if matches!(
             class.as_str(),
-            "func_detail" | "func_viscluster" | "func_ladder" | "func_areaportal"
+            "func_detail"
+                | "func_viscluster"
+                | "func_ladder"
+                | "func_areaportal"
+                | "env_cubemap"
+                | "info_overlay"
+                | "info_no_dynamic_shadow"
         ) {
             continue;
         }
@@ -403,10 +410,14 @@ impl Space {
         me
     }
 
+    /// What is exactly on a side belongs to the space in the direction the numbers go up, as in
+    /// the compiler. Many things stand exactly against a wall.
     fn leaf(&self, p: Vec3) -> usize {
         let mut at = 0;
         while let Node::Cut { plane, front, back } = &self.nodes[at] {
-            at = if dot(p, plane.0) - plane.1 >= 0.0 {
+            let far = dot(p, plane.0) - plane.1;
+            let down = plane.0.iter().any(|n| *n < -1.0 + 1e-9);
+            at = if far > 0.0 || far == 0.0 && !down {
                 *front
             } else {
                 *back

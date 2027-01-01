@@ -193,6 +193,34 @@ fn a_lamp_in_a_wall_is_stuck() {
     assert_eq!(found.holes[0].kind, Kind::Stuck);
 }
 
+/// Tried with the compiler: on the low side of a wall it is in the wall, on the high side not.
+#[test]
+fn a_thing_exactly_on_a_wall_is_where_the_compiler_says() {
+    let all = room();
+    for i in 0..3 {
+        let low = all.iter().map(|b| b.0[i]).fold(f64::MAX, f64::min);
+        let high = all.iter().map(|b| b.1[i]).fold(f64::MIN, f64::max);
+        for (at, outside) in [(low, false), (high, true)] {
+            let mut p = [200, 200, 100];
+            // The compiler lifts everything by one.
+            p[i] = at as i32 - i32::from(i == 2);
+            let rest = thing("light", [200, 200, 100]) + &thing("prop_static", p);
+            let found = find(&text(&world(&all), &rest));
+            assert_eq!(!found.holes.is_empty(), outside, "{p:?} {found:?}");
+        }
+    }
+}
+
+#[test]
+fn some_things_may_be_outside() {
+    let rest = thing("light", [200, 200, 100])
+        + &thing("env_cubemap", [900, 200, 100])
+        + &thing("info_overlay", [900, 300, 100])
+        + &thing("info_no_dynamic_shadow", [900, 400, 100]);
+    let found = find(&text(&world(&room()), &rest));
+    assert!(found.holes.is_empty(), "{found:?}");
+}
+
 /// Numbers that look random but are the same each time.
 struct Dice(u64);
 impl Dice {
