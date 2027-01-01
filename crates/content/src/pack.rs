@@ -35,11 +35,12 @@ pub struct Pack {
     files: HashMap<String, Entry>,
 }
 
-/// Scripts and so on are left out to save memory.
+/// Most scripts and so on are left out to save memory.
 fn wanted(path: &str) -> bool {
     ["materials/", "models/", "sound/"]
         .iter()
         .any(|f| path.starts_with(f))
+        || crate::named::wanted(path)
 }
 
 fn bad(message: &str) -> io::Error {
@@ -409,6 +410,43 @@ pub fn maps(addon: &Path, cache: &Path) -> io::Result<Vec<Inside>> {
         })
     });
     Ok(maps.collect())
+}
+
+/// Writes a smaller addon with only the files of `addon` that Brushwork can use, so without its
+/// maps. `to` gets it in parts. Nothing is written when there are none, and then it says `false`.
+pub fn without_maps(addon: &Path, mut to: impl FnMut(&[u8]) -> io::Result<()>) -> io::Result<bool> {
+    let mut list = growing(plain_head(addon), gma_list)?;
+    // The sizes of an addon have room for more than can be read back.
+    list.retain(|(path, _, len)| wanted(path) && *len <= MAX_FILE.into());
+    if list.is_empty() {
+        return Ok(false);
+    }
+    // Version, numbers of the maker and the time, then an empty list, name, text and maker.
+    let mut head = b"GMAD\x03".to_vec();
+    head.extend([0; 16 + 4]);
+    head.extend(1u32.to_le_bytes());
+    for (i, (path, _, len)) in list.iter().enumerate() {
+        head.extend((i as u32 + 1).to_le_bytes());
+        head.extend(path.as_bytes());
+        head.push(0);
+        head.extend(len.to_le_bytes());
+        head.extend([0; 4]);
+    }
+    head.extend([0; 4]);
+    to(&head)?;
+    let mut f = File::open(addon)?;
+    let mut part = vec![0; 1 << 20];
+    for (_, start, len) in list {
+        f.seek(SeekFrom::Start(start))?;
+        let mut left = len;
+        while left > 0 {
+            let n = left.min(part.len() as u64) as usize;
+            f.read_exact(&mut part[..n])?;
+            to(&part[..n])?;
+            left -= n as u64;
+        }
+    }
+    Ok(true)
 }
 
 /// The list's length is not known, so more of the file is read until the list is whole.

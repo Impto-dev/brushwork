@@ -14,22 +14,33 @@ fn stamp(file: &Path) -> Option<(u64, u64)> {
     Some((m.len(), time.as_millis() as u64))
 }
 
-/// Returns the name the map got, which differs when the first choice was taken.
-/// `list` is a file that remembers which maps are ours.
-pub fn install(built: &Path, maps: &Path, name: &str, list: &Path) -> Result<String, String> {
-    let mut ours: Ours = fs::read(list)
+fn ours(list: &Path) -> Ours {
+    fs::read(list)
         .ok()
         .and_then(|d| serde_json::from_slice(&d).ok())
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+/// The name a map can have in the game, which differs from `name` when that one is taken. Build it
+/// under this name: the game looks for some of the files inside by the name of the map.
+/// `list` is a file that remembers which maps are ours.
+pub fn free_name(maps: &Path, name: &str, list: &Path) -> Result<String, String> {
+    let ours = ours(list);
     let place = |n: &str| -> PathBuf { maps.join(format!("{n}.bsp")) };
     let free = |n: &String| !place(n).exists() || ours.get(n).copied() == stamp(&place(n));
     let more = (2..100).map(|n| format!("{name}_test{n}"));
-    let name = [name.to_string(), format!("{name}_test")]
+    [name.to_string(), format!("{name}_test")]
         .into_iter()
         .chain(more)
         .find(free)
-        .ok_or("Too many maps with this name are in the game already.")?;
-    let to = place(&name);
+        .ok_or("Too many maps with this name are in the game already.".into())
+}
+
+/// Returns the name the map got, see [`free_name`].
+pub fn install(built: &Path, maps: &Path, name: &str, list: &Path) -> Result<String, String> {
+    let name = free_name(maps, name, list)?;
+    let mut ours = ours(list);
+    let to = maps.join(format!("{name}.bsp"));
     let part = maps.join(format!("{name}.bsp.copying"));
     let copied = fs::create_dir_all(maps)
         .and_then(|()| fs::copy(built, &part))

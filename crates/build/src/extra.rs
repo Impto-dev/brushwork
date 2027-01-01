@@ -1,11 +1,15 @@
 //! The compilers can't see Workshop addons. They need the size of every texture and the shape of
 //! every static prop, so those files are handed to them, and end up inside the map.
 
-use content::{vmt::Material, Content, Origin};
+use content::{
+    vmt::{is_setting, sky, Material},
+    Content, Origin,
+};
 use scene::Scene;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
+use vmf::Document;
 
 /// The game folder for the compilers. They don't know the games ticked in the game's menu, only
 /// those in `mount.cfg`, and that file is the player's. So with other games they get a small
@@ -45,8 +49,15 @@ pub fn game(gmod: &Path, content: &Content, work: &Path) -> io::Result<PathBuf> 
     Ok(own)
 }
 
-/// Copies what is needed into `folder`. Returns how many files that were.
-pub fn collect(scene: &Scene, content: &Content, folder: &Path) -> io::Result<usize> {
+/// Copies what is needed into `folder`. `name` is what the finished map is called. Returns how
+/// many files that were.
+pub fn collect(
+    map: &Document,
+    scene: &Scene,
+    content: &Content,
+    name: &str,
+    folder: &Path,
+) -> io::Result<usize> {
     let mut files = BTreeSet::new();
     for m in &scene.materials {
         files.extend(Material::files(content, &m.to_lowercase()));
@@ -75,7 +86,44 @@ pub fn collect(scene: &Scene, content: &Content, folder: &Path) -> io::Result<us
             files.extend(content::model::files(content, &model));
         }
     }
-    for (_, value) in scene.items.iter().flat_map(|i| &i.values) {
+    let seen = scene.items.iter().filter(|i| !i.hidden);
+    let named = content.named(
+        name,
+        seen.flat_map(|i| {
+            i.values
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.as_str(), i.key))
+        }),
+    );
+    files.extend(named.particles.into_keys().filter(|f| carried(f)));
+    for m in named.materials.keys() {
+        if carried(&format!("materials/{m}.vmt")) {
+            files.extend(Material::files(content, m));
+        }
+    }
+    // The compiler has to know what is stuck on a wall. Other things only need it in the game.
+    let world = map.blocks("world").flat_map(|w| w.pairs());
+    let world: Vec<(String, String)> = world.collect();
+    let all = scene.items.iter().flat_map(|i| &i.values);
+    for (k, v) in all.chain(&world) {
+        let v = v.trim().to_lowercase().replace('\\', "/");
+        let plain = v.strip_suffix(".vmt").or(v.strip_suffix(".spr"));
+        let name = plain.unwrap_or(&v).trim_start_matches("materials/");
+        let stuck = k.eq_ignore_ascii_case("material");
+        let named = (plain.is_some() || is_setting(k)) && !name.is_empty();
+        if named && (stuck || carried(&format!("materials/{name}.vmt"))) {
+            files.extend(Material::files(content, name));
+        }
+        if k.eq_ignore_ascii_case("skyname") {
+            for side in sky(&v) {
+                if carried(&format!("materials/{side}.vmt")) {
+                    files.extend(Material::files(content, &side));
+                }
+            }
+        }
+    }
+    let settings = scene.items.iter().flat_map(|i| &i.values);
+    for value in settings.map(|(_, v)| v).chain(named.sounds.keys()) {
         let value = value.trim_start_matches(|c: char| "*#@><^)(}$!?&~`+%".contains(c));
         let sound = format!("sound/{}", value.to_lowercase());
         if [".wav", ".mp3", ".ogg"].iter().any(|e| sound.ends_with(e)) && carried(&sound) {
@@ -83,14 +131,20 @@ pub fn collect(scene: &Scene, content: &Content, folder: &Path) -> io::Result<us
         }
     }
     let mut n = 0;
+    let mut put = |name: &str, data: Vec<u8>| {
+        let to = folder.join(name);
+        fs::create_dir_all(to.parent().unwrap_or(folder))?;
+        n += 1;
+        fs::write(to, data)
+    };
+    for (name, data) in named.scripts {
+        put(&name, data)?;
+    }
     for name in files.iter().filter_map(|f| content::tidy(f)) {
         let Some(data) = content.read_addon(&name) else {
             continue;
         };
-        let to = folder.join(&name);
-        fs::create_dir_all(to.parent().unwrap_or(folder))?;
-        fs::write(to, data)?;
-        n += 1;
+        put(&name, data)?;
     }
     Ok(n)
 }

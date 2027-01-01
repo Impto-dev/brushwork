@@ -306,6 +306,8 @@ fn a_map_that_is_not_ours_is_never_replaced() {
     assert_eq!(put("second"), "gm_mine_test", "our own may be replaced");
     fs::write(maps.join("gm_mine_test.bsp"), "changed by hand").unwrap();
     assert_eq!(put("third"), "gm_mine_test2");
+    let free = build::install::free_name(&maps, "gm_mine", &list).unwrap();
+    assert_eq!(free, "gm_mine_test2", "known before it is built");
     assert_eq!(read("gm_mine.bsp"), "theirs");
     assert_eq!(read("gm_mine_test.bsp"), "changed by hand");
     assert_eq!(read("gm_mine_test2.bsp"), "third");
@@ -418,6 +420,7 @@ fn forgotten_folders_do_not_spoil_a_finished_map() {
         "Writing a.bsp\n0 seconds elapsed{end}"
     )));
     assert!(!log::finished_anyway(&format!("Brush 12: bad{end}")));
+    assert!(log::finished_anyway(&format!("1 second elapsed{end}")));
     assert!(!log::finished_anyway("0 seconds elapsed\n"));
 }
 
@@ -472,16 +475,34 @@ fn what_came_inside_another_map_goes_along() {
     let kept = zip(&[
         (
             "materials/brushwork_test/wall.vmt",
-            b"LightmappedGeneric { $basetexture brushwork_test/wall }",
+            b"LightmappedGeneric { $basetexture brushwork_test/wall $bottommaterial brushwork_test/below }",
         ),
         ("materials/brushwork_test/wall.vtf", &texture),
         ("sound/brushwork_test/hum.wav", b"RIFF"),
         ("materials/brushwork_test/unused.vmt", b"Unused { }"),
+        (
+            "scripts/soundscapes_gm_old.txt",
+            b"old.cave { playlooping { wave brushwork_test/drip.wav } }",
+        ),
+        ("sound/brushwork_test/drip.wav", b"RIFF"),
+        (
+            "particles/old.pcf",
+            b"<!-- dmx encoding binary 2 format pcf 1 -->\n\0\x01\0DmeParticleSystemDefinition\0\x01\0\0\0\0\0old_fog\x000123456789abcdef\0\0\0\0brushwork_test/fog.vmt\0",
+        ),
+        ("materials/brushwork_test/fog.vmt", b"SpriteCard { }"),
+        ("materials/brushwork_test/below.vmt", b"Water { }"),
+        ("materials/brushwork_test/line.vmt", b"UnlitGeneric { }"),
+        ("materials/skybox/brushwork_testft.vmt", b"Sky { }"),
     ]);
     fs::write(f.join("gm_old.12345678.zip"), kept).unwrap();
     c.add_kept(&f);
     let sound = "entity\n{\n\"id\" \"600\"\n\"classname\" \"ambient_generic\"\n\"message\" \"brushwork_test/hum.wav\"\n\"origin\" \"0 0 0\"\n}\n";
-    let map = room(None, &(LIGHT.to_string() + sound), "brushwork_test/wall");
+    let more = "entity { \"id\" \"601\" \"classname\" \"env_soundscape\" \"soundscape\" \"Old.Cave\" \"radius\" \"128\" \"origin\" \"0 0 0\" }
+entity { \"id\" \"602\" \"classname\" \"info_particle_system\" \"effect_name\" \"old_fog\" \"origin\" \"0 0 0\" }\n";
+    let extra = LIGHT.to_string() + sound + more;
+    let extra = extra + "entity { \"id\" \"603\" \"classname\" \"infodecal\" \"texture\" \"brushwork_test/line\" \"origin\" \"0 0 0\" }\n";
+    let mut map = room(None, &extra, "brushwork_test/wall");
+    map.section_mut("world").set("skyname", "brushwork_test");
     let out = compile(&gmod, &c, "carried", &map, false);
     let file = out.map.unwrap();
     let data = fs::read(&file).unwrap();
@@ -495,7 +516,27 @@ fn what_came_inside_another_map_goes_along() {
             "{name}"
         );
     }
-    assert!(pack.has("sound/brushwork_test/hum.wav"));
+    for name in [
+        "sound/brushwork_test/hum.wav",
+        "sound/brushwork_test/drip.wav",
+        "particles/old.pcf",
+        "materials/brushwork_test/fog.vmt",
+        "materials/brushwork_test/below.vmt",
+        "materials/brushwork_test/line.vmt",
+        "materials/skybox/brushwork_testft.vmt",
+    ] {
+        assert!(pack.has(name), "{name}");
+    }
+    // The game looks for these two under the new name of the map.
+    let whole = String::from_utf8_lossy(&data);
+    for text in [
+        "maps/carried_particles.txt",
+        "\"particles/old.pcf\"",
+        "scripts/soundscapes_carried.txt",
+        "old.cave {",
+    ] {
+        assert!(whole.contains(text), "{text}");
+    }
     assert!(!pack.has("materials/brushwork_test/unused.vmt"));
     fs::remove_file(file).unwrap();
     fs::remove_dir_all(f).unwrap();

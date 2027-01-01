@@ -50,7 +50,7 @@ pub struct Outcome {
     pub problems: Vec<Problem>,
     /// The way out of the map, from outside to the thing that can be reached.
     pub leak: Vec<[f64; 3]>,
-    /// Workshop files the compilers needed. They are inside the finished map.
+    /// Files from elsewhere that the map needs. They are inside the finished map.
     pub packed: usize,
     /// How full the finished map is, as the game counts it.
     pub counted: Vec<room::Count>,
@@ -85,7 +85,7 @@ pub fn build(
     let file = |ending: &str| s.folder.join(format!("{}.{ending}", s.name));
     fs::write(file("vmf"), map.to_bytes()).map_err(write)?;
     let packed = s.folder.join("workshop");
-    out.packed = extra::collect(&scene, content, &packed).map_err(write)?;
+    out.packed = extra::collect(map, &scene, content, s.name, &packed).map_err(write)?;
     let game = extra::game(s.gmod, content, s.folder).map_err(write)?;
 
     let run = |tool: &str, args: &[&str], out: &mut Outcome, step| {

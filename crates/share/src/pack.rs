@@ -1,6 +1,6 @@
 //! Makes the `.gma` file that goes to the Workshop.
 
-use crate::{inside, tool, uses::soundscapes, Uses, Whose};
+use crate::{inside, tool, Uses, Whose};
 use content::Content;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
@@ -40,7 +40,8 @@ fn allowed(path: &str) -> bool {
         && (is("materials/", &[".vmt", ".vtf", ".png", ".jpg", ".jpeg"])
             || is("materials/colorcorrection/", &[".raw"])
             || is("models/", &[".mdl", ".phy", ".ani", ".vvd", ".vtx"])
-            || is("sound/", &[".wav", ".mp3", ".ogg"]))
+            || is("sound/", &[".wav", ".mp3", ".ogg"])
+            || is("particles/", &[".pcf"]))
 }
 
 /// `built` is the finished map. `folder` is emptied first and holds the result.
@@ -78,12 +79,12 @@ pub fn pack(
 
     // The compiler put files from addons inside the map. They go along next to it or not at all.
     let theirs: HashSet<String> = uses.groups.iter().flat_map(|g| g.files.clone()).collect();
-    let list = soundscapes(&name);
-    let mut extra = Vec::new();
+    let mut extra = uses.scripts.clone();
     let mut refused = Vec::new();
     for g in &uses.groups {
         // Files of other games may not be given away.
         if g.whose == Whose::Game || !ask.with.contains(&g.id) {
+            extra.retain(|(name, _)| !g.files.contains(name));
             continue;
         }
         for f in &g.files {
@@ -91,12 +92,14 @@ pub fn pack(
             if f.ends_with(".sw.vtx") {
                 continue;
             }
+            // Goes inside the map.
+            if extra.iter().any(|(name, _)| name == f) {
+                continue;
+            }
             let Some(data) = content.read(f) else {
                 return Err(format!("{f} can't be read."));
             };
-            if *f == list {
-                extra.push((f.clone(), data));
-            } else if allowed(f) {
+            if allowed(f) {
                 put(f, &data)?;
             } else {
                 refused.push(f.clone());

@@ -4,6 +4,7 @@ mod bytes;
 pub mod fgd;
 pub mod look;
 pub mod model;
+pub mod named;
 mod pack;
 pub mod parts;
 pub mod shelf;
@@ -11,7 +12,7 @@ pub mod solid;
 pub mod vmt;
 pub mod vtf;
 
-pub use pack::{map_names, maps, Inside, Pack};
+pub use pack::{map_names, maps, without_maps, Inside, Pack};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -29,6 +30,51 @@ pub struct Content {
 struct Layer {
     place: Place,
     origin: Origin,
+    known: named::Known,
+}
+
+impl Layer {
+    fn new(place: Place, origin: Origin) -> Arc<Layer> {
+        let known = named::Known::default();
+        Arc::new(Layer {
+            place,
+            origin,
+            known,
+        })
+    }
+
+    /// Every file in `folder`, without the folder.
+    fn names(&self, folder: &str) -> Vec<String> {
+        fn walk(at: &Path, name: &str, depth: usize, out: &mut Vec<String>) {
+            for e in fs::read_dir(at).into_iter().flatten().flatten() {
+                let name = format!("{name}{}", e.file_name().to_string_lossy().to_lowercase());
+                match e.file_type() {
+                    Ok(t) if t.is_dir() && depth < 24 => {
+                        walk(&e.path(), &format!("{name}/"), depth + 1, out);
+                    }
+                    _ => out.push(name),
+                }
+            }
+        }
+        let mut names = Vec::new();
+        match &self.place {
+            Place::Folder(f) => walk(&f.join(folder), "", 0, &mut names),
+            Place::Pack(p) => {
+                let inside = p
+                    .names()
+                    .filter_map(|n| n.strip_prefix(folder)?.strip_prefix('/'));
+                names.extend(inside.map(String::from));
+            }
+        }
+        names
+    }
+
+    fn read(&self, path: &str) -> Option<Vec<u8>> {
+        match &self.place {
+            Place::Folder(f) => fs::read(f.join(path)).ok(),
+            Place::Pack(p) => p.read(path),
+        }
+    }
 }
 
 enum Place {
@@ -78,20 +124,20 @@ impl Content {
     pub fn add_models(&mut self, folder: PathBuf) {
         let place = Place::Folder(folder);
         let origin = Origin::Model;
-        self.layers.insert(0, Arc::new(Layer { place, origin }));
+        self.layers.insert(0, Layer::new(place, origin));
     }
 
     fn folder(&mut self, folder: PathBuf, origin: Origin) {
         if folder.is_dir() {
             let place = Place::Folder(folder);
-            self.layers.push(Arc::new(Layer { place, origin }));
+            self.layers.push(Layer::new(place, origin));
         }
     }
 
-    /// The files that came inside maps that were opened, newest first.
+    /// The files that came with maps that were opened, newest first.
     pub fn add_kept(&mut self, folder: &Path) {
         let mut all = sorted(folder);
-        all.retain(|f| f.extension().is_some_and(|e| e == "zip"));
+        all.retain(|f| f.extension().is_some_and(|e| e == "zip" || e == "gma"));
         all.sort_by_key(|f| fs::metadata(f).and_then(|m| m.modified()).ok());
         all.iter().for_each(|f| self.add_kept_file(f));
     }
@@ -100,7 +146,13 @@ impl Content {
     /// things under the same names.
     pub fn add_kept_file(&mut self, file: &Path) {
         let len = fs::metadata(file).map_or(0, |m| m.len());
-        let Ok(pack) = Pack::zip(file, 0, len) else {
+        // What lay next to the map is in an addon, what was inside it in a zip.
+        let pack = if file.extension().is_some_and(|e| e == "gma") {
+            Pack::gma(file)
+        } else {
+            Pack::zip(file, 0, len)
+        };
+        let Ok(pack) = pack else {
             return;
         };
         if pack.is_empty() {
@@ -114,7 +166,7 @@ impl Content {
         let later = |l: &Arc<Layer>| matches!(l.origin, Origin::Map(_) | Origin::Workshop(_));
         let at = self.layers.iter().position(later);
         let at = at.unwrap_or(self.layers.len());
-        self.layers.insert(at, Arc::new(Layer { place, origin }));
+        self.layers.insert(at, Layer::new(place, origin));
     }
 
     /// A Workshop addon.
@@ -126,7 +178,7 @@ impl Content {
     fn pack(&mut self, pack: Pack, origin: Origin) {
         if !pack.is_empty() {
             let place = Place::Pack(pack);
-            self.layers.push(Arc::new(Layer { place, origin }));
+            self.layers.push(Layer::new(place, origin));
         }
     }
 
@@ -184,10 +236,7 @@ impl Content {
 
     pub fn read(&self, path: &str) -> Option<Vec<u8>> {
         let path = tidy(path)?;
-        self.layers.iter().find_map(|l| match &l.place {
-            Place::Folder(f) => fs::read(f.join(&path)).ok(),
-            Place::Pack(p) => p.read(&path),
-        })
+        self.layers.iter().find_map(|l| l.read(&path))
     }
 
     /// The same, but nothing when the file the game would use comes with this or another game.
@@ -215,30 +264,10 @@ impl Content {
 
     /// The same, with who the file comes from.
     pub fn listed(&self, folder: &str, ending: &str) -> Vec<(String, Origin)> {
-        fn walk(at: &Path, name: &str, depth: usize, out: &mut Vec<String>) {
-            for e in fs::read_dir(at).into_iter().flatten().flatten() {
-                let name = format!("{name}{}", e.file_name().to_string_lossy().to_lowercase());
-                match e.file_type() {
-                    Ok(t) if t.is_dir() && depth < 24 => {
-                        walk(&e.path(), &format!("{name}/"), depth + 1, out);
-                    }
-                    _ => out.push(name),
-                }
-            }
-        }
         let mut seen = HashSet::new();
         let mut out = Vec::new();
         for l in &self.layers {
-            let mut names = Vec::new();
-            match &l.place {
-                Place::Folder(f) => walk(&f.join(folder), "", 0, &mut names),
-                Place::Pack(p) => {
-                    let inside = p
-                        .names()
-                        .filter_map(|n| n.strip_prefix(folder)?.strip_prefix('/'));
-                    names.extend(inside.map(String::from));
-                }
-            }
+            let names = l.names(folder);
             for name in names.iter().filter_map(|n| n.strip_suffix(ending)) {
                 if seen.insert(name.to_string()) {
                     out.push((name.to_string(), l.origin.clone()));

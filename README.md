@@ -89,7 +89,7 @@ If something in a map shows purple, click **missing** in the bar at the bottom. 
 - The first time, it asks to download two free programs: Valve's [SteamCMD](https://developer.valvesoftware.com/wiki/SteamCMD) and [BSPSource](https://github.com/ata4/bspsrc) (public domain, with its own Java). It uses them only when their SHA-256 is the one written in `crates/workshop/src/tools.rs`. SteamCMD then updates itself from Valve.
 - A map that was turned back is never quite the original. Many compile right away, others need repairs. A very big map can be over the compiler's limits, even when the original just fitted.
 - Sides nobody could see come back without their texture. Paint them when you take a wall away.
-- Soundscapes and particles of the map don't come along yet.
+- Its soundscapes and particles come along, also when you give the map another name. So do textures, models and sounds that lie next to the map in its addon. *Comes with the next version.*
 - Somebody else made it. Ask them before you share a changed one.
 
 ## Share a map
