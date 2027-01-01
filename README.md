@@ -6,13 +6,14 @@
 
 <img src="docs/pictures/station.webp" width="100%" alt="A subway station in Advanced mode, with a bin selected, its settings on the right and textures below" />
 
-> **Very early.** Version 0.1.0 is a test version, so keep copies of maps you care about.
+> **Very early.** Version 0.2.0 is a test version, so keep copies of maps you care about.
 
 ## What it does
 
 - **Two modes.** Beginner guides you through a first map. Advanced has every tool, with Blender keys, Hammer keys or your own
 - **Light while you build.** No compiling needed to see your lamps and sun. It is close to the game's light, not the same
 - **Doors, buttons and lamps.** [Link them](#make-things-work) and try them without starting the game
+- **Walk and hide.** [Go through your map on foot](#walk-around), and [hide what is in the way](#hide-and-group-things)
 - **Land.** [Make hills, valleys and islands](#make-land), then shape and paint them
 - **Your own models.** [Drop in a Blender file](#use-your-own-blender-models) and use it as a prop
 - **Workshop maps.** [Open one from its link](#open-a-map-from-the-workshop), and [share your own](#share-a-map)
@@ -20,7 +21,7 @@
 
 <table>
 <tr><td width="50%"><img src="docs/pictures/links.webp" width="100%" alt="A button linked to a door and a lamp, with lines that say what each one does" /><br /><sub>A button that opens a door</sub></td><td width="50%"><img src="docs/pictures/try-it.webp" width="100%" alt="Trying it: the button was pressed, the door is open, and a list says what happened" /><br /><sub>Trying it, without the game</sub></td></tr>
-<tr><td><img src="docs/pictures/terrain.webp" width="100%" alt="Hills in the terrain tool, with the brush on the ground" /><br /><sub>Shaping land</sub></td><td><img src="docs/pictures/house.webp" width="100%" alt="Walking through the living room of an old house in Beginner mode" /><br /><sub>Walking through a house (next version)</sub></td></tr>
+<tr><td><img src="docs/pictures/terrain.webp" width="100%" alt="Hills in the terrain tool, with the brush on the ground" /><br /><sub>Shaping land</sub></td><td><img src="docs/pictures/house.webp" width="100%" alt="Walking through the living room of an old house in Beginner mode" /><br /><sub>Walking through a house</sub></td></tr>
 </table>
 
 ## Install it
@@ -46,8 +47,6 @@ The cog opens **Preferences**, where you choose which of these you see, for Begi
 
 ## Walk around
 
-*Comes with the next version. It is in the code already, but not in 0.1.0.*
-
 Press **Walk** (or `` Shift+` ``) to go through your map on foot. You are as tall and as fast as in the game: walls and props stop you, stairs and ladders work, `Space` jumps, `Ctrl` ducks and `Shift` runs.
 
 - Your mouse stays free, so every tool keeps working. Hold the right mouse button to look around, and `WASD` walks
@@ -55,8 +54,6 @@ Press **Walk** (or `` Shift+` ``) to go through your map on foot. You are as tal
 - While you **Try it**, `E` opens doors and presses buttons, and zones notice you
 
 ## Hide and group things
-
-*Comes with the next version. It is in the code already, but not in 0.1.0.*
 
 **H** hides what is selected, **Shift+H** hides everything else and **Alt+H** shows it all again. In Advanced, **Visgroups** beside the outliner has groups to show and hide together, the same ones Hammer uses. Drag things into a group, or one group into another. Hiding only clears your view: what you hid is still in the game, unless you choose to leave it out.
 
