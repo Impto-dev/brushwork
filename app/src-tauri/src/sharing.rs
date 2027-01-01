@@ -71,7 +71,7 @@ fn uses(editor: &Editor) -> Result<(Uses, String, Option<PathBuf>, u64), String>
     let (map, path, version) = {
         let map = lock(&editor.desk.map);
         let s = map.as_ref().ok_or(NO_MAP)?;
-        (s.map().clone(), s.path.clone(), s.number())
+        (s.map().as_built(), s.path.clone(), s.number())
     };
     let name = build::map_name(path.as_deref());
     let content = editor

@@ -757,6 +757,18 @@ export class Viewport implements Views {
     return this.drag === null && !this.still && this.tools.key(e);
   }
 
+  /** The thing at this place in the view. */
+  thingAt(x: number, y: number): number | null {
+    const pane = paneAt(this.panes, x, y);
+    return pane ? this.tools.thingAt({ pane, x, y }) : null;
+  }
+
+  /** Whether dragging from here takes along what is selected, to drop it on a list. */
+  carries(x: number, y: number): boolean {
+    const pane = paneAt(this.panes, x, y);
+    return pane?.id === "3d" && !this.still && !this.busy && this.tools.isPicked({ pane, x, y });
+  }
+
   /** Whether you are in the middle of drawing, dragging or picking. */
   get busy() {
     return this.drag?.does === "pick" || this.tools.busy || this.still;

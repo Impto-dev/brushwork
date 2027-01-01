@@ -66,6 +66,7 @@ pub fn build(
     stop: &AtomicBool,
     progress: &dyn Fn(Step, u8),
 ) -> Result<Outcome, String> {
+    let map = &map.as_built();
     let scene = scene::build(map);
     let lit = check::is_lit(&scene, s.gmod);
     let mut out = Outcome {

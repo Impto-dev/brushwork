@@ -35,6 +35,8 @@ import { TryBar, TryPanel } from "./TryPanels";
 import { useLogic } from "./useLogic";
 import { nextProp, readBrush, readMixes } from "./mixes";
 import { Outliner } from "./Outliner";
+import { tops } from "./groups";
+import { HiddenChip, ThingMenu, useRightClick, Visgroups, type ThingMenuAt } from "./Visgroups";
 import { clampSize, DEFAULT_SIZES, readSizes, type PanelSizes } from "./panels";
 import { FittingCard, type Fitting } from "./PartsPanel";
 import { forgetSheets } from "./parts";
@@ -102,7 +104,7 @@ const NEW_BLOCK = "dev/dev_measuregeneric01b";
 /** Working out what is behind each wall takes too long above this. */
 const MOST_WALLS = 1500;
 /** Beginner mode has no buttons for the rest, so their keys would only confuse. */
-const EASY_KEYS: ActionId[] = ["move", "rotate", "scale", "copy", "place", "delete", "select", "part", "frame", "fit", "views", "walk", "inside", "look", "undo", "redo", "play", "fall", "terrain", "import", "link", "links", "try"];
+const EASY_KEYS: ActionId[] = ["move", "rotate", "scale", "copy", "place", "delete", "select", "part", "frame", "fit", "views", "walk", "inside", "look", "hide", "hideRest", "showAll", "undo", "redo", "play", "fall", "terrain", "import", "link", "links", "try"];
 /** What still works while props fall. */
 const LOOKING: ActionId[] = ["frame", "fit", "views", "walk", "inside", "look"];
 
@@ -842,6 +844,47 @@ export function App() {
     change({ tool: "part", faces: false });
   };
 
+  // Out of sight
+
+  const hidden = useMemo(() => (map ? tops(map.items).filter((i) => i.hidden).map((i) => i.key) : []), [map]);
+  const hide = (keys: number[], on: boolean) => {
+    if (!map || !keys.length) return;
+    if (on) {
+      // What you can't see must not stay selected, or the next key would change it.
+      const gone = new Set(keys);
+      const owner = new Map(map.items.map((i) => [i.key, i.parent === null ? i.key : map.items[i.parent].key]));
+      const stays = (k: number) => !gone.has(k) && !gone.has(owner.get(k) ?? k);
+      setSelection((s) => ({ keys: s.keys.filter(stays), faces: s.faces.filter((f) => stays(f.key)) }));
+    }
+    command({ do: "hide", keys, hide: on });
+  };
+  const hideRest = () => {
+    if (!map) return;
+    const kept = new Set([...selection.keys, ...selection.faces.map((f) => f.key)]);
+    if (!kept.size) return setMessage({ text: "Select what you want to keep in sight first.", bad: false });
+    map.items.forEach((i) => i.parent !== null && kept.has(i.key) && kept.add(map.items[i.parent].key));
+    hide(tops(map.items).filter((i) => !i.hidden && !kept.has(i.key)).map((i) => i.key), true);
+  };
+  const hidePicked = () => {
+    const keys = [...new Set([...selection.keys, ...selection.faces.map((f) => f.key)])];
+    if (!keys.length) return setMessage({ text: "Select something to hide first.", bad: false });
+    hide(keys, true);
+  };
+  const [walking, setWalking] = useState<WalkStyle | null>(null);
+  const [thingMenu, setThingMenu] = useState<ThingMenuAt | null>(null);
+  const closeThingMenu = useCallback(() => setThingMenu(null), []);
+  useEffect(() => setThingMenu(null), [shown, mode]);
+  // As in the game the mouse is taken, so there is nothing to click a menu with.
+  useRightClick(view, !!map && !fall && !share.photo && !logic.play && walking !== "game" && ["select", "move", "rotate", "scale"].includes(settings.tool), (at) => {
+    if (at.key === null && !hidden.length) return;
+    if (at.key !== null && !selection.keys.includes(at.key)) setSelection({ keys: [at.key], faces: [] });
+    setThingMenu(at);
+  });
+  const [listTab, setListTab] = useState<"outliner" | "visgroups">(() => (localStorage.getItem("list tab") === "visgroups" ? "visgroups" : "outliner"));
+  useEffect(() => localStorage.setItem("list tab", listTab), [listTab]);
+  const listSize = listTab === "visgroups" ? ("groups" as const) : ("outliner" as const);
+  const pickMany = useCallback((keys: number[], add: boolean) => setSelection((s) => ({ faces: [], keys: !add ? keys : keys.length === 1 && s.keys.includes(keys[0]) ? s.keys.filter((k) => k !== keys[0]) : [...new Set([...s.keys, ...keys])] })), []);
+
   // Props that come to rest
 
   const rest = (way: Toward) =>
@@ -892,7 +935,6 @@ export function App() {
     letFall(props, how, 0);
   };
 
-  const [walking, setWalking] = useState<WalkStyle | null>(null);
   const walk = () => {
     if (walking) return view.current?.endWalk();
     if (!view.current?.walk(prefs.walk)) setMessage({ text: "There is no floor to stand on here. Look at a floor and try again.", bad: false });
@@ -968,6 +1010,12 @@ export function App() {
         return setInside((i) => ({ ...i, [mode]: !i[mode] }));
       case "look":
         return setLit((l) => ({ ...l, [mode]: !l[mode] }));
+      case "hide":
+        return hidePicked();
+      case "hideRest":
+        return hideRest();
+      case "showAll":
+        return hide(hidden, false);
       case "snap":
         return change({ snap: !settings.snap });
     }
@@ -1632,6 +1680,7 @@ export function App() {
                 </p>
               ))}
             </div>
+            {map && hidden.length > 0 && !share.photo && !logic.play && !fall && <HiddenChip count={hidden.length} onShow={() => hide(hidden, false)} />}
             <div className="stack">
               {!showHelper && <HelperCard {...helperParts} busy={atWork} onOpen={() => (closeMeters(), setShowHelper(true))} />}
               <BuildCard build={building} onGoTo={goTo} onAdd={addFor} onPlayAnyway={() => void building.start(easy ? "quick" : quality, true)} showLog={!easy} />
@@ -1706,7 +1755,7 @@ export function App() {
           {map && !helperPanel && !sharePanel && !scriptPanel && !fall && tool === "entity" && !mine && settings.entity.box && (
             <PlacingPanel prop={prop} placing={settings.placing} onChange={(some) => change({ placing: { ...settings.placing, ...some } })} />
           )}
-          {map && !helperPanel && !sharePanel && !tryPanel && !linksPanel && !scriptPanel && !landPanel && !(tool === "entity" && (mine || settings.entity.box)) && <EasyPanel map={map} selection={selection} classes={classes} material={settings.material} onCommand={edit} onTexture={() => pickTool("paint")} tool={tool} fitted={fitted} onPart={usePart} onFall={startFall} onWork={toLinks} />}
+          {map && !helperPanel && !sharePanel && !tryPanel && !linksPanel && !scriptPanel && !landPanel && !(tool === "entity" && (mine || settings.entity.box)) && <EasyPanel map={map} selection={selection} classes={classes} material={settings.material} onCommand={edit} onTexture={() => pickTool("paint")} tool={tool} fitted={fitted} onPart={usePart} onFall={startFall} onWork={toLinks} onHide={hidePicked} onHideRest={hideRest} />}
         </aside>
       ) : (
         <>
@@ -1733,13 +1782,18 @@ export function App() {
             </aside>
           ) : (
             <aside className="right">
-              <section className="panel" style={{ height: sizes.outliner, flex: "0 1 auto" }} aria-label="Outliner">
-                <div className="bar title">
-                  <Icon name="list" /> Outliner
+              <section className="panel" style={{ height: sizes[listSize], flex: "0 1 auto" }} aria-label="Lists of everything">
+                <div className="panel-tabs" role="tablist" aria-label="Lists">
+                  <button role="tab" aria-selected={listTab === "outliner"} onClick={() => setListTab("outliner")}>
+                    <Icon name="list" /> Outliner
+                  </button>
+                  <button role="tab" aria-selected={listTab === "visgroups"} title="Groups of things to show and hide together" onClick={() => setListTab("visgroups")}>
+                    <Icon name="eye" /> Visgroups
+                  </button>
                 </div>
-                {map ? <Outliner map={map} selected={selection.keys} onSelect={pickOne} onFrame={frame} /> : <p className="empty">Everything in the map will be listed here.</p>}
+                {map && about && listTab === "visgroups" ? <Visgroups map={map} groups={about.groups} leaveOut={about.leaveOut} selected={selection.keys} view={view} onSelect={pickMany} onFrame={frame} onHide={hide} onCommand={command} /> : map ? <Outliner map={map} selected={selection.keys} onSelect={pickOne} onFrame={frame} /> : <p className="empty">Everything in the map will be listed here.</p>}
               </section>
-              <Splitter name="outliner" axis="y" value={sizes.outliner} dir={1} reset={DEFAULT_SIZES.outliner} onChange={(v) => resize("outliner", v)} />
+              <Splitter name="lists" axis="y" value={sizes[listSize]} dir={1} reset={DEFAULT_SIZES[listSize]} onChange={(v) => resize(listSize, v)} />
               {fall ? (
                 <DropPanel fall={fall} how={falling} onChange={(some) => setFalling({ ...falling, ...some })} />
               ) : landPanel ? (
@@ -1875,6 +1929,15 @@ export function App() {
       </footer>
       {!easy && bring.file && <ImportWindow bring={bring} used={bringUsed} onAsk={() => importFile()} />}
       {opening && <OpenWindow key={opening.file ?? "link"} opening={opening} onFile={() => open()} onOpened={opened} onClose={() => setOpening(null)} />}
+      {map && thingMenu && (
+        <ThingMenu
+          at={thingMenu}
+          hidden={hidden.length}
+          keys={{ move: label(keymap, "move"), copy: label(keymap, "copy"), hide: label(keymap, "hide"), rest: label(keymap, "hideRest"), all: label(keymap, "showAll"), delete: label(keymap, "delete") }}
+          onDo={act}
+          onClose={closeThingMenu}
+        />
+      )}
       {map && logic.asking && <LinkMenu logic={logic} />}
       {reporting && (
         <ReportWindow

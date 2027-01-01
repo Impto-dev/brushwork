@@ -72,6 +72,13 @@ export type Command =
   | { do: "paintLand"; keys: number[]; steep: boolean; low: boolean }
   | { do: "path"; points: Vec3[]; lifts: number[]; normal: Vec3; width: number; soft: number; dig: number; level: boolean; paint: boolean }
   | { do: "bend"; faces: FaceId[] }
+  | { do: "hide"; keys: number[]; hide: boolean }
+  | { do: "leaveHidden"; on: boolean }
+  | { do: "addGroup"; name: string; keys: number[]; parent?: number | null }
+  | { do: "putInGroup"; keys: number[]; group: number | null; also?: boolean }
+  | { do: "changeGroup"; group: number; name?: string; color?: string }
+  | { do: "moveGroup"; group: number; parent: number | null }
+  | { do: "removeGroup"; group: number }
   | { do: "script"; script: string; at: Vec3[]; keys: number[]; values: Values; material: string };
 
 export interface Opened {

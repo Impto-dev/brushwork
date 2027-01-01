@@ -33,6 +33,10 @@ pub struct Item {
     pub parent: Option<usize>,
     /// Hidden in the editor that saved the map.
     pub hidden: bool,
+    /// Hidden, and left out of the game too.
+    pub skipped: bool,
+    /// Numbers of the groups it is in.
+    pub groups: Vec<u32>,
     /// A brush whose sides do not close into a solid shape.
     pub broken: bool,
     pub origin: Option<Vec3>,
@@ -89,6 +93,8 @@ struct Face {
 struct Builder<'a> {
     /// Build only these, for a preview.
     only: Option<&'a HashSet<u32>>,
+    /// Hidden things stay out of the game.
+    leaves_out: bool,
     out: Scene,
     faces: Vec<Face>,
     materials: HashMap<String, usize>,
@@ -109,6 +115,7 @@ pub fn build_only(map: &Document, keys: &HashSet<u32>) -> Scene {
 fn build_with(map: &Document, only: Option<&HashSet<u32>>) -> Scene {
     let mut b = Builder {
         only,
+        leaves_out: map.leaves_hidden_out(),
         ..Default::default()
     };
     for world in map.blocks("world") {
@@ -121,6 +128,14 @@ fn build_with(map: &Document, only: Option<&HashSet<u32>>) -> Scene {
         b.entity(e, true);
     }
     b.finish()
+}
+
+/// The groups a brush or entity says it is in.
+pub fn groups_of(b: &Block) -> Vec<u32> {
+    let all = b.blocks("editor").flat_map(|e| e.pairs());
+    all.filter(|(k, _)| k.eq_ignore_ascii_case("visgroupid"))
+        .filter_map(|(_, v)| v.trim().parse().ok())
+        .collect()
 }
 
 impl Builder<'_> {
@@ -239,6 +254,13 @@ impl Builder<'_> {
             name: String::new(),
             parent,
             hidden,
+            // Brushes of a hidden entity go where the entity goes.
+            skipped: hidden
+                && match parent.map(|p| &self.out.items[p]) {
+                    Some(p) if p.hidden => p.skipped,
+                    _ => self.leaves_out || !solid.is_unseen(),
+                },
+            groups: groups_of(solid),
             broken,
             origin: None,
             angles: [0.0; 3],
@@ -288,6 +310,8 @@ impl Builder<'_> {
             name: get("targetname"),
             parent: None,
             hidden,
+            skipped: hidden && (self.leaves_out || !e.is_unseen()),
+            groups: groups_of(e),
             broken: false,
             origin,
             angles: vec3(&get("angles")).unwrap_or_default(),

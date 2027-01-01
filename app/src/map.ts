@@ -13,6 +13,10 @@ export interface Item {
   name: string;
   parent: number | null;
   hidden: boolean;
+  /** Hidden, and left out of the game too. */
+  skipped: boolean;
+  /** Numbers of the groups it is in. */
+  groups: number[];
   broken: boolean;
   origin: Vec3 | null;
   angles: Vec3;
@@ -31,6 +35,16 @@ export interface Item {
   edges: [number, number];
 }
 
+/** What Hammer calls a visgroup. */
+export interface Group {
+  id: number;
+  name: string;
+  /** Red, green and blue, such as "255 128 0". */
+  color: string;
+  /** The group this one is in. */
+  parent: number | null;
+}
+
 /** What the buttons need to know after a change. */
 export interface About {
   path: string | null;
@@ -43,6 +57,10 @@ export interface About {
   versions: [number, boolean][];
   /** What to select now, when that changed. */
   select: number[] | null;
+  /** Each comes after the one it is in. */
+  groups: Group[];
+  /** Hidden things stay out of the game. */
+  leaveOut: boolean;
 }
 
 export interface MapData {

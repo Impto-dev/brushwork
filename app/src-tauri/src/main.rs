@@ -136,6 +136,8 @@ fn whole(s: &Session, select: Option<Vec<u32>>) -> Response {
         "done": s.done(),
         "versions": s.versions(),
         "select": select,
+        "groups": edit::groups(s.map()),
+        "leaveOut": s.map().leaves_hidden_out(),
     });
     Response::new(reply::scene(&scene::build(s.map()), about))
 }
@@ -272,7 +274,11 @@ fn rest_things(
     lean: bool,
     editor: State<Editor>,
 ) -> Result<serde_json::Value, String> {
-    let map = lock(&editor.desk.map).as_ref().ok_or(NO_MAP)?.map().clone();
+    let map = lock(&editor.desk.map)
+        .as_ref()
+        .ok_or(NO_MAP)?
+        .map()
+        .as_built();
     let content = &editor.desk.content;
     let (list, lost) = props::rest(&map, content, &editor.shapes, &keys, way, lean);
     Ok(json!({ "list": list, "lost": lost }))
@@ -288,7 +294,11 @@ fn prop_shape(path: String, editor: State<Editor>) -> Vec<Vec<[f32; 3]>> {
 #[tauri::command(async)]
 fn drop_props(ask: fall::Ask, editor: State<Editor>) -> Result<Response, String> {
     let mine = editor.falling.fetch_add(1, Ordering::Relaxed) + 1;
-    let map = lock(&editor.desk.map).as_ref().ok_or(NO_MAP)?.map().clone();
+    let map = lock(&editor.desk.map)
+        .as_ref()
+        .ok_or(NO_MAP)?
+        .map()
+        .as_built();
     let stop = || editor.falling.load(Ordering::Relaxed) != mine;
     let done = props::drop(&map, &editor.desk.content, &editor.shapes, &ask, &stop)?;
     Ok(Response::new(reply::fall(&done)))
@@ -557,7 +567,7 @@ fn map_needs(editor: State<Editor>) -> Vec<share::Group> {
     if content.games().is_empty() {
         return Vec::new();
     }
-    let Some(map) = lock(&editor.desk.map).as_ref().map(|s| s.map().clone()) else {
+    let Some(map) = lock(&editor.desk.map).as_ref().map(|s| s.map().as_built()) else {
         return Vec::new();
     };
     let mut found = share::find(&map, &scene::build(&map), &content, "").groups;

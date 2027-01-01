@@ -500,3 +500,36 @@ fn what_came_inside_another_map_goes_along() {
     fs::remove_file(file).unwrap();
     fs::remove_dir_all(f).unwrap();
 }
+
+/// What you only put out of sight is in the game, a wall as well as a lamp.
+#[test]
+fn hidden_things_are_built_unless_you_say_so() {
+    let mut map = room(None, LIGHT, WALL);
+    let items = scene::build(&map).items;
+    for id in ["2", "501"] {
+        let key = items.iter().find(|i| i.id == id).unwrap().key;
+        assert_eq!(map.hide(key), Some(true));
+    }
+    // As it comes back from the file.
+    let mut map = Document::parse(&map.to_bytes()).unwrap();
+    let open = |map: &Document| build::leak::is_open(map, &|_| false);
+    assert_eq!(build::room::look(&map).counts[0].used, {
+        let plain = build::room::look(&room(None, LIGHT, WALL));
+        plain.counts[0].used
+    });
+    assert!(!open(&map));
+    let gmod = content::find_gmod();
+    let c = gmod.as_deref().map(Content::game).unwrap_or_default();
+    if let Some(gmod) = &gmod {
+        let built = compile(gmod, &c, "unseen", &map, false);
+        assert!(built.problems.is_empty() && built.leak.is_empty());
+        assert!(light(built.map.as_ref().unwrap()) > 1000);
+        fs::remove_file(built.map.unwrap()).unwrap();
+    }
+    map.leave_hidden_out(true);
+    assert!(open(&map));
+    if let Some(gmod) = &gmod {
+        let built = compile(gmod, &c, "leftout", &map, false);
+        assert!(built.map.is_none() && built.problems.iter().any(|p| p.leak));
+    }
+}

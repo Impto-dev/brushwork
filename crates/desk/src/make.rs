@@ -222,7 +222,7 @@ fn list(problems: &[Problem], out: &mut String) {
 }
 
 pub fn check(desk: &Desk, _: ask::Nothing, _: &Job) -> Result<Reply, String> {
-    let map = desk.copy()?;
+    let map = desk.copy()?.as_built();
     let scene = scene::build(&map);
     let (solid, lit) = match desk.game() {
         Game::Ready { gmod, .. } => (
@@ -283,7 +283,9 @@ pub fn compile(desk: &Desk, ask: ask::Compile, job: &Job) -> Result<Reply, Strin
         .and_then(|b| std::fs::metadata(b.map.as_ref()?).ok());
     let _ = std::fs::remove_dir_all(&folder);
     let mut built = built?;
-    built.problems.extend(assets(desk, &scene::build(&map)));
+    built
+        .problems
+        .extend(assets(desk, &scene::build(&map.as_built())));
     let seconds = start.elapsed().as_secs_f64();
     let mut out = match (&size, built.problems.len()) {
         (Some(m), n) => format!(

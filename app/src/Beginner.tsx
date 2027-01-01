@@ -138,6 +138,8 @@ interface EasyProps {
   onFall: () => void;
   /** Lets it set off something else, or be set off. */
   onWork?: () => void;
+  onHide: () => void;
+  onHideRest: () => void;
 }
 
 const NO_FACES: FaceId[] = [];
@@ -149,7 +151,7 @@ const NAMES: [RegExp, string, IconName][] = [
 ];
 
 export function EasyPanel(p: EasyProps) {
-  const { map, selection, onCommand, onTexture, tool, fitted, material, onPart, onFall, onWork } = p;
+  const { map, selection, onCommand, onTexture, tool, fitted, material, onPart, onFall, onWork, onHide, onHideRest } = p;
   const [all, setAll] = useState(false);
   const { keys } = selection;
   const chosen = new Set(keys);
@@ -215,6 +217,12 @@ export function EasyPanel(p: EasyProps) {
             </button>
           )}
           <button onClick={() => onCommand({ do: "duplicate", keys, by: [64, 0, 0] })}>Copy</button>
+          <button onClick={onHide} title="Only out of your sight. It stays in the game">
+            Hide
+          </button>
+          <button onClick={onHideRest} title="Leaves only this in sight. The rest stays in the game">
+            Hide the rest
+          </button>
           <button onClick={() => onCommand({ do: "delete", keys })}>Delete</button>
         </div>
       </div>

@@ -292,7 +292,8 @@ pub struct Lamps {
 
 impl Lamps {
     pub fn read(scene: &Scene, shadows: bool, off: bool) -> Lamps {
-        let shown = scene.items.iter().filter(|i| !i.hidden);
+        // A lamp you only hid from view still shines in the game.
+        let shown = scene.items.iter().filter(|i| !i.skipped);
         let all = shown.filter_map(|i| Light::read(i, off)).collect();
         Lamps { all, shadows }
     }

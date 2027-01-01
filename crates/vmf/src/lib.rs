@@ -205,6 +205,88 @@ impl Block {
     }
 }
 
+/// Hammer leaves everything hidden out of the game. Things hidden here are only out of sight, so
+/// they carry this in their `editor` block. Hammer skips names it does not know.
+const UNSEEN: &str = "brushworkhidden";
+/// Our own section, with how the person wants this map built.
+const OWN: &str = "brushwork";
+const LEAVE_OUT: &str = "leavehidden";
+
+impl Block {
+    fn is(&self, name: &str) -> bool {
+        self.name.bytes().eq_ignore_ascii_case(name.as_bytes())
+    }
+
+    /// Hidden here, and not by the editor that saved the map.
+    pub fn is_unseen(&self) -> bool {
+        self.blocks("editor")
+            .any(|e| e.get(UNSEEN).is_some_and(|v| v == "1"))
+    }
+
+    /// The part with groups and colours, which is made when there is none.
+    pub fn editor_mut(&mut self) -> &mut Block {
+        let is = |n: &Node| matches!(n, Node::Block(b) if b.is("editor"));
+        let at = self.children.iter().position(is).unwrap_or_else(|| {
+            let inside = self.indent();
+            let line = if inside.starts_with("\r\n") {
+                "\r\n"
+            } else {
+                "\n"
+            };
+            let depth = inside.matches('\t').count();
+            self.push(Block::new("editor", depth, line));
+            self.children.len() - 1
+        });
+        match &mut self.children[at] {
+            Node::Block(b) => Arc::make_mut(b),
+            Node::Pair { .. } => unreachable!("only blocks were looked at"),
+        }
+    }
+
+    /// Takes away every sign that this was hidden.
+    pub fn mark_shown(&mut self) {
+        for e in self.blocks_mut("editor") {
+            e.remove(UNSEEN);
+            for key in ["visgroupshown", "visgroupautoshown"] {
+                if e.get(key).is_some_and(|v| v == "0") {
+                    e.set(key, "1");
+                }
+            }
+        }
+    }
+}
+
+/// Takes things out of `hidden` blocks. With `all` every one, else only those hidden here.
+fn lift(nodes: &mut Vec<Node>, all: bool) {
+    let is_hidden = |n: &Node| matches!(n, Node::Block(b) if b.is("hidden"));
+    if !nodes.iter().any(is_hidden) {
+        return;
+    }
+    let mut out = Vec::with_capacity(nodes.len());
+    for n in nodes.drain(..) {
+        let Node::Block(mut h) = n else {
+            out.push(n);
+            continue;
+        };
+        if !h.is("hidden") {
+            out.push(Node::Block(h));
+            continue;
+        }
+        let seen = |n: &Node| matches!(n, Node::Block(b) if all || b.is_unseen());
+        if h.children.iter().any(seen) {
+            let (free, stay): (Vec<_>, Vec<_>) =
+                Arc::make_mut(&mut h).children.drain(..).partition(seen);
+            out.extend(free);
+            if stay.is_empty() {
+                continue;
+            }
+            Arc::make_mut(&mut h).children = stay;
+        }
+        out.push(Node::Block(h));
+    }
+    *nodes = out;
+}
+
 /// A whole map file.
 #[derive(Debug, Clone)]
 pub struct Document {
@@ -356,6 +438,122 @@ impl Document {
         });
         let at = last.map_or(self.nodes.len(), |n| n + 1);
         self.nodes.insert(at, Node::Block(Arc::new(entity)));
+    }
+
+    /// The section with this name, which is made before the world when there is none.
+    pub fn section_mut(&mut self, name: &str) -> &mut Block {
+        let find = |nodes: &[Node], name: &str| {
+            let is = |n: &Node| matches!(n, Node::Block(b) if b.is(name));
+            nodes.iter().position(is)
+        };
+        let at = find(&self.nodes, name).unwrap_or_else(|| {
+            let at = find(&self.nodes, "world").unwrap_or(self.nodes.len());
+            let block = Block::new(name, 0, if at == 0 { "" } else { self.line() });
+            self.nodes.insert(at, Node::Block(Arc::new(block)));
+            at
+        });
+        match &mut self.nodes[at] {
+            Node::Block(b) => Arc::make_mut(b),
+            Node::Pair { .. } => unreachable!("only blocks were looked at"),
+        }
+    }
+
+    /// Whether hidden things stay out of the game, as in Hammer.
+    pub fn leaves_hidden_out(&self) -> bool {
+        self.blocks(OWN)
+            .any(|b| b.get(LEAVE_OUT).is_some_and(|v| v == "1"))
+    }
+
+    pub fn leave_hidden_out(&mut self, on: bool) {
+        if on {
+            self.section_mut(OWN).set(LEAVE_OUT, "1");
+        } else {
+            self.nodes
+                .retain(|n| !matches!(n, Node::Block(b) if b.is(OWN)));
+        }
+    }
+
+    fn is_hidden(&self, path: &[usize]) -> bool {
+        let mut nodes = &self.nodes;
+        for i in &path[..path.len().saturating_sub(1)] {
+            let Node::Block(b) = &nodes[*i] else {
+                return false;
+            };
+            if b.is("hidden") {
+                return true;
+            }
+            nodes = &b.children;
+        }
+        false
+    }
+
+    /// Puts a brush or entity out of sight. Says whether that changed anything.
+    pub fn hide(&mut self, key: u32) -> Option<bool> {
+        let path = self.path(key)?;
+        if self.is_hidden(&path) {
+            return Some(false);
+        }
+        let line = self.line();
+        let (last, above) = path.split_last()?;
+        let Node::Block(b) = &mut self.list(above)[*last] else {
+            return None;
+        };
+        let e = Arc::make_mut(b).editor_mut();
+        e.set(UNSEEN, "1");
+        e.set("visgroupshown", "0");
+        let mut hidden = Block::new("hidden", above.len(), line);
+        hidden.children.push(Node::Block(b.clone()));
+        self.list(above)[*last] = Node::Block(Arc::new(hidden));
+        Some(true)
+    }
+
+    /// Brings a brush or entity back, with every brush in it. Says whether that changed anything.
+    pub fn show(&mut self, key: u32) -> Option<bool> {
+        let path = self.path(key)?;
+        let was = self.is_hidden(&path);
+        let (last, above) = path.split_last()?;
+        let Node::Block(b) = &mut self.list(above)[*last] else {
+            return None;
+        };
+        let inside = b.blocks("hidden").next().is_some();
+        if !was && !inside && !b.is_unseen() {
+            return Some(false);
+        }
+        let block = Arc::make_mut(b);
+        block.mark_shown();
+        lift(&mut block.children, true);
+        block.blocks_mut("solid").for_each(Block::mark_shown);
+        if was {
+            let list = self.list(above);
+            let node = list.remove(*last);
+            let empty = list.is_empty();
+            // Only the block right around it can be a `hidden` one.
+            let (at, up) = above.split_last()?;
+            let list = self.list(up);
+            if empty {
+                list[*at] = node;
+            } else {
+                list.insert(at + 1, node);
+            }
+        }
+        Some(true)
+    }
+
+    /// The map as the game gets it: things that were only put out of sight are back in it.
+    pub fn as_built(&self) -> Document {
+        let mut map = self.clone();
+        if map.leaves_hidden_out() {
+            return map;
+        }
+        lift(&mut map.nodes, false);
+        for n in &mut map.nodes {
+            if let Node::Block(b) = n {
+                if (b.is("world") || b.is("entity")) && b.blocks("hidden").next().is_some() {
+                    lift(&mut Arc::make_mut(b).children, false);
+                }
+            }
+        }
+        map
     }
 
     /// The largest `id` in the file. New things count on from here.

@@ -7,11 +7,13 @@ export interface PanelSizes {
   board: number;
   /** Height of the outliner inside the right column. */
   outliner: number;
+  /** The same while it shows the visgroups, which need more room. */
+  groups: number;
   /** Width of the right column while a script is open. */
   code: number;
 }
 
-export const DEFAULT_SIZES: PanelSizes = { right: 320, shelf: 240, board: 380, outliner: 300, code: 560 };
+export const DEFAULT_SIZES: PanelSizes = { right: 320, shelf: 240, board: 380, outliner: 300, groups: 440, code: 560 };
 
 /** The default before the list of games was added. Every window saved it, so it was not chosen. */
 const OLD_SHELF = 148;
@@ -21,6 +23,7 @@ const LIMITS: Record<keyof PanelSizes, [number, number]> = {
   shelf: [72, 420],
   board: [160, 760],
   outliner: [90, 640],
+  groups: [160, 760],
   code: [380, 900],
 };
 

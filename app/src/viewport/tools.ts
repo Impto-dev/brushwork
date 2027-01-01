@@ -608,6 +608,19 @@ export class Tools {
     return world.pickFlat(axes.right, axes.up, ray.origin.getComponent(axes.right), ray.origin.getComponent(axes.up), reach);
   }
 
+  thingAt(at: At): number | null {
+    const item = this.itemAt(at);
+    return item === null ? null : this.views.world!.owner(item);
+  }
+
+  /** The select tool leaves drags on what is selected free in the 3D view. */
+  isPicked(at: At): boolean {
+    const { tool, faces } = this.settings;
+    if (tool !== "select" || faces || !this.selection.keys.length) return false;
+    const key = this.thingAt(at);
+    return key !== null && this.selection.keys.includes(key);
+  }
+
   private click(at: At, shift: boolean) {
     const world = this.views.world;
     if (!world) return;

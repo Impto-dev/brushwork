@@ -309,8 +309,9 @@ fn area(corners: &[Vec3]) -> f64 {
     dot(sum, sum).sqrt() / 2.0
 }
 
-/// Counts what is in a map that was not built yet. Hidden things are not built, so they are left out.
+/// Counts what is in a map that was not built yet. Things that stay out of the game are left out.
 pub fn look(map: &Document) -> Room {
+    let map = &map.as_built();
     let mut r = Reader::default();
     for world in map.blocks("world") {
         for s in world.blocks("solid") {

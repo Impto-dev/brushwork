@@ -5,6 +5,7 @@ export type ActionId =
   | ("rest" | "restUp" | "restWall" | "fall" | "brush" | "terrain" | "import" | "link" | "links")
   | ("detail" | "untie" | "hollow")
   | ("frame" | "fit" | "views" | "walk" | "inside" | "look" | "snap" | "finer" | "coarser")
+  | ("hide" | "hideRest" | "showAll")
   | ("undo" | "redo" | "play" | "try");
 
 export const ACTIONS: [ActionId, string][] = [
@@ -42,6 +43,9 @@ export const ACTIONS: [ActionId, string][] = [
   ["snap", "Snap on or off"],
   ["finer", "Smaller grid"],
   ["coarser", "Bigger grid"],
+  ["hide", "Hide"],
+  ["hideRest", "Hide everything else"],
+  ["showAll", "Show everything"],
   ["undo", "Undo"],
   ["redo", "Redo"],
   ["play", "Play in GMod"],
@@ -74,6 +78,9 @@ const BOTH = {
   link: ["Shift+KeyL"],
   links: ["KeyL"],
   try: ["F8"],
+  hide: ["KeyH"],
+  hideRest: ["Shift+KeyH"],
+  showAll: ["Alt+KeyH"],
 };
 
 export const PRESETS: Record<Exclude<PresetName, "own">, Keys> = {

@@ -1052,6 +1052,7 @@ impl Search<'_> {
 
 /// Looks for holes. `see_through` says whether the game looks through a material.
 pub fn find(map: &Document, see_through: &dyn Fn(&str) -> bool, stop: &dyn Fn() -> bool) -> Leaks {
+    let map = &map.as_built();
     let Map {
         walls,
         soft,
@@ -1147,7 +1148,7 @@ pub fn find(map: &Document, see_through: &dyn Fn(&str) -> bool, stop: &dyn Fn() 
 
 /// Whether anything can be reached from outside. The quick part of `find`.
 pub fn is_open(map: &Document, see_through: &dyn Fn(&str) -> bool) -> bool {
-    let m = read(map, see_through);
+    let m = read(&map.as_built(), see_through);
     let (open, stuck) = flood_and_stuck(&m.walls, &m.things);
     stuck || !open.is_empty()
 }

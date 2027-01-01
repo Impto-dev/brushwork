@@ -5,6 +5,7 @@
 //! checked, so a brush the game cannot use never gets into the map.
 
 mod ground;
+mod groups;
 mod land;
 mod shape;
 mod turn;
@@ -17,6 +18,7 @@ use std::collections::HashSet;
 use vmf::{Block, Document, Node};
 
 pub use ground::{Form, Land, Shades};
+pub use groups::{groups, Group};
 pub use land::{How, Path, Stroke, DAB};
 pub use shape::check;
 pub use turn::placed;
@@ -252,6 +254,47 @@ pub enum Command {
     Bend {
         faces: Vec<FaceId>,
     },
+    /// Puts things out of sight, or brings them back.
+    Hide {
+        keys: Vec<u32>,
+        hide: bool,
+    },
+    /// Whether hidden things stay out of the game.
+    LeaveHidden {
+        on: bool,
+    },
+    /// A new group, with these things in it. They stay in their other groups too.
+    AddGroup {
+        name: String,
+        keys: Vec<u32>,
+        #[serde(default)]
+        parent: Option<u32>,
+    },
+    /// Puts things in a group and out of their others. `also` keeps the others. Without a group
+    /// they are in none after it.
+    PutInGroup {
+        keys: Vec<u32>,
+        group: Option<u32>,
+        #[serde(default)]
+        also: bool,
+    },
+    /// Another name or colour. The colour is red, green and blue, as in `255 128 0`.
+    ChangeGroup {
+        group: u32,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        color: Option<String>,
+    },
+    /// Puts a group inside another, or on its own.
+    MoveGroup {
+        group: u32,
+        parent: Option<u32>,
+    },
+    /// The things in it stay in the map.
+    RemoveGroup {
+        group: u32,
+    },
 }
 
 /// A direction along the ground.
@@ -302,6 +345,15 @@ impl Command {
             Command::PaintLand { .. } => "Paint terrain",
             Command::Path(_) => "Make a path",
             Command::Bend { .. } => "Turn into terrain",
+            Command::Hide { hide: true, .. } => "Hide",
+            Command::Hide { .. } => "Show",
+            Command::LeaveHidden { .. } => "Change what is built",
+            Command::AddGroup { .. } => "New group",
+            Command::PutInGroup { group: None, .. } => "Take out of group",
+            Command::PutInGroup { .. } => "Put in group",
+            Command::ChangeGroup { .. } => "Change group",
+            Command::MoveGroup { .. } => "Move group",
+            Command::RemoveGroup { .. } => "Remove group",
         }
     }
 }
@@ -426,6 +478,13 @@ impl Command {
                 | Command::PaintLand { .. }
                 | Command::Path(_)
                 | Command::Bend { .. }
+                | Command::Hide { .. }
+                | Command::LeaveHidden { .. }
+                | Command::AddGroup { .. }
+                | Command::PutInGroup { .. }
+                | Command::ChangeGroup { .. }
+                | Command::MoveGroup { .. }
+                | Command::RemoveGroup { .. }
         )
     }
 }
@@ -760,6 +819,18 @@ impl Edit {
                 self.out.select = Some(Vec::new());
                 Ok(())
             }
+            Command::Hide { keys, hide } => self.hide(keys, *hide),
+            Command::LeaveHidden { on } => {
+                self.out.map.leave_hidden_out(*on);
+                Ok(())
+            }
+            Command::AddGroup { name, keys, parent } => self.add_group(name, keys, *parent),
+            Command::PutInGroup { keys, group, also } => self.put_in_group(keys, *group, *also),
+            Command::ChangeGroup { group, name, color } => {
+                self.change_group(*group, name.as_deref(), color.as_deref())
+            }
+            Command::MoveGroup { group, parent } => self.move_group(*group, *parent),
+            Command::RemoveGroup { group } => self.remove_group(*group),
         }
     }
 
@@ -1019,6 +1090,10 @@ impl Edit {
                 self.touch_owner(owner);
             }
         }
+        // A copy of something hidden would be nowhere to be seen.
+        for k in &made {
+            self.out.map.show(*k);
+        }
         self.made(made);
         Ok(())
     }
@@ -1097,6 +1172,8 @@ impl Edit {
             let key = new.key();
             let owner = self.out.map.owner(face.key);
             let old = self.out.map.find(face.key).ok_or(GONE)?.clone();
+            let mut new = new;
+            groups::inherit(&mut new, &old);
             self.out.map.replace(face.key, vec![old, new]);
             self.touch_owner(owner);
             self.made(vec![key]);
@@ -1121,8 +1198,10 @@ impl Edit {
     }
 
     /// Replaces a brush with others, in the same entity.
-    fn swap(&mut self, key: u32, parts: Vec<Block>) -> Result<(), String> {
+    fn swap(&mut self, key: u32, mut parts: Vec<Block>) -> Result<(), String> {
         let owner = self.out.map.owner(key);
+        let old = self.out.map.find(key).ok_or(GONE)?;
+        parts.iter_mut().for_each(|p| groups::inherit(p, old));
         let keys: Vec<u32> = parts.iter().map(Block::key).collect();
         self.out.map.replace(key, parts).ok_or(GONE)?;
         self.out.removed.insert(key);
@@ -1324,11 +1403,17 @@ impl Edit {
         let mut e = Block::new("entity", 0, self.line);
         e.set("id", &self.ids.next());
         e.set("classname", class);
+        let mut all = Vec::new();
         for k in brushes {
-            let solid = self.out.map.find(k).ok_or(GONE)?.clone();
+            let mut solid = self.out.map.find(k).ok_or(GONE)?.clone();
+            all.extend(self.groups_with_owner(k));
             self.remove(k)?;
+            // From now on the entity says which groups it is in.
+            solid.mark_shown();
+            groups::set(&mut solid, &[]);
             e.push(solid);
         }
+        groups::set(&mut e, &all);
         let key = e.key();
         self.out.map.add_entity(e);
         self.made(vec![key]);
@@ -1342,7 +1427,13 @@ impl Edit {
             if b.name().eq_ignore_ascii_case("solid") {
                 continue;
             }
-            let solids: Vec<Block> = solids_of(b).into_iter().cloned().collect();
+            let mut solids: Vec<Block> = solids_of(b).into_iter().cloned().collect();
+            let all = scene::groups_of(b);
+            for s in &mut solids {
+                s.mark_shown();
+                let own = scene::groups_of(s).into_iter().chain(all.iter().copied());
+                groups::set(s, &own.collect::<Vec<_>>());
+            }
             if solids.is_empty() {
                 return Err("This entity has no brushes.".into());
             }
