@@ -129,6 +129,7 @@ impl Finder<'_> {
 
 /// `name` is what the finished map is called.
 pub fn find(map: &Document, scene: &Scene, content: &Content, name: &str) -> Uses {
+    let content = &content.for_map(scene.files());
     let mut f = Finder {
         content,
         files: BTreeMap::new(),

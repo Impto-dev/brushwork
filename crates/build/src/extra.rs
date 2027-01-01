@@ -58,6 +58,7 @@ pub fn collect(
     name: &str,
     folder: &Path,
 ) -> io::Result<usize> {
+    let content = &content.for_map(scene.files());
     let mut files = BTreeSet::new();
     for m in &scene.materials {
         files.extend(Material::files(content, &m.to_lowercase()));
@@ -182,6 +183,63 @@ mod tests {
             at(f.join("Other").join("zz_other")),
         );
         assert!(addon < at(real) && at(gmod.join("garrysmod")) < other);
+        fs::remove_dir_all(f).unwrap();
+    }
+
+    /// Left 4 Dead has many textures that big maps carry too. Players without that game see
+    /// them in purple when they are left out.
+    #[test]
+    fn a_map_keeps_what_it_carried_when_another_game_has_it_too() {
+        let f = std::env::temp_dir().join(format!("brushwork-both-{}", std::process::id()));
+        let put = |path: &str, data: &str| {
+            let to = f.join(path);
+            fs::create_dir_all(to.parent().unwrap()).unwrap();
+            fs::write(to, data).unwrap();
+        };
+        put("GarrysMod/garrysmod/gameinfo.txt", "");
+        put("Other/zz_other/gameinfo.txt", "");
+        put("Other/zz_other/materials/both.vmt", "the game");
+        put(
+            "GarrysMod/garrysmod/cfg/mountdepots.txt",
+            "\"gamedepotsystem\" { \"zz_other\" \"1\" }",
+        );
+        // A zip with two files that are not squeezed.
+        let (mut kept, mut list) = (Vec::new(), Vec::new());
+        for (name, text) in [
+            ("materials/both.vmt", "the map"),
+            ("materials/only.vmt", "the map"),
+        ] {
+            let (name_len, len) = (name.len() as u8, text.len() as u8);
+            let sizes = [len, 0, 0, 0, len, 0, 0, 0, name_len, 0];
+            let at = (kept.len() as u32).to_le_bytes();
+            kept.extend([b"PK\x03\x04", &[0; 14][..], &sizes, &[0; 2]].concat());
+            kept.extend([name, text].concat().bytes());
+            list.extend([b"PK\x01\x02", &[0; 16][..], &sizes, &[0; 12], &at].concat());
+            list.extend(name.bytes());
+        }
+        let (at, size) = (kept.len() as u32, list.len() as u32);
+        kept.extend(list);
+        kept.extend([b"PK\x05\x06", &[0, 0, 0, 0, 2, 0, 2, 0][..]].concat());
+        kept.extend([size.to_le_bytes(), at.to_le_bytes()].concat());
+        kept.extend([0; 2]);
+        fs::create_dir_all(f.join("kept")).unwrap();
+        fs::write(f.join("kept/gm_old.12345678.zip"), kept).unwrap();
+
+        let mut content = Content::game(&f.join("GarrysMod"));
+        content.add_kept(&f.join("kept"));
+        let map = Document::parse(b"world { }").unwrap();
+        let packed = |materials: &[&str], folder: &str| {
+            let scene = Scene {
+                materials: materials.iter().map(|m| m.to_string()).collect(),
+                ..Scene::default()
+            };
+            let to = f.join(folder);
+            collect(&map, &scene, &content, "gm_new", &to).unwrap();
+            fs::read_to_string(to.join("materials/both.vmt")).ok()
+        };
+        assert_eq!(packed(&["both", "only"], "a").as_deref(), Some("the map"));
+        // Somebody's own map has nothing to do with the one that was opened.
+        assert_eq!(packed(&["both"], "b"), None);
         fs::remove_dir_all(f).unwrap();
     }
 }

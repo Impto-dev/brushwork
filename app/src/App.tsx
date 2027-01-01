@@ -1443,7 +1443,7 @@ export function App() {
             </span>
           </button>
           {!easy && (
-            <select value={quality} aria-label="Build quality" title="Quick is for trying things out. Best takes much longer and looks better." onChange={(e) => setQuality(e.target.value as Quality)}>
+            <select value={quality} aria-label="Build quality" title="Quick is for trying things out, and makes props look flat and darker. Best takes much longer and looks better." onChange={(e) => setQuality(e.target.value as Quality)}>
               <option value="quick">Quick</option>
               <option value="best">Best light</option>
             </select>

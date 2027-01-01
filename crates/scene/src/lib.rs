@@ -82,6 +82,15 @@ pub struct Scene {
     pub edges: Vec<f32>,
 }
 
+impl Scene {
+    /// The files of every material and model in it, without the files those need.
+    pub fn files(&self) -> Vec<String> {
+        let materials = self.materials.iter().map(|m| format!("materials/{m}.vmt"));
+        let models = self.items.iter().map(|i| i.model.clone());
+        materials.chain(models.filter(|m| !m.is_empty())).collect()
+    }
+}
+
 struct Face {
     item: usize,
     side: usize,

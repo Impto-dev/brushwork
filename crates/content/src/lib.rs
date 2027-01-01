@@ -196,6 +196,30 @@ impl Content {
         layer.is_some_and(|l| matches!(&l.place, Place::Pack(p) if p.is_squeezed()))
     }
 
+    /// A map that was opened can carry files that another game has too. Whoever plays it may not
+    /// have that game, so for a map that uses things only the opened one has, its files win.
+    /// `used` is what the map uses.
+    #[must_use]
+    pub fn for_map(&self, used: impl IntoIterator<Item = String>) -> Content {
+        let mut out = self.clone();
+        let from: HashSet<&Origin> = used
+            .into_iter()
+            .filter_map(|f| self.origin(&f))
+            .filter(|o| matches!(o, Origin::Map(_)))
+            .collect();
+        let other = |l: &Arc<Layer>| matches!(l.origin, Origin::Mounted(_));
+        let Some(at) = self.layers.iter().position(other) else {
+            return out;
+        };
+        let (first, rest) = self.layers[at..]
+            .iter()
+            .cloned()
+            .partition::<Vec<_>, _>(|l| from.contains(&l.origin));
+        out.layers.truncate(at);
+        out.layers.extend(first.into_iter().chain(rest));
+        out
+    }
+
     /// Who the file the game would use comes from.
     pub fn origin(&self, path: &str) -> Option<&Origin> {
         Some(&self.holder(&tidy(path)?)?.origin)
