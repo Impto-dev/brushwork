@@ -164,7 +164,8 @@ fn build_part(
                 "-textureshadows",
             ]
         } else {
-            &["-both", "-fast"]
+            // Not `-fast`: it leaves a wall black when only lamps that can be switched light it.
+            &["-both", "-noextra"]
         };
         if !run("vrad", args, &mut out, Step::Light)? {
             return Ok(out);
