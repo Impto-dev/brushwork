@@ -6,7 +6,7 @@
 
 <img src="docs/pictures/station.webp" width="100%" alt="A subway station in Advanced mode, with a bin selected, its settings on the right and textures below" />
 
-> **Very early.** Version 0.3.1 is a test version, so keep copies of maps you care about.
+> **Very early.** Version 0.3.2 is a test version, so keep copies of maps you care about.
 
 ## What it does
 
