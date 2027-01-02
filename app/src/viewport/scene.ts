@@ -9,6 +9,7 @@ import type { Pose } from "../play";
 import type { Report } from "../scripts";
 import { loadLight, propShape, type MapData, type Vec3 } from "../map";
 import { Assets } from "./assets";
+import { viewOf } from "./inview";
 import { gridStep, paneAt, panesFor, type Pane, type PaneId, type ViewLayout } from "./layout";
 import type { LandSettings } from "./land";
 import { LOOK, type Look } from "./light";
@@ -159,6 +160,7 @@ export class Viewport implements Views {
   private flatScene = new THREE.Scene();
   private floor = new THREE.Group();
   private camera = new THREE.PerspectiveCamera(70, 1, 4, WORLD * 8);
+  private seen = new THREE.Frustum();
   private target = new THREE.Vector3(0, 0, 32);
   private yaw = -1.8;
   private pitch = 0.5;
@@ -1187,6 +1189,9 @@ export class Viewport implements Views {
     this.camera.lookAt(this.target);
     this.camera.aspect = p.w / p.h;
     this.camera.updateProjectionMatrix();
+    viewOf(this.camera, this.seen);
+    this.world?.look(this.seen);
+    this.ghost?.look(this.seen);
     this.renderer.render(this.scene, this.camera);
     this.floor.visible = visible;
   }

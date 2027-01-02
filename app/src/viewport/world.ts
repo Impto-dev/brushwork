@@ -3,6 +3,7 @@ import * as THREE from "three";
 import type { FaceId } from "../commands";
 import { isTool, type Item, type MapData } from "../map";
 import type { Assets, Model } from "./assets";
+import { ballsOf, BrushView, seesAny } from "./inview";
 import { bulb, mirror } from "./light";
 import { Spots } from "./snap";
 
@@ -41,6 +42,9 @@ export class World {
   private lamps: THREE.InstancedMesh | null = null;
   private bulbs: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial> | null = null;
   private models = new Map<THREE.InstancedMesh, number[]>();
+  /** Where the copies of each prop are, for leaving out what is not in view. */
+  private balls = new Map<THREE.InstancedMesh, Float32Array>();
+  private brushView: BrushView | null = null;
   /** Items whose model has not arrived yet. */
   private waiting: number[] = [];
   private missingModels = new Set<string>();
@@ -108,6 +112,14 @@ export class World {
     for (const [mesh, list] of this.models) this.lightModels(mesh, list);
     if (this.lamps) this.lamps.visible = !light.shown;
     if (this.bulbs) this.bulbs.visible = light.shown;
+  }
+
+  /** Leaves out what the camera can't see. Call it before every picture, because it only holds for that one. */
+  look(view: THREE.Frustum) {
+    const { groups } = this.solidParts.geometry;
+    // Doors that are somewhere else while you try the map are not where they were counted.
+    this.brushes.geometry.groups = this.tried.size ? groups : (this.brushView ??= new BrushView(this.map, groups)).seen(view);
+    for (const [mesh, balls] of this.balls) mesh.visible = seesAny(view, balls);
   }
 
   missing() {
@@ -380,7 +392,8 @@ export class World {
   private blocks() {
     if (this.blockList) return this.blockList;
     const { faces, indices, vertices } = this.map;
-    const { groups } = this.brushes.geometry;
+    // All of them, also what is not in view.
+    const { groups } = this.solidParts.geometry;
     const out: NonNullable<World["blockList"]> = new Map();
     const p = new THREE.Vector3();
     let group = 0;
@@ -628,6 +641,7 @@ export class World {
     list.forEach((item, i) => mesh.setMatrixAt(i, this.hidden.has(item) ? HIDDEN : this.placeOf(item)));
     mesh.instanceMatrix.needsUpdate = true;
     mesh.boundingSphere = null;
+    this.balls.set(mesh, ballsOf(mesh));
   }
 
   /** Outlines for the flat views. Brushes that belong to an entity get their own colour. */
