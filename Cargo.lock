@@ -195,7 +195,7 @@ dependencies = [
 
 [[package]]
 name = "brushwork"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64 0.22.1",
  "build",
@@ -222,7 +222,7 @@ dependencies = [
 
 [[package]]
 name = "brushwork-mcp"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64 0.22.1",
  "content",
@@ -245,7 +245,7 @@ dependencies = [
 
 [[package]]
 name = "build"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "content",
  "scene",
@@ -434,7 +434,7 @@ checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
 
 [[package]]
 name = "content"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "lzma-rs",
  "serde",
@@ -616,7 +616,7 @@ dependencies = [
 
 [[package]]
 name = "desk"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "build",
  "content",
@@ -793,7 +793,7 @@ checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
 name = "edit"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "scene",
  "serde",
@@ -884,7 +884,7 @@ dependencies = [
 
 [[package]]
 name = "fall"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "content",
  "edit",
@@ -2070,7 +2070,7 @@ dependencies = [
 
 [[package]]
 name = "models"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64 0.22.1",
  "build",
@@ -2672,7 +2672,7 @@ dependencies = [
 
 [[package]]
 name = "picture"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "content",
  "edit",
@@ -3118,7 +3118,7 @@ dependencies = [
 
 [[package]]
 name = "scene"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "serde",
  "vmf",
@@ -3189,7 +3189,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "script"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "edit",
  "mlua",
@@ -3389,7 +3389,7 @@ dependencies = [
 
 [[package]]
 name = "session"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "content",
  "edit",
@@ -3412,7 +3412,7 @@ dependencies = [
 
 [[package]]
 name = "share"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "build",
  "content",
@@ -4330,7 +4330,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vmf"
-version = "0.3.0"
+version = "0.3.1"
 
 [[package]]
 name = "vswhom"
@@ -5039,7 +5039,7 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "workshop"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64 0.22.1",
  "content",
