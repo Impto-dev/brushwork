@@ -160,6 +160,8 @@ fn the_games_compilers_work() {
     let map = room(None, &(lamp + auto), WALL);
     let linked = compile(&gmod, &c, "linked", &map, false);
     assert!(linked.problems.is_empty());
+    // The only lamp in the room can be switched, and a quick build must light it too.
+    assert!(light(linked.map.as_ref().unwrap()) > 1000);
     let data = fs::read(linked.map.as_ref().unwrap()).unwrap();
     let link = b"\"OnMapSpawn\" \"hall,TurnOff,,0.5,-1\"";
     assert!(data.windows(link.len()).any(|w| w == link));
